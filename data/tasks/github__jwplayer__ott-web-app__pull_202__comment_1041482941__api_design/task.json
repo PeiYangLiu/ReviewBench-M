@@ -1,0 +1,14 @@
+{
+  "id": "github__jwplayer__ott-web-app__pull_202__comment_1041482941__api_design",
+  "repo": "jwplayer/ott-web-app",
+  "start_sha": "b199187de333eb1082e360e912202e7e410b3285",
+  "locality": {
+    "diff_hunk": "@@ -229,67 +233,81 @@ export const updatePersonalShelves = async () => {\n   });\n };\n \n-export const updateConsents = async (customerConsents: CustomerConsent[]) => {\n-  return await useLoginContext(async ({ cleengSandbox, customerId, auth: { jwt } }) => {\n-    const response = await cleengAccountService.updateCustomerConsents(\n-      {\n-        id: customerId,\n+export const updateConsents = async (customerConsents: CustomerConsent[]): Promise<ServiceResponse<never>> => {\n+  return await useAccountContext(async ({ customer, auth: { jwt, refreshToken } }) => {\n+    return await withAccountService(async ({ accountService, config }) => {\n+      useAccountStore.setState({ loading: true });\n+\n+      const response = await accountService.updateCustomerConsents({\n+        jwt,\n+        config,\n+        customer,\n         consents: customerConsents,\n-      },\n-      cleengSandbox,\n-      jwt,\n-    );\n+      });\n \n-    await getCustomerConsents();\n+      // if user does not have refresh token (InPlayer user) the response data is user object\n+      if (response?.responseData && !refreshToken) {\n+        useAccountStore.setState({ user: response.responseData, loading: false });\n+      }\n \n-    return response;\n+      await getCustomerConsents();\n+\n+      return response;\n+    });\n   });\n };\n \n-export async function getCustomerConsents() {\n-  return await useLoginContext(async ({ cleengSandbox, customerId, auth: { jwt } }) => {\n-    const response = await cleengAccountService.fetchCustomerConsents({ customerId }, cleengSandbox, jwt);\n+export async function getCustomerConsents(): Promise<ServiceResponse<GetCustomerConsentsResponse>> {",
+    "line": 260,
+    "path": "src/stores/AccountController.ts",
+    "start_line": 260
+  },
+  "category": "api_design",
+  "task_instruction": "If you make the change to updateConsents above, then you can probably add the consents into the return for accountService.getUser. For inplayer you can parse the consent property and for cleeng you can add a call to getCustomerConsents. Then you have less nesting of calls and less worry about passing around store data and faking out the method for inplayer. It's probably more understandable to have the cleeng methods doing several api calls and combining data than it is to understand the faked out method.",
+  "inferred_language": "TypeScript"
+}

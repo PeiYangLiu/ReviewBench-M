@@ -1,0 +1,14 @@
+{
+  "id": "github__softwaremill__elasticmq__pull_824__comment_1219124477__modularity",
+  "repo": "softwaremill/elasticmq",
+  "start_sha": "1b3dd1556d3d41ea47e37a7ad30c25d1131ec0ec",
+  "locality": {
+    "diff_hunk": "@@ -0,0 +1,80 @@\n+package org.elasticmq.rest.sqs\n+\n+import org.elasticmq.actor.reply._\n+import org.elasticmq.msg.{GetQueueData, ListQueues, LookupQueue}\n+import org.elasticmq.rest.sqs.Action.ListDeadLetterSourceQueues\n+import org.elasticmq.rest.sqs.Constants._\n+import org.elasticmq.rest.sqs.directives.ElasticMQDirectives\n+import org.elasticmq.rest.sqs.model.RequestPayload\n+import spray.json.DefaultJsonProtocol._\n+import spray.json.RootJsonFormat\n+import scala.concurrent.Future\n+import scala.xml.Elem\n+\n+trait ListDeadLetterSourceQueuesDirectives { this: ElasticMQDirectives with QueueURLModule with ResponseMarshaller =>\n+  def listDeadLetterSourceQueues(p: RequestPayload)(implicit marshallerDependencies: MarshallerDependencies) = {\n+    p.action(ListDeadLetterSourceQueues) {\n+      rootPath {\n+        val payload = p.as[ListDeadLetterSourceQueuesActionRequest]\n+        (getQueueNameFromQueueUrl(payload.QueueUrl) & baseQueueURL).tmap { params =>",
+    "line": 19,
+    "path": "rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/ListDeadLetterSourceQueuesDirectives.scala",
+    "start_line": 19
+  },
+  "category": "modularity",
+  "task_instruction": "IMO you should move this logic to `QueueManagerActor`. You'd need to introduce new message (like `ListDQSourceQueues`) and then handle it. You will be able to operate directly on `queues` variable and getting right queues will be probably as easy as something like this:",
+  "inferred_language": "Scala"
+}

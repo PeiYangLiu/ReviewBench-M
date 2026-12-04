@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.22)
+project(KokkosExecutionOracle LANGUAGES CXX)
+
+find_package(Kokkos REQUIRED CONFIG)
+
+add_executable(kokkos_execution_oracle "${ORACLE_SOURCE}")
+target_compile_features(kokkos_execution_oracle PRIVATE cxx_std_20)
+target_compile_options(kokkos_execution_oracle PRIVATE -O0 -g --coverage)
+target_link_options(kokkos_execution_oracle PRIVATE --coverage)
+target_compile_definitions(kokkos_execution_oracle PRIVATE KOKKOS_IMPL_PUBLIC_INCLUDE)
+target_include_directories(
+  kokkos_execution_oracle
+  PRIVATE
+    "${PRODUCTION_ROOT}"
+    "${PRODUCTION_ROOT}/external/stdexec/include"
+)
+target_link_libraries(kokkos_execution_oracle PRIVATE Kokkos::kokkos)

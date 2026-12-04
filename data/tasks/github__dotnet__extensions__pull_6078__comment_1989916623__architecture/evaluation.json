@@ -1,0 +1,30 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/CacheEntryTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/CacheOptionsTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/ScenarioRunResultTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/DiskBased/DiskBasedResponseCacheTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/DiskBased/DiskBasedResultStoreTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/AzureStorage/AzureResponseCacheTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/AzureStorage/AzureResultStoreTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/EmbeddingTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/ResponseCacheTester.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/ResultStoreTester.cs"
+  ],
+  "allow_test_callsite_sync_files": [
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/CacheEntryTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/CacheOptionsTests.cs",
+    "test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/ScenarioRunResultTests.cs"
+  ],
+  "test_command": "cd /workspace && dotnet test test/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting.Tests/Microsoft.Extensions.AI.Evaluation.Reporting.Tests.csproj --no-restore -f net9.0 -m:2",
+  "test_timeout_seconds": 1800,
+  "min_executed_tests": 22,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C# repository at /workspace (base image: mcr.microsoft.com/dotnet/sdk:9.0); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

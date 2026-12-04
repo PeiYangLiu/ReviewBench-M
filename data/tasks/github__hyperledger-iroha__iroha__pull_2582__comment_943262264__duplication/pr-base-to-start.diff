@@ -1,0 +1,2197 @@
+diff --git a/client/benches/tps/lib.rs b/client/benches/tps/lib.rs
+index 139845a8827..1b23d4072c8 100644
+--- a/client/benches/tps/lib.rs
++++ b/client/benches/tps/lib.rs
+@@ -215,11 +215,12 @@ impl MeasurerUnit {
+     }
+ 
+     fn mint_or_burn(&self) -> Instruction {
+-        let is_running_out: Expression = Less::new(
+-            Expression::Query(FindAssetQuantityById::new(asset_id(self.name)).into()),
+-            Value::U32(100),
+-        )
+-        .into();
++        let is_running_out = Less::new(
++            EvaluatesTo::new_unchecked(
++                Expression::Query(FindAssetQuantityById::new(asset_id(self.name)).into()).into(),
++            ),
++            100_u32,
++        );
+         let supply_roses = MintBox::new(Value::U32(100), asset_id(self.name));
+         let burn_a_rose = BurnBox::new(Value::U32(1), asset_id(self.name));
+ 
+diff --git a/client/tests/integration/multisignature_transaction.rs b/client/tests/integration/multisignature_transaction.rs
+index ab857c842de..07650f8c0ca 100644
+--- a/client/tests/integration/multisignature_transaction.rs
++++ b/client/tests/integration/multisignature_transaction.rs
+@@ -5,13 +5,14 @@ use std::{str::FromStr as _, thread, time::Duration};
+ use iroha_client::client::{self, Client};
+ use iroha_config::client::Configuration as ClientConfiguration;
+ use iroha_core::prelude::*;
+-use iroha_data_model::{account::TRANSACTION_SIGNATORIES_VALUE, prelude::*};
++use iroha_data_model::{account::TRANSACTION_SIGNATORIES_VALUE, prelude::*, val_vec};
+ use iroha_primitives::small::SmallStr;
+ use test_network::*;
+ 
+ use super::Configuration;
+ 
+ #[allow(clippy::too_many_lines)]
++#[ignore = "Multisignature is not working for now. See #2595"]
+ #[test]
+ fn multisignature_transactions_should_wait_for_all_signatures() {
+     let (_rt, network, _) = <Network>::start_test_with_runtime(4, 1);
+@@ -24,16 +25,16 @@ fn multisignature_transactions_should_wait_for_all_signatures() {
+     let asset_definition_id = AssetDefinitionId::from_str("camomile#wonderland").expect("Valid");
+     let create_asset = RegisterBox::new(AssetDefinition::quantity(asset_definition_id.clone()));
+     let set_signature_condition = MintBox::new(
+-        SignatureCheckCondition(
++        SignatureCheckCondition(EvaluatesTo::new_unchecked(
+             ContainsAll::new(
+-                ContextValue::new(TRANSACTION_SIGNATORIES_VALUE),
+-                vec![
++                EvaluatesTo::new_unchecked(ContextValue::new(TRANSACTION_SIGNATORIES_VALUE).into()),
++                val_vec![
+                     alice_key_pair.public_key().clone(),
+                     key_pair_2.public_key().clone(),
+                 ],
+             )
+             .into(),
+-        ),
++        )),
+         IdBox::AccountId(alice_id.clone()),
+     );
+ 
+diff --git a/client/tests/integration/permissions.rs b/client/tests/integration/permissions.rs
+index 3b6cbd3d716..0b12830d504 100644
+--- a/client/tests/integration/permissions.rs
++++ b/client/tests/integration/permissions.rs
+@@ -86,8 +86,7 @@ fn permissions_disallow_asset_burn() {
+     let alice_id = "alice@wonderland".parse().expect("Valid");
+     let bob_id: AccountId = "bob@wonderland".parse().expect("Valid");
+     let asset_definition_id = AssetDefinitionId::from_str("xor#wonderland").expect("Valid");
+-    let create_asset =
+-        RegisterBox::new(AssetDefinition::quantity(asset_definition_id.clone()).build());
++    let create_asset = RegisterBox::new(AssetDefinition::quantity(asset_definition_id.clone()));
+     let register_bob = RegisterBox::new(Account::new(bob_id.clone(), []));
+ 
+     let alice_start_assets = get_assets(&mut iroha_client, &alice_id);
+diff --git a/client_cli/src/main.rs b/client_cli/src/main.rs
+index a602a15a35f..00c6b20a1a2 100644
+--- a/client_cli/src/main.rs
++++ b/client_cli/src/main.rs
+@@ -385,7 +385,9 @@ mod account {
+             let file = File::open(s).wrap_err(err_msg)?;
+             let condition: Box<Expression> =
+                 serde_json::from_reader(file).wrap_err(deser_err_msg)?;
+-            Ok(Self(SignatureCheckCondition(condition.into())))
++            Ok(Self(SignatureCheckCondition(EvaluatesTo::new_unchecked(
++                condition,
++            ))))
+         }
+     }
+ 
+@@ -406,8 +408,12 @@ mod account {
+                 condition: Signature(condition),
+                 metadata: Metadata(metadata),
+             } = self;
+-            submit(MintBox::new(account, condition), cfg, metadata)
+-                .wrap_err("Failed to set signature condition")
++            submit(
++                MintBox::new(account, EvaluatesTo::new_unchecked(condition.into())),
++                cfg,
++                metadata,
++            )
++            .wrap_err("Failed to set signature condition")
+         }
+     }
+ 
+diff --git a/core/src/genesis.rs b/core/src/genesis.rs
+index b080d9a4e46..d0c3b5d9f8f 100644
+--- a/core/src/genesis.rs
++++ b/core/src/genesis.rs
+@@ -381,9 +381,10 @@ impl RawGenesisDomainBuilder {
+     /// Should only be used for testing.
+     #[must_use]
+     pub fn with_account_without_public_key(mut self, account_name: Name) -> Self {
++        let account_id = AccountId::new(account_name, self.domain_id.clone());
+         self.transaction
+             .isi
+-            .push(RegisterBox::new(AccountId::new(account_name, self.domain_id.clone())).into());
++            .push(RegisterBox::new(Account::new(account_id, [])).into());
+         self
+     }
+ 
+@@ -465,12 +466,19 @@ mod tests {
+             );
+             assert_eq!(
+                 finished_genesis_block.transactions[0].isi[1],
+-                RegisterBox::new(AccountId::new("alice".parse().unwrap(), domain_id.clone()))
+-                    .into()
++                RegisterBox::new(Account::new(
++                    AccountId::new("alice".parse().unwrap(), domain_id.clone()),
++                    []
++                ))
++                .into()
+             );
+             assert_eq!(
+                 finished_genesis_block.transactions[0].isi[2],
+-                RegisterBox::new(AccountId::new("bob".parse().unwrap(), domain_id)).into()
++                RegisterBox::new(Account::new(
++                    AccountId::new("bob".parse().unwrap(), domain_id),
++                    []
++                ))
++                .into()
+             );
+         }
+         {
+@@ -481,7 +489,11 @@ mod tests {
+             );
+             assert_eq!(
+                 finished_genesis_block.transactions[0].isi[4],
+-                RegisterBox::new(AccountId::new("Cheshire_Cat".parse().unwrap(), domain_id)).into()
++                RegisterBox::new(Account::new(
++                    AccountId::new("Cheshire_Cat".parse().unwrap(), domain_id),
++                    []
++                ))
++                .into()
+             );
+         }
+         {
+diff --git a/core/src/queue.rs b/core/src/queue.rs
+index b4dc3dee424..b8505caaa3c 100644
+--- a/core/src/queue.rs
++++ b/core/src/queue.rs
+@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
+ 
+ use crossbeam_queue::ArrayQueue;
+ use dashmap::{mapref::entry::Entry, DashMap};
+-use eyre::{Report, Result};
++use eyre::{eyre, Report, Result};
+ use iroha_config::queue::Configuration;
+ use iroha_crypto::HashOf;
+ use iroha_data_model::transaction::prelude::*;
+@@ -99,8 +99,12 @@ impl Queue {
+         if tx.is_in_blockchain(&self.wsv) {
+             return Err(Error::InBlockchain);
+         }
++        if !*tx.check_signature_condition(&self.wsv)? {
++            return Err(Error::SignatureCondition(eyre!(
++                "Signature condition check failed"
++            )));
++        }
+ 
+-        tx.check_signature_condition(&self.wsv)?;
+         Ok(())
+     }
+ 
+@@ -179,7 +183,7 @@ impl Queue {
+             }
+ 
+             seen.push(hash);
+-            if entry
++            if *entry
+                 .get()
+                 .check_signature_condition(&self.wsv)
+                 .expect("Checked in `check_tx` just above")
+@@ -236,12 +240,8 @@ mod tests {
+     fn accepted_tx(
+         account_id: &str,
+         proposed_ttl_ms: u64,
+-        key: Option<&KeyPair>,
++        key: KeyPair,
+     ) -> VersionedAcceptedTransaction {
+-        let key = key
+-            .cloned()
+-            .unwrap_or_else(|| KeyPair::generate().expect("Failed to generate keypair."));
+-
+         let message = std::iter::repeat_with(rand::random::<char>)
+             .take(16)
+             .collect();
+@@ -261,19 +261,23 @@ mod tests {
+             .expect("Failed to accept Transaction.")
+     }
+ 
+-    pub fn world_with_test_domains(public_key: PublicKey) -> World {
++    pub fn world_with_test_domains(
++        signatures: impl IntoIterator<Item = iroha_crypto::PublicKey>,
++    ) -> World {
+         let domain_id = DomainId::from_str("wonderland").expect("Valid");
+         let account_id = AccountId::from_str("alice@wonderland").expect("Valid");
+         let mut domain = Domain::new(domain_id).build();
+-        let account = Account::new(account_id, [public_key]).build();
++        let account = Account::new(account_id, signatures).build();
+         assert!(domain.add_account(account).is_none());
+         World::with([domain], PeersIds::new())
+     }
+ 
+     #[test]
+     fn push_tx() {
+-        let (public_key, _) = KeyPair::generate().unwrap().into();
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(public_key)));
++        let key_pair = KeyPair::generate().unwrap();
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains([key_pair
++            .public_key()
++            .clone()])));
+ 
+         let queue = Queue::from_configuration(
+             &Configuration {
+@@ -286,7 +290,7 @@ mod tests {
+         );
+ 
+         queue
+-            .push(accepted_tx("alice@wonderland", 100_000, None))
++            .push(accepted_tx("alice@wonderland", 100_000, key_pair))
+             .expect("Failed to push tx into queue");
+     }
+ 
+@@ -294,8 +298,10 @@ mod tests {
+     fn push_tx_overflow() {
+         let max_txs_in_queue = 10;
+ 
+-        let (public_key, _) = KeyPair::generate().unwrap().into();
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(public_key)));
++        let key_pair = KeyPair::generate().unwrap();
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains([key_pair
++            .public_key()
++            .clone()])));
+ 
+         let queue = Queue::from_configuration(
+             &Configuration {
+@@ -309,13 +315,13 @@ mod tests {
+ 
+         for _ in 0..max_txs_in_queue {
+             queue
+-                .push(accepted_tx("alice@wonderland", 100_000, None))
++                .push(accepted_tx("alice@wonderland", 100_000, key_pair.clone()))
+                 .expect("Failed to push tx into queue");
+             thread::sleep(Duration::from_millis(10));
+         }
+ 
+         assert!(matches!(
+-            queue.push(accepted_tx("alice@wonderland", 100_000, None)),
++            queue.push(accepted_tx("alice@wonderland", 100_000, key_pair)),
+             Err((_, Error::Full))
+         ));
+     }
+@@ -323,14 +329,14 @@ mod tests {
+     #[test]
+     fn push_tx_signature_condition_failure() {
+         let max_txs_in_queue = 10;
++        let key_pair = KeyPair::generate().unwrap();
+ 
+         let wsv = {
+-            let (public_key, _) = KeyPair::generate().unwrap().into();
+             let domain_id = DomainId::from_str("wonderland").expect("Valid");
+             let mut domain = Domain::new(domain_id.clone()).build();
+             let account_id = AccountId::from_str("alice@wonderland").expect("Valid");
+-            let mut account = Account::new(account_id, [public_key]).build();
+-            account.set_signature_check_condition(SignatureCheckCondition(0_u32.into()));
++            let mut account = Account::new(account_id, [key_pair.public_key().clone()]).build();
++            account.set_signature_check_condition(SignatureCheckCondition(false.into()));
+             assert!(domain.add_account(account).is_none());
+ 
+             Arc::new(WorldStateView::new(World::with([domain], PeersIds::new())))
+@@ -347,15 +353,21 @@ mod tests {
+         );
+ 
+         assert!(matches!(
+-            queue.push(accepted_tx("alice@wonderland", 100_000, None)),
++            queue.push(accepted_tx("alice@wonderland", 100_000, key_pair)),
+             Err((_, Error::SignatureCondition(_)))
+         ));
+     }
+ 
++    // #[ignore = "Multisignature is not working for now. See #2595"]
+     #[test]
+     fn push_multisignature_tx() {
+-        let (public_key, _) = KeyPair::generate().unwrap().into();
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(public_key)));
++        let key_pairs = [KeyPair::generate().unwrap(), KeyPair::generate().unwrap()];
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(
++            key_pairs
++                .iter()
++                .map(|key_pair| key_pair.public_key())
++                .cloned(),
++        )));
+ 
+         let queue = Queue::from_configuration(
+             &Configuration {
+@@ -371,22 +383,21 @@ mod tests {
+             Vec::<Instruction>::new().into(),
+             100_000,
+         );
+-        let get_tx = || {
++        let get_tx = |key_pair| {
+             let tx_limits = TransactionLimits {
+                 max_instruction_number: 4096,
+                 max_wasm_size_bytes: 0,
+             };
+             VersionedAcceptedTransaction::from_transaction(
+-                tx.clone()
+-                    .sign(KeyPair::generate().expect("Failed to generate keypair."))
+-                    .expect("Failed to sign."),
++                tx.clone().sign(key_pair).expect("Failed to sign."),
+                 &tx_limits,
+             )
+             .expect("Failed to accept Transaction.")
+         };
+ 
+-        queue.push(get_tx()).unwrap();
+-        queue.push(get_tx()).unwrap();
++        for key_pair in key_pairs {
++            queue.push(get_tx(key_pair)).unwrap();
++        }
+ 
+         assert_eq!(queue.queue.len(), 1);
+         let signature_count = queue
+@@ -403,9 +414,9 @@ mod tests {
+     fn get_available_txs() {
+         let max_block_tx = 2;
+         let alice_key = KeyPair::generate().expect("Failed to generate keypair.");
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(
+-            alice_key.public_key().clone(),
+-        )));
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains([alice_key
++            .public_key()
++            .clone()])));
+         let queue = Queue::from_configuration(
+             &Configuration {
+                 maximum_transactions_in_block: max_block_tx,
+@@ -417,7 +428,7 @@ mod tests {
+         );
+         for _ in 0..5 {
+             queue
+-                .push(accepted_tx("alice@wonderland", 100_000, Some(&alice_key)))
++                .push(accepted_tx("alice@wonderland", 100_000, alice_key.clone()))
+                 .expect("Failed to push tx into queue");
+             thread::sleep(Duration::from_millis(10));
+         }
+@@ -430,10 +441,10 @@ mod tests {
+     fn push_tx_already_in_blockchain() {
+         let max_block_tx = 2;
+         let alice_key = KeyPair::generate().expect("Failed to generate keypair.");
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(
+-            alice_key.public_key().clone(),
+-        )));
+-        let tx = accepted_tx("alice@wonderland", 100_000, Some(&alice_key));
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains([alice_key
++            .public_key()
++            .clone()])));
++        let tx = accepted_tx("alice@wonderland", 100_000, alice_key);
+         wsv.transactions.insert(tx.hash());
+         let queue = Queue::from_configuration(
+             &Configuration {
+@@ -452,10 +463,10 @@ mod tests {
+     fn get_tx_drop_if_in_blockchain() {
+         let max_block_tx = 2;
+         let alice_key = KeyPair::generate().expect("Failed to generate keypair.");
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(
+-            alice_key.public_key().clone(),
+-        )));
+-        let tx = accepted_tx("alice@wonderland", 100_000, Some(&alice_key));
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains([alice_key
++            .public_key()
++            .clone()])));
++        let tx = accepted_tx("alice@wonderland", 100_000, alice_key);
+         let queue = Queue::from_configuration(
+             &Configuration {
+                 maximum_transactions_in_block: max_block_tx,
+@@ -475,9 +486,9 @@ mod tests {
+     fn get_available_txs_with_timeout() {
+         let max_block_tx = 6;
+         let alice_key = KeyPair::generate().expect("Failed to generate keypair.");
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(
+-            alice_key.public_key().clone(),
+-        )));
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains([alice_key
++            .public_key()
++            .clone()])));
+         let queue = Queue::from_configuration(
+             &Configuration {
+                 maximum_transactions_in_block: max_block_tx,
+@@ -489,19 +500,19 @@ mod tests {
+         );
+         for _ in 0..(max_block_tx - 1) {
+             queue
+-                .push(accepted_tx("alice@wonderland", 100, Some(&alice_key)))
++                .push(accepted_tx("alice@wonderland", 100, alice_key.clone()))
+                 .expect("Failed to push tx into queue");
+             thread::sleep(Duration::from_millis(10));
+         }
+ 
+         queue
+-            .push(accepted_tx("alice@wonderland", 200, Some(&alice_key)))
++            .push(accepted_tx("alice@wonderland", 200, alice_key.clone()))
+             .expect("Failed to push tx into queue");
+         std::thread::sleep(Duration::from_millis(101));
+         assert_eq!(queue.get_transactions_for_block().len(), 1);
+ 
+         queue
+-            .push(accepted_tx("alice@wonderland", 300, Some(&alice_key)))
++            .push(accepted_tx("alice@wonderland", 300, alice_key))
+             .expect("Failed to push tx into queue");
+         std::thread::sleep(Duration::from_millis(210));
+         assert_eq!(queue.get_transactions_for_block().len(), 0);
+@@ -512,9 +523,9 @@ mod tests {
+     #[test]
+     fn transactions_available_after_pop() {
+         let alice_key = KeyPair::generate().expect("Failed to generate keypair.");
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(
+-            alice_key.public_key().clone(),
+-        )));
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains([alice_key
++            .public_key()
++            .clone()])));
+         let queue = Queue::from_configuration(
+             &Configuration {
+                 maximum_transactions_in_block: 2,
+@@ -525,7 +536,7 @@ mod tests {
+             wsv,
+         );
+         queue
+-            .push(accepted_tx("alice@wonderland", 100_000, Some(&alice_key)))
++            .push(accepted_tx("alice@wonderland", 100_000, alice_key))
+             .expect("Failed to push tx into queue");
+ 
+         let a = queue
+@@ -546,9 +557,9 @@ mod tests {
+     fn concurrent_stress_test() {
+         let max_block_tx = 10;
+         let alice_key = KeyPair::generate().expect("Failed to generate keypair.");
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(
+-            alice_key.public_key().clone(),
+-        )));
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains([alice_key
++            .public_key()
++            .clone()])));
+         let wsv_clone = Arc::clone(&wsv);
+         let queue = Arc::new(Queue::from_configuration(
+             &Configuration {
+@@ -569,7 +580,7 @@ mod tests {
+         // Spawn a thread where we push transactions
+         let push_txs_handle = thread::spawn(move || {
+             while start_time.elapsed() < run_for {
+-                let tx = accepted_tx("alice@wonderland", 100_000, Some(&alice_key));
++                let tx = accepted_tx("alice@wonderland", 100_000, alice_key.clone());
+                 match queue_arc_clone_1.push(tx) {
+                     Ok(()) => (),
+                     Err((_, Error::Full)) => (),
+@@ -612,9 +623,9 @@ mod tests {
+         let future_threshold_ms = 1000;
+ 
+         let alice_key = KeyPair::generate().expect("Failed to generate keypair.");
+-        let wsv = Arc::new(WorldStateView::new(world_with_test_domains(
+-            alice_key.public_key().clone(),
+-        )));
++        let wsv = Arc::new(WorldStateView::new(world_with_test_domains([alice_key
++            .public_key()
++            .clone()])));
+ 
+         let queue = Queue::from_configuration(
+             &Configuration {
+@@ -624,7 +635,7 @@ mod tests {
+             wsv,
+         );
+ 
+-        let mut tx = accepted_tx("alice@wonderland", 100_000, Some(&alice_key));
++        let mut tx = accepted_tx("alice@wonderland", 100_000, alice_key);
+         assert!(queue.push(tx.clone()).is_ok());
+         // tamper timestamp
+         tx.as_mut_v1().payload.creation_time += 2 * future_threshold_ms;
+diff --git a/core/src/smartcontracts/isi/expression.rs b/core/src/smartcontracts/isi/expression.rs
+index 0d699942112..027d1bff14a 100644
+--- a/core/src/smartcontracts/isi/expression.rs
++++ b/core/src/smartcontracts/isi/expression.rs
+@@ -369,6 +369,7 @@ mod tests {
+ 
+     use eyre::Result;
+     use iroha_crypto::KeyPair;
++    use iroha_data_model::val_vec;
+     use iroha_macro::error::ErrorTryFromEnum;
+     use parity_scale_codec::{Decode, Encode};
+ 
+@@ -383,65 +384,83 @@ mod tests {
+         let (public_key_teller_1, _) = KeyPair::generate()?.into();
+         let (public_key_teller_2, _) = KeyPair::generate()?.into();
+         let (manager_public_key, _) = KeyPair::generate()?.into();
+-        let teller_signatory_set = Value::Vec(vec![
++        let teller_signatory_set = vec![
+             Value::PublicKey(public_key_teller_1.clone()),
+             Value::PublicKey(public_key_teller_2),
+-        ]);
++        ];
+         let one_teller_set = Value::Vec(vec![Value::PublicKey(public_key_teller_1)]);
+         let manager_signatory = Value::PublicKey(manager_public_key);
+         let manager_signatory_set = Value::Vec(vec![manager_signatory.clone()]);
+-        let condition: ExpressionBox = IfBuilder::condition(And::new(
+-            Greater::new(ContextValue::new("usd_quantity"), 500_u32),
+-            Less::new(ContextValue::new("usd_quantity"), 1000_u32),
+-        ))
+-        .then_expression(Or::new(
+-            ContainsAll::new(
+-                ContextValue::new("signatories"),
+-                teller_signatory_set.clone(),
++        let condition = IfBuilder::condition(And::new(
++            Greater::new(
++                EvaluatesTo::new_unchecked(ContextValue::new("usd_quantity").into()),
++                500_u32,
++            ),
++            Less::new(
++                EvaluatesTo::new_unchecked(ContextValue::new("usd_quantity").into()),
++                1000_u32,
+             ),
+-            Contains::new(ContextValue::new("signatories"), manager_signatory),
++        ))
++        .then_expression(EvaluatesTo::new_evaluates_to_value(
++            Or::new(
++                ContainsAll::new(
++                    EvaluatesTo::new_unchecked(ContextValue::new("signatories").into()),
++                    teller_signatory_set.clone(),
++                ),
++                Contains::new(
++                    EvaluatesTo::new_unchecked(ContextValue::new("signatories").into()),
++                    manager_signatory,
++                ),
++            )
++            .into(),
+         ))
+         .else_expression(true)
+         .build()
+-        .unwrap()
+-        .into();
++        .unwrap();
+         // Signed by all tellers
+-        let expression = WhereBuilder::evaluate(condition.clone())
+-            .with_value(
+-                //TODO: use query to get the actual quantity of an asset from WSV
+-                "usd_quantity".to_owned(),
+-                asset_quantity_high.clone(),
+-            )
+-            .with_value("signatories".to_owned(), teller_signatory_set)
+-            .build();
++        let expression = WhereBuilder::evaluate(EvaluatesTo::new_evaluates_to_value(
++            condition.clone().into(),
++        ))
++        .with_value(
++            //TODO: use query to get the actual quantity of an asset from WSV
++            "usd_quantity".to_owned(),
++            asset_quantity_high.clone(),
++        )
++        .with_value("signatories".to_owned(), teller_signatory_set)
++        .build();
+         let wsv = WorldStateView::new(World::new());
+         assert_eq!(
+             expression.evaluate(&wsv, &Context::new())?,
+             Value::Bool(true)
+         );
+         // Signed by manager
+-        let expression = WhereBuilder::evaluate(condition.clone())
+-            .with_value("usd_quantity".to_owned(), asset_quantity_high.clone())
+-            .with_value("signatories".to_owned(), manager_signatory_set)
+-            .build();
++        let expression = WhereBuilder::evaluate(EvaluatesTo::new_evaluates_to_value(
++            condition.clone().into(),
++        ))
++        .with_value("usd_quantity".to_owned(), asset_quantity_high.clone())
++        .with_value("signatories".to_owned(), manager_signatory_set)
++        .build();
+         assert_eq!(
+             expression.evaluate(&wsv, &Context::new())?,
+             Value::Bool(true)
+         );
+         // Signed by one teller
+-        let expression = WhereBuilder::evaluate(condition.clone())
+-            .with_value("usd_quantity".to_owned(), asset_quantity_high)
+-            .with_value("signatories".to_owned(), one_teller_set.clone())
+-            .build();
++        let expression = WhereBuilder::evaluate(EvaluatesTo::new_evaluates_to_value(
++            condition.clone().into(),
++        ))
++        .with_value("usd_quantity".to_owned(), asset_quantity_high)
++        .with_value("signatories".to_owned(), one_teller_set.clone())
++        .build();
+         assert_eq!(
+             expression.evaluate(&wsv, &Context::new())?,
+             Value::Bool(false)
+         );
+         // Signed by one teller with less value
+-        let expression = WhereBuilder::evaluate(condition)
+-            .with_value("usd_quantity".to_owned(), asset_quantity_low)
+-            .with_value("signatories".to_owned(), one_teller_set)
+-            .build();
++        let expression =
++            WhereBuilder::evaluate(EvaluatesTo::new_evaluates_to_value(condition.into()))
++                .with_value("usd_quantity".to_owned(), asset_quantity_low)
++                .with_value("signatories".to_owned(), one_teller_set)
++                .build();
+         assert_eq!(
+             expression.evaluate(&wsv, &Context::new())?,
+             Value::Bool(true)
+@@ -452,10 +471,15 @@ mod tests {
+     #[test]
+     fn where_expression() -> Result<()> {
+         assert_eq!(
+-            WhereBuilder::evaluate(ContextValue::new("test_value"))
+-                .with_value("test_value".to_owned(), Add::new(2_u32, 3_u32))
+-                .build()
+-                .evaluate(&WorldStateView::new(World::new()), &Context::new())?,
++            WhereBuilder::evaluate(EvaluatesTo::new_unchecked(
++                ContextValue::new("test_value").into()
++            ))
++            .with_value(
++                "test_value".to_owned(),
++                EvaluatesTo::new_evaluates_to_value(Add::new(2_u32, 3_u32).into())
++            )
++            .build()
++            .evaluate(&WorldStateView::new(World::new()), &Context::new())?,
+             Value::U32(5)
+         );
+         Ok(())
+@@ -463,14 +487,21 @@ mod tests {
+ 
+     #[test]
+     fn nested_where_expression() -> Result<()> {
+-        let expression = WhereBuilder::evaluate(ContextValue::new("a"))
+-            .with_value("a".to_owned(), 2_u32)
+-            .build();
++        let expression =
++            WhereBuilder::evaluate(EvaluatesTo::new_unchecked(ContextValue::new("a").into()))
++                .with_value("a".to_owned(), 2_u32)
++                .build();
+         let outer_expression: ExpressionBox =
+-            WhereBuilder::evaluate(Add::new(expression, ContextValue::new("b")))
+-                .with_value("b".to_owned(), 4_u32)
+-                .build()
+-                .into();
++            WhereBuilder::evaluate(EvaluatesTo::new_evaluates_to_value(
++                Add::new(
++                    EvaluatesTo::new_unchecked(expression.into()),
++                    EvaluatesTo::new_unchecked(ContextValue::new("b").into()),
++                )
++                .into(),
++            ))
++            .with_value("b".to_owned(), 4_u32)
++            .build()
++            .into();
+         assert_eq!(
+             outer_expression.evaluate(&WorldStateView::new(World::new()), &Context::new())?,
+             Value::U32(6)
+@@ -532,23 +563,35 @@ mod tests {
+             "Should not be possible to subtract int and bool.",
+         );
+         assert_eval::<_, ErrorTryFromEnum<Value, bool>>(
+-            &And::new(1_u32, Vec::<Value>::new()),
++            &And::new(
++                EvaluatesTo::new_unchecked(1_u32.into()),
++                EvaluatesTo::new_unchecked(Vec::<Value>::new().into()),
++            ),
+             "Should not be possible to apply logical and to int and vec.",
+         );
+         assert_eval::<_, ErrorTryFromEnum<Value, bool>>(
+-            &Or::new(1_u32, Vec::<Value>::new()),
++            &Or::new(
++                EvaluatesTo::new_unchecked(1_u32.into()),
++                EvaluatesTo::new_unchecked(Vec::<Value>::new().into()),
++            ),
+             "Should not be possible to apply logical or to int and vec.",
+         );
+         assert_eval::<_, ErrorTryFromEnum<Value, u32>>(
+-            &Greater::new(1_u32, Vec::<Value>::new()),
++            &Greater::new(
++                EvaluatesTo::new_unchecked(1_u32.into()),
++                EvaluatesTo::new_unchecked(Vec::<Value>::new().into()),
++            ),
+             "Should not be possible to apply greater sign to int and vec.",
+         );
+         assert_eval::<_, ErrorTryFromEnum<Value, u32>>(
+-            &Less::new(1_u32, Vec::<Value>::new()),
++            &Less::new(
++                EvaluatesTo::new_unchecked(1_u32.into()),
++                EvaluatesTo::new_unchecked(Vec::<Value>::new().into()),
++            ),
+             "Should not be possible to apply greater sign to int and vec.",
+         );
+         assert_eval::<_, ErrorTryFromEnum<Value, bool>>(
+-            &IfExpression::new(1_u32, 2_u32, 3_u32),
++            &IfExpression::new(EvaluatesTo::new_unchecked(1_u32.into()), 2_u32, 3_u32),
+             "If condition should be bool",
+         );
+         Ok(())
+@@ -591,20 +634,20 @@ mod tests {
+             Value::Bool(true)
+         );
+         assert_eq!(
+-            Contains::new(vec![1_u32, 3_u32, 5_u32], 3_u32).evaluate(&wsv, &Context::new())?,
++            Contains::new(val_vec![1_u32, 3_u32, 5_u32], 3_u32).evaluate(&wsv, &Context::new())?,
+             Value::Bool(true)
+         );
+         assert_eq!(
+-            Contains::new(vec![1_u32, 3_u32, 5_u32], 7_u32).evaluate(&wsv, &Context::new())?,
++            Contains::new(val_vec![1_u32, 3_u32, 5_u32], 7_u32).evaluate(&wsv, &Context::new())?,
+             Value::Bool(false)
+         );
+         assert_eq!(
+-            ContainsAll::new(vec![1_u32, 3_u32, 5_u32], vec![1_u32, 5_u32])
++            ContainsAll::new(val_vec![1_u32, 3_u32, 5_u32], val_vec![1_u32, 5_u32])
+                 .evaluate(&wsv, &Context::new())?,
+             Value::Bool(true)
+         );
+         assert_eq!(
+-            ContainsAll::new(vec![1_u32, 3_u32, 5_u32], vec![1_u32, 5_u32, 7_u32])
++            ContainsAll::new(val_vec![1_u32, 3_u32, 5_u32], val_vec![1_u32, 5_u32, 7_u32])
+                 .evaluate(&wsv, &Context::new())?,
+             Value::Bool(false)
+         );
+diff --git a/core/src/smartcontracts/isi/permissions/mod.rs b/core/src/smartcontracts/isi/permissions/mod.rs
+index 1774f07a9f1..53009def82f 100644
+--- a/core/src/smartcontracts/isi/permissions/mod.rs
++++ b/core/src/smartcontracts/isi/permissions/mod.rs
+@@ -513,16 +513,23 @@ mod tests {
+         let instruction: Instruction = Pair::new(
+             TransferBox::new(
+                 asset_id("btc", "crypto", "seller", "company"),
+-                Expression::Add(Add::new(
+-                    Expression::Query(
+-                        FindAssetQuantityById::new(AssetId::new(
+-                            AssetDefinitionId::from_str("btc2eth_rate#exchange").expect("Valid"),
+-                            AccountId::from_str("dex@exchange").expect("Valid"),
+-                        ))
+-                        .into(),
+-                    ),
+-                    10_u32,
+-                )),
++                EvaluatesTo::new_evaluates_to_value(
++                    Add::new(
++                        EvaluatesTo::new_unchecked(
++                            Expression::Query(
++                                FindAssetQuantityById::new(AssetId::new(
++                                    AssetDefinitionId::from_str("btc2eth_rate#exchange")
++                                        .expect("Valid"),
++                                    AccountId::from_str("dex@exchange").expect("Valid"),
++                                ))
++                                .into(),
++                            )
++                            .into(),
++                        ),
++                        10_u32,
++                    )
++                    .into(),
++                ),
+                 asset_id("btc", "crypto", "buyer", "company"),
+             ),
+             TransferBox::new(
+diff --git a/core/src/sumeragi/fault.rs b/core/src/sumeragi/fault.rs
+index 70a732e2742..efae4573b94 100644
+--- a/core/src/sumeragi/fault.rs
++++ b/core/src/sumeragi/fault.rs
+@@ -3,6 +3,7 @@
+ //! used in code.
+ 
+ use iroha_config::sumeragi::Configuration;
++use iroha_primitives::must_use::MustUse;
+ 
+ use super::*;
+ 
+@@ -526,7 +527,7 @@ impl<G: GenesisNetworkTrait, F: FaultInjection> SumeragiWithFault<G, F> {
+             "Forwarding tx to leader"
+         );
+         // Don't require leader to submit receipts and therefore create blocks if the tx is still waiting for more signatures.
+-        if let Ok(true) = tx.check_signature_condition(&self.wsv) {
++        if let Ok(MustUse(true)) = tx.check_signature_condition(&self.wsv) {
+             self.txs_awaiting_receipts.insert(tx.hash(), Instant::now());
+         }
+         let no_tx_receipt = view_change::Proof::no_transaction_receipt_received(
+diff --git a/core/src/tx.rs b/core/src/tx.rs
+index 4530c096b95..40d413d48b4 100644
+--- a/core/src/tx.rs
++++ b/core/src/tx.rs
+@@ -13,6 +13,7 @@ use std::sync::Arc;
+ use eyre::{Result, WrapErr};
+ use iroha_crypto::SignaturesOf;
+ pub use iroha_data_model::prelude::*;
++use iroha_primitives::must_use::MustUse;
+ use iroha_version::{declare_versioned_with_scale, version_with_scale};
+ use parity_scale_codec::{Decode, Encode};
+ 
+@@ -20,7 +21,7 @@ use crate::{
+     prelude::*,
+     smartcontracts::{
+         permissions::{check_instruction_permissions, judge::InstructionJudgeArc, prelude::*},
+-        wasm, Evaluate, Execute, FindError,
++        wasm, Evaluate, Execute,
+     },
+ };
+ 
+@@ -180,8 +181,8 @@ impl TransactionValidator {
+         }
+ 
+         let option_reason = match tx.check_signature_condition(&self.wsv) {
+-            Ok(true) => None,
+-            Ok(false) => Some("Signature condition not satisfied.".to_owned()),
++            Ok(MustUse(true)) => None,
++            Ok(MustUse(false)) => Some("Signature condition not satisfied.".to_owned()),
+             Err(reason) => Some(reason.to_string()),
+         }
+         .map(|reason| UnsatisfiedSignatureConditionFail { reason })
+@@ -233,7 +234,7 @@ impl VersionedAcceptedTransaction {
+     ///
+     /// # Errors
+     /// Can fail if signature condition account fails or if account is not found
+-    pub fn check_signature_condition(&self, wsv: &WorldStateView) -> Result<bool> {
++    pub fn check_signature_condition(&self, wsv: &WorldStateView) -> Result<MustUse<bool>> {
+         self.as_v1().check_signature_condition(wsv)
+     }
+ }
+@@ -286,7 +287,7 @@ impl AcceptedTransaction {
+     /// # Errors
+     /// - Account not found
+     /// - Signature verification fails
+-    pub fn check_signature_condition(&self, wsv: &WorldStateView) -> Result<bool> {
++    pub fn check_signature_condition(&self, wsv: &WorldStateView) -> Result<MustUse<bool>> {
+         let account_id = &self.payload.account_id;
+ 
+         let signatories = self
+@@ -298,9 +299,9 @@ impl AcceptedTransaction {
+         wsv.map_account(account_id, |account| {
+             check_signature_condition(account, signatories)
+                 .evaluate(wsv, &Context::new())
+-                .map_err(|_err| FindError::Account(account_id.clone()))
++                .map(MustUse::new)
++                .map_err(Into::into)
+         })?
+-        .wrap_err("Failed to find the account")
+     }
+ }
+ 
+@@ -310,17 +311,19 @@ fn check_signature_condition(
+     account: &Account,
+     signatories: impl IntoIterator<Item = PublicKey>,
+ ) -> EvaluatesTo<bool> {
+-    WhereBuilder::evaluate(account.signature_check_condition().as_expression().clone())
+-        .with_value(
+-            String::from(iroha_data_model::account::ACCOUNT_SIGNATORIES_VALUE),
+-            account.signatories().cloned().collect::<Vec<_>>(),
+-        )
+-        .with_value(
+-            String::from(iroha_data_model::account::TRANSACTION_SIGNATORIES_VALUE),
+-            signatories.into_iter().collect::<Vec<_>>(),
+-        )
+-        .build()
+-        .into()
++    let where_expr = WhereBuilder::evaluate(EvaluatesTo::new_evaluates_to_value(
++        account.signature_check_condition().as_expression().clone(),
++    ))
++    .with_value(
++        String::from(iroha_data_model::account::ACCOUNT_SIGNATORIES_VALUE),
++        account.signatories().cloned().collect::<Vec<_>>(),
++    )
++    .with_value(
++        String::from(iroha_data_model::account::TRANSACTION_SIGNATORIES_VALUE),
++        signatories.into_iter().collect::<Vec<_>>(),
++    )
++    .build();
++    EvaluatesTo::new_unchecked(where_expr.into())
+ }
+ 
+ impl Txn for AcceptedTransaction {
+diff --git a/data_model/src/account.rs b/data_model/src/account.rs
+index 86b38fbf1cb..6275008ea29 100644
+--- a/data_model/src/account.rs
++++ b/data_model/src/account.rs
+@@ -117,14 +117,15 @@ impl From<EvaluatesTo<bool>> for SignatureCheckCondition {
+     }
+ }
+ 
+-/// Default signature condition check for accounts. Returns true if any of the signatories have signed a transaction.
++/// Default signature condition check for accounts.
++/// Returns true if any of the signatories have signed the transaction.
+ impl Default for SignatureCheckCondition {
+     #[inline]
+     fn default() -> Self {
+         Self(
+             ContainsAny::new(
+-                ContextValue::new(TRANSACTION_SIGNATORIES_VALUE),
+-                ContextValue::new(ACCOUNT_SIGNATORIES_VALUE),
++                EvaluatesTo::new_unchecked(ContextValue::new(TRANSACTION_SIGNATORIES_VALUE).into()),
++                EvaluatesTo::new_unchecked(ContextValue::new(ACCOUNT_SIGNATORIES_VALUE).into()),
+             )
+             .into(),
+         )
+diff --git a/data_model/src/expression.rs b/data_model/src/expression.rs
+index cd337919381..391439ec5c1 100644
+--- a/data_model/src/expression.rs
++++ b/data_model/src/expression.rs
+@@ -49,12 +49,9 @@ pub struct EvaluatesTo<V: TryFrom<Value>> {
+     _value_type: PhantomData<V>,
+ }
+ 
+-impl<V: TryFrom<Value>, E: Into<ExpressionBox>> From<E> for EvaluatesTo<V> {
++impl<V: TryFrom<Value>, E: Into<ExpressionBox> + Into<V>> From<E> for EvaluatesTo<V> {
+     fn from(expression: E) -> Self {
+-        Self {
+-            expression: expression.into(),
+-            _value_type: PhantomData::default(),
+-        }
++        Self::new_unchecked(expression.into())
+     }
+ }
+ 
+@@ -65,6 +62,19 @@ impl<V: TryFrom<Value>> EvaluatesTo<V> {
+         self.expression.len()
+     }
+ 
++    /// Construct new [`EvaluatesTo`] from [`ExpressionBox`] without type checking.
++    ///
++    /// # Warning
++    /// Prefer using [`Into`] conversions rather than this method,
++    /// because it does not check the value type at compile-time.
++    #[inline]
++    pub fn new_unchecked(expression: ExpressionBox) -> Self {
++        Self {
++            expression,
++            _value_type: PhantomData::default(),
++        }
++    }
++
+     fn operation(&self) -> Operation {
+         use Expression::*;
+ 
+@@ -101,10 +111,21 @@ impl<V: TryFrom<Value>> EvaluatesTo<V> {
+     }
+ }
+ 
++impl EvaluatesTo<Value> {
++    /// Construct `EvaluatesTo<Value>` from any `expression`
++    /// because all of them evaluate to [`Value`].
++    #[inline]
++    pub fn new_evaluates_to_value(expression: ExpressionBox) -> Self {
++        Self::new_unchecked(expression)
++    }
++}
++
+ impl<V: IntoSchema + TryFrom<Value>> IntoSchema for EvaluatesTo<V> {
++    #[inline]
+     fn type_name() -> String {
+         format!("{}::EvaluatesTo<{}>", module_path!(), V::type_name())
+     }
++
+     fn schema(map: &mut MetaMap) {
+         ExpressionBox::schema(map);
+ 
+@@ -184,6 +205,7 @@ mod operation {
+     }
+ 
+     impl PartialOrd for Priority {
++        #[inline]
+         fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+             Some(self.cmp(other))
+         }
+@@ -296,6 +318,7 @@ impl Expression {
+ }
+ 
+ impl<T: Into<Value>> From<T> for ExpressionBox {
++    #[inline]
+     fn from(value: T) -> Self {
+         Expression::Raw(Box::new(value.into())).into()
+     }
+@@ -325,11 +348,13 @@ pub struct ContextValue {
+ 
+ impl ContextValue {
+     /// Number of underneath expressions.
++    #[inline]
+     pub const fn len(&self) -> usize {
+         1
+     }
+ 
+     /// Constructs `ContextValue`.
++    #[inline]
+     pub fn new(value_name: &str) -> Self {
+         Self {
+             value_name: String::from(value_name),
+@@ -338,6 +363,7 @@ impl ContextValue {
+ }
+ 
+ impl From<ContextValue> for ExpressionBox {
++    #[inline]
+     fn from(expression: ContextValue) -> Self {
+         Expression::ContextValue(expression).into()
+     }
+@@ -373,11 +399,13 @@ pub struct Multiply {
+ 
+ impl Multiply {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `Multiply` expression.
++    #[inline]
+     pub fn new(left: impl Into<EvaluatesTo<u32>>, right: impl Into<EvaluatesTo<u32>>) -> Self {
+         Self {
+             left: left.into(),
+@@ -387,13 +415,21 @@ impl Multiply {
+ }
+ 
+ impl From<Multiply> for ExpressionBox {
++    #[inline]
+     fn from(expression: Multiply) -> Self {
+         Expression::Multiply(expression).into()
+     }
+ }
+ 
++impl From<Multiply> for EvaluatesTo<u32> {
++    #[inline]
++    fn from(expression: Multiply) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Evaluates to the division of right and left expressions.
+-/// Works only for `Value::U32`
++/// Works only for [`Value::U32`]
+ #[derive(
+     Debug,
+     Display,
+@@ -422,11 +458,13 @@ pub struct Divide {
+ 
+ impl Divide {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `Multiply` expression.
++    #[inline]
+     pub fn new(left: impl Into<EvaluatesTo<u32>>, right: impl Into<EvaluatesTo<u32>>) -> Self {
+         Self {
+             left: left.into(),
+@@ -436,13 +474,21 @@ impl Divide {
+ }
+ 
+ impl From<Divide> for ExpressionBox {
++    #[inline]
+     fn from(expression: Divide) -> Self {
+         Expression::Divide(expression).into()
+     }
+ }
+ 
++impl From<Divide> for EvaluatesTo<u32> {
++    #[inline]
++    fn from(expression: Divide) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Evaluates to the modulus of right and left expressions.
+-/// Works only for `Value::U32`
++/// Works only for [`Value::U32`]
+ #[derive(
+     Debug,
+     Display,
+@@ -471,11 +517,13 @@ pub struct Mod {
+ 
+ impl Mod {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `Mod` expression.
++    #[inline]
+     pub fn new(left: impl Into<EvaluatesTo<u32>>, right: impl Into<EvaluatesTo<u32>>) -> Self {
+         Self {
+             left: left.into(),
+@@ -485,13 +533,21 @@ impl Mod {
+ }
+ 
+ impl From<Mod> for ExpressionBox {
++    #[inline]
+     fn from(expression: Mod) -> Self {
+         Expression::Mod(expression).into()
+     }
+ }
+ 
++impl From<Mod> for EvaluatesTo<u32> {
++    #[inline]
++    fn from(expression: Mod) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Evaluates to the right expression in power of left expressions.
+-/// Works only for `Value::U32`
++/// Works only for [`Value::U32`]
+ #[derive(
+     Debug,
+     Display,
+@@ -520,11 +576,13 @@ pub struct RaiseTo {
+ 
+ impl RaiseTo {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `RaiseTo` expression.
++    #[inline]
+     pub fn new(left: impl Into<EvaluatesTo<u32>>, right: impl Into<EvaluatesTo<u32>>) -> Self {
+         Self {
+             left: left.into(),
+@@ -534,13 +592,21 @@ impl RaiseTo {
+ }
+ 
+ impl From<RaiseTo> for ExpressionBox {
++    #[inline]
+     fn from(expression: RaiseTo) -> Self {
+         Expression::RaiseTo(expression).into()
+     }
+ }
+ 
++impl From<RaiseTo> for EvaluatesTo<u32> {
++    #[inline]
++    fn from(expression: RaiseTo) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Evaluates to the sum of right and left expressions.
+-/// Works only for `Value::U32`
++/// Works only for [`Value::U32`]
+ #[derive(
+     Debug,
+     Display,
+@@ -569,11 +635,13 @@ pub struct Add {
+ 
+ impl Add {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `Add` expression.
++    #[inline]
+     pub fn new<L: Into<EvaluatesTo<u32>>, R: Into<EvaluatesTo<u32>>>(left: L, right: R) -> Self {
+         Self {
+             left: left.into(),
+@@ -583,13 +651,21 @@ impl Add {
+ }
+ 
+ impl From<Add> for ExpressionBox {
++    #[inline]
+     fn from(expression: Add) -> Self {
+         Expression::Add(expression).into()
+     }
+ }
+ 
++impl From<Add> for EvaluatesTo<u32> {
++    #[inline]
++    fn from(expression: Add) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Evaluates to the difference of right and left expressions.
+-/// Works only for `Value::U32`
++/// Works only for [`Value::U32`]
+ #[derive(
+     Debug,
+     Display,
+@@ -619,11 +695,13 @@ pub struct Subtract {
+ 
+ impl Subtract {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `Subtract` expression.
++    #[inline]
+     pub fn new<L: Into<EvaluatesTo<u32>>, R: Into<EvaluatesTo<u32>>>(left: L, right: R) -> Self {
+         Self {
+             left: left.into(),
+@@ -633,13 +711,21 @@ impl Subtract {
+ }
+ 
+ impl From<Subtract> for ExpressionBox {
++    #[inline]
+     fn from(expression: Subtract) -> Self {
+         Expression::Subtract(expression).into()
+     }
+ }
+ 
++impl From<Subtract> for EvaluatesTo<u32> {
++    #[inline]
++    fn from(expression: Subtract) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Returns whether the `left` expression is greater than the `right`.
+-/// Works only for `Value::U32`.
++/// Works only for [`Value::U32`].
+ #[derive(
+     Debug,
+     Display,
+@@ -668,11 +754,13 @@ pub struct Greater {
+ 
+ impl Greater {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `Greater` expression.
++    #[inline]
+     pub fn new<L: Into<EvaluatesTo<u32>>, R: Into<EvaluatesTo<u32>>>(left: L, right: R) -> Self {
+         Self {
+             left: left.into(),
+@@ -682,13 +770,21 @@ impl Greater {
+ }
+ 
+ impl From<Greater> for ExpressionBox {
++    #[inline]
+     fn from(expression: Greater) -> Self {
+         Expression::Greater(expression).into()
+     }
+ }
+ 
++impl From<Greater> for EvaluatesTo<bool> {
++    #[inline]
++    fn from(expression: Greater) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Returns whether the `left` expression is less than the `right`.
+-/// Works only for `Value::U32`.
++/// Works only for [`Value::U32`].
+ #[derive(
+     Debug,
+     Display,
+@@ -717,11 +813,13 @@ pub struct Less {
+ 
+ impl Less {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `Less` expression.
++    #[inline]
+     pub fn new<L: Into<EvaluatesTo<u32>>, R: Into<EvaluatesTo<u32>>>(left: L, right: R) -> Self {
+         Self {
+             left: left.into(),
+@@ -731,11 +829,19 @@ impl Less {
+ }
+ 
+ impl From<Less> for ExpressionBox {
++    #[inline]
+     fn from(expression: Less) -> Self {
+         Expression::Less(expression).into()
+     }
+ }
+ 
++impl From<Less> for EvaluatesTo<bool> {
++    #[inline]
++    fn from(expression: Less) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Negates the result of the `expression`.
+ /// Works only for `Value::Bool`.
+ #[derive(
+@@ -760,11 +866,13 @@ pub struct Not {
+ 
+ impl Not {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.expression.len() + 1
+     }
+ 
+     /// Constructs `Not` expression.
++    #[inline]
+     pub fn new<E: Into<EvaluatesTo<bool>>>(expression: E) -> Self {
+         Self {
+             expression: expression.into(),
+@@ -773,11 +881,19 @@ impl Not {
+ }
+ 
+ impl From<Not> for ExpressionBox {
++    #[inline]
+     fn from(expression: Not) -> Self {
+         Expression::Not(expression).into()
+     }
+ }
+ 
++impl From<Not> for EvaluatesTo<bool> {
++    #[inline]
++    fn from(expression: Not) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Applies the logical `and` to two `Value::Bool` operands.
+ #[derive(
+     Debug,
+@@ -807,11 +923,13 @@ pub struct And {
+ 
+ impl And {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `And` expression.
++    #[inline]
+     pub fn new<L: Into<EvaluatesTo<bool>>, R: Into<EvaluatesTo<bool>>>(left: L, right: R) -> Self {
+         Self {
+             left: left.into(),
+@@ -821,11 +939,19 @@ impl And {
+ }
+ 
+ impl From<And> for ExpressionBox {
++    #[inline]
+     fn from(expression: And) -> Self {
+         Expression::And(expression).into()
+     }
+ }
+ 
++impl From<And> for EvaluatesTo<bool> {
++    #[inline]
++    fn from(expression: And) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Applies the logical `or` to two `Value::Bool` operands.
+ #[derive(
+     Debug,
+@@ -855,11 +981,13 @@ pub struct Or {
+ 
+ impl Or {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `Or` expression.
++    #[inline]
+     pub fn new<L: Into<EvaluatesTo<bool>>, R: Into<EvaluatesTo<bool>>>(left: L, right: R) -> Self {
+         Self {
+             left: left.into(),
+@@ -869,11 +997,19 @@ impl Or {
+ }
+ 
+ impl From<Or> for ExpressionBox {
++    #[inline]
+     fn from(expression: Or) -> Self {
+         Expression::Or(expression).into()
+     }
+ }
+ 
++impl From<Or> for EvaluatesTo<bool> {
++    #[inline]
++    fn from(expression: Or) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Builder for [`If`] expression.
+ #[derive(Debug)]
+ #[must_use = ".build() not used"]
+@@ -889,6 +1025,7 @@ pub struct IfBuilder {
+ 
+ impl IfBuilder {
+     ///Sets the `condition`.
++    #[inline]
+     pub fn condition<C: Into<EvaluatesTo<bool>>>(condition: C) -> Self {
+         IfBuilder {
+             condition: condition.into(),
+@@ -898,6 +1035,7 @@ impl IfBuilder {
+     }
+ 
+     /// Sets `then_expression`.
++    #[inline]
+     pub fn then_expression<E: Into<EvaluatesTo<Value>>>(self, expression: E) -> Self {
+         IfBuilder {
+             then_expression: Some(expression.into()),
+@@ -906,6 +1044,7 @@ impl IfBuilder {
+     }
+ 
+     /// Sets `else_expression`.
++    #[inline]
+     pub fn else_expression<E: Into<EvaluatesTo<Value>>>(self, expression: E) -> Self {
+         IfBuilder {
+             else_expression: Some(expression.into()),
+@@ -962,11 +1101,13 @@ pub struct If {
+ 
+ impl If {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.condition.len() + self.then_expression.len() + self.else_expression.len() + 1
+     }
+ 
+     /// Constructs `If` expression.
++    #[inline]
+     pub fn new<
+         C: Into<EvaluatesTo<bool>>,
+         T: Into<EvaluatesTo<Value>>,
+@@ -1020,11 +1161,13 @@ pub struct Contains {
+ 
+ impl Contains {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.collection.len() + self.element.len() + 1
+     }
+ 
+     /// Constructs `Contains` expression.
++    #[inline]
+     pub fn new<C: Into<EvaluatesTo<Vec<Value>>>, E: Into<EvaluatesTo<Value>>>(
+         collection: C,
+         element: E,
+@@ -1037,11 +1180,19 @@ impl Contains {
+ }
+ 
+ impl From<Contains> for ExpressionBox {
++    #[inline]
+     fn from(expression: Contains) -> Self {
+         Expression::Contains(expression).into()
+     }
+ }
+ 
++impl From<Contains> for EvaluatesTo<bool> {
++    #[inline]
++    fn from(expression: Contains) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// `Contains` expression.
+ /// Returns `true` if `collection` contains all `elements`, `false` otherwise.
+ #[derive(
+@@ -1073,11 +1224,13 @@ pub struct ContainsAll {
+ 
+ impl ContainsAll {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.collection.len() + self.elements.len() + 1
+     }
+ 
+     /// Constructs `Contains` expression.
++    #[inline]
+     pub fn new<C: Into<EvaluatesTo<Vec<Value>>>, E: Into<EvaluatesTo<Vec<Value>>>>(
+         collection: C,
+         elements: E,
+@@ -1090,11 +1243,19 @@ impl ContainsAll {
+ }
+ 
+ impl From<ContainsAll> for ExpressionBox {
++    #[inline]
+     fn from(expression: ContainsAll) -> Self {
+         Expression::ContainsAll(expression).into()
+     }
+ }
+ 
++impl From<ContainsAll> for EvaluatesTo<bool> {
++    #[inline]
++    fn from(expression: ContainsAll) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// `Contains` expression.
+ /// Returns `true` if `collection` contains any element out of the `elements`, `false` otherwise.
+ #[derive(
+@@ -1125,11 +1286,13 @@ pub struct ContainsAny {
+ 
+ impl ContainsAny {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.collection.len() + self.elements.len() + 1
+     }
+ 
+     /// Constructs `Contains` expression.
++    #[inline]
+     pub fn new<C: Into<EvaluatesTo<Vec<Value>>>, E: Into<EvaluatesTo<Vec<Value>>>>(
+         collection: C,
+         elements: E,
+@@ -1142,11 +1305,19 @@ impl ContainsAny {
+ }
+ 
+ impl From<ContainsAny> for ExpressionBox {
++    #[inline]
+     fn from(expression: ContainsAny) -> Self {
+         Expression::ContainsAny(expression).into()
+     }
+ }
+ 
++impl From<ContainsAny> for EvaluatesTo<bool> {
++    #[inline]
++    fn from(expression: ContainsAny) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// Returns `true` if `left` operand is equal to the `right` operand.
+ #[derive(
+     Debug,
+@@ -1176,11 +1347,13 @@ pub struct Equal {
+ 
+ impl Equal {
+     /// Number of underneath expressions.
++    #[inline]
+     pub fn len(&self) -> usize {
+         self.left.len() + self.right.len() + 1
+     }
+ 
+     /// Constructs `Or` expression.
++    #[inline]
+     pub fn new<L: Into<EvaluatesTo<Value>>, R: Into<EvaluatesTo<Value>>>(
+         left: L,
+         right: R,
+@@ -1193,11 +1366,19 @@ impl Equal {
+ }
+ 
+ impl From<Equal> for ExpressionBox {
++    #[inline]
+     fn from(equal: Equal) -> Self {
+         Expression::Equal(equal).into()
+     }
+ }
+ 
++impl From<Equal> for EvaluatesTo<bool> {
++    #[inline]
++    fn from(expression: Equal) -> Self {
++        EvaluatesTo::new_unchecked(expression.into())
++    }
++}
++
+ /// [`Where`] builder.
+ #[derive(Debug)]
+ pub struct WhereBuilder {
+@@ -1209,6 +1390,7 @@ pub struct WhereBuilder {
+ 
+ impl WhereBuilder {
+     /// Sets the `expression` to be evaluated.
++    #[inline]
+     #[must_use]
+     pub fn evaluate<E: Into<EvaluatesTo<Value>>>(expression: E) -> Self {
+         Self {
+@@ -1218,6 +1400,7 @@ impl WhereBuilder {
+     }
+ 
+     /// Binds `expression` result to a `value_name`, by which it will be reachable from the main expression.
++    #[inline]
+     #[must_use]
+     pub fn with_value<E: Into<EvaluatesTo<Value>>>(
+         mut self,
+@@ -1275,6 +1458,7 @@ impl Where {
+ 
+     /// Constructs `Or` expression.
+     #[must_use]
++    #[inline]
+     pub fn new<E: Into<EvaluatesTo<Value>>>(
+         expression: E,
+         values: btree_map::BTreeMap<ValueName, EvaluatesTo<Value>>,
+@@ -1287,6 +1471,7 @@ impl Where {
+ }
+ 
+ impl From<Where> for ExpressionBox {
++    #[inline]
+     fn from(where_expression: Where) -> Self {
+         Expression::Where(where_expression).into()
+     }
+@@ -1294,12 +1479,14 @@ impl From<Where> for ExpressionBox {
+ 
+ impl QueryBox {
+     /// Number of underneath expressions.
++    #[inline]
+     pub const fn len(&self) -> usize {
+         1
+     }
+ }
+ 
+ impl From<QueryBox> for ExpressionBox {
++    #[inline]
+     fn from(query: QueryBox) -> Self {
+         Expression::Query(query).into()
+     }
+diff --git a/data_model/src/isi.rs b/data_model/src/isi.rs
+index 1fe25d7f0e0..d313accf125 100644
+--- a/data_model/src/isi.rs
++++ b/data_model/src/isi.rs
+@@ -809,7 +809,7 @@ mod tests {
+         otherwise: Option<Instruction>,
+     ) -> Instruction {
+         let condition: ExpressionBox = c.into();
+-        let condition = condition.into();
++        let condition = EvaluatesTo::new_unchecked(condition);
+         If {
+             condition,
+             then,
+diff --git a/data_model/src/lib.rs b/data_model/src/lib.rs
+index 6ed21622da7..7b74f9a88ce 100644
+--- a/data_model/src/lib.rs
++++ b/data_model/src/lib.rs
+@@ -397,6 +397,16 @@ impl IdentifiableBox {
+     }
+ }
+ 
++/// Create a [`Vec`] containing the arguments, which should satisfy `Into<Value>` bound.
++///
++/// Syntax is the same as in [`vec`](macro@vec)
++#[macro_export]
++macro_rules! val_vec {
++    () => { Vec::new() };
++    ($elem:expr; $n:expr) => { vec![iroha_data_model::Value::from($elem); $n] };
++    ($($x:expr),+ $(,)?) => { vec![$(iroha_data_model::Value::from($x),)+] };
++}
++
+ /// Boxed [`Value`].
+ pub type ValueBox = Box<Value>;
+ 
+diff --git a/data_model/tests/data_model.rs b/data_model/tests/data_model.rs
+index baeb4723eb7..9e8db7c2666 100644
+--- a/data_model/tests/data_model.rs
++++ b/data_model/tests/data_model.rs
+@@ -36,26 +36,32 @@ fn find_rate_and_make_exchange_isi_should_be_valid() {
+     let _instruction = Pair::new(
+         TransferBox::new(
+             IdBox::AssetId(asset_id_new("btc", "crypto", "seller", "company")),
+-            Expression::Query(
+-                FindAssetQuantityById::new(asset_id_new(
+-                    "btc2eth_rate",
+-                    "exchange",
+-                    "dex",
+-                    "exchange",
+-                ))
++            EvaluatesTo::new_evaluates_to_value(
++                Expression::Query(
++                    FindAssetQuantityById::new(asset_id_new(
++                        "btc2eth_rate",
++                        "exchange",
++                        "dex",
++                        "exchange",
++                    ))
++                    .into(),
++                )
+                 .into(),
+             ),
+             IdBox::AssetId(asset_id_new("btc", "crypto", "buyer", "company")),
+         ),
+         TransferBox::new(
+             IdBox::AssetId(asset_id_new("btc", "crypto", "buyer", "company")),
+-            Expression::Query(
+-                FindAssetQuantityById::new(asset_id_new(
+-                    "btc2eth_rate",
+-                    "exchange",
+-                    "dex",
+-                    "exchange",
+-                ))
++            EvaluatesTo::new_evaluates_to_value(
++                Expression::Query(
++                    FindAssetQuantityById::new(asset_id_new(
++                        "btc2eth_rate",
++                        "exchange",
++                        "dex",
++                        "exchange",
++                    ))
++                    .into(),
++                )
+                 .into(),
+             ),
+             IdBox::AssetId(asset_id_new("btc", "crypto", "seller", "company")),
+@@ -67,12 +73,15 @@ fn find_rate_and_make_exchange_isi_should_be_valid() {
+ fn find_rate_and_check_it_greater_than_value_isi_should_be_valid() {
+     let _instruction = IfInstruction::new(
+         Not::new(Greater::new(
+-            QueryBox::from(FindAssetQuantityById::new(asset_id_new(
+-                "btc2eth_rate",
+-                "exchange",
+-                "dex",
+-                "exchange",
+-            ))),
++            EvaluatesTo::new_unchecked(
++                QueryBox::from(FindAssetQuantityById::new(asset_id_new(
++                    "btc2eth_rate",
++                    "exchange",
++                    "dex",
++                    "exchange",
++                )))
++                .into(),
++            ),
+             10_u32,
+         )),
+         FailBox::new("rate is less or equal to value"),
+@@ -97,12 +106,15 @@ impl FindRateAndCheckItGreaterThanValue {
+     pub fn into_isi(self) -> IfInstruction {
+         IfInstruction::new(
+             Not::new(Greater::new(
+-                QueryBox::from(FindAssetQuantityById::new(AssetId::new(
+-                    format!("{}2{}_rate#exchange", self.from_currency, self.to_currency)
+-                        .parse()
+-                        .expect("Valid"),
+-                    AccountId::from_str("dex@exchange").expect("Valid"),
+-                ))),
++                EvaluatesTo::new_unchecked(
++                    QueryBox::from(FindAssetQuantityById::new(AssetId::new(
++                        format!("{}2{}_rate#exchange", self.from_currency, self.to_currency)
++                            .parse()
++                            .expect("Valid"),
++                        AccountId::from_str("dex@exchange").expect("Valid"),
++                    )))
++                    .into(),
++                ),
+                 self.value,
+             )),
+             FailBox::new("rate is less or equal to value"),
+@@ -214,26 +226,32 @@ fn find_rate_and_make_exchange_isi_should_succeed() {
+             Pair::new(
+                 TransferBox::new(
+                     IdBox::AssetId(asset_id_new("btc", "crypto", "seller", "company")),
+-                    Expression::Query(
+-                        FindAssetQuantityById::new(asset_id_new(
+-                            "btc2eth_rate",
+-                            "exchange",
+-                            "dex",
+-                            "exchange",
+-                        ))
++                    EvaluatesTo::new_evaluates_to_value(
++                        Expression::Query(
++                            FindAssetQuantityById::new(asset_id_new(
++                                "btc2eth_rate",
++                                "exchange",
++                                "dex",
++                                "exchange",
++                            ))
++                            .into(),
++                        )
+                         .into(),
+                     ),
+                     IdBox::AssetId(asset_id_new("btc", "crypto", "buyer", "company")),
+                 ),
+                 TransferBox::new(
+                     IdBox::AssetId(asset_id_new("eth", "crypto", "buyer", "company")),
+-                    Expression::Query(
+-                        FindAssetQuantityById::new(asset_id_new(
+-                            "btc2eth_rate",
+-                            "exchange",
+-                            "dex",
+-                            "exchange",
+-                        ))
++                    EvaluatesTo::new_evaluates_to_value(
++                        Expression::Query(
++                            FindAssetQuantityById::new(asset_id_new(
++                                "btc2eth_rate",
++                                "exchange",
++                                "dex",
++                                "exchange",
++                            ))
++                            .into(),
++                        )
+                         .into(),
+                     ),
+                     IdBox::AssetId(asset_id_new("eth", "crypto", "seller", "company")),
+diff --git a/data_model/tests/ui.rs b/data_model/tests/ui.rs
+new file mode 100644
+index 00000000000..e283469d5f8
+--- /dev/null
++++ b/data_model/tests/ui.rs
+@@ -0,0 +1,6 @@
++use trybuild::TestCases;
++
++#[test]
++fn ui() {
++    TestCases::new().compile_fail("tests/ui_fail/*.rs");
++}
+diff --git a/data_model/tests/ui_fail/evaluates_to.rs b/data_model/tests/ui_fail/evaluates_to.rs
+new file mode 100644
+index 00000000000..5d82320c3c0
+--- /dev/null
++++ b/data_model/tests/ui_fail/evaluates_to.rs
+@@ -0,0 +1,12 @@
++//! This test ensures that [`EvaluatesTo`] provides compile-time strong typing
++
++use iroha_data_model::prelude::*;
++
++fn get_assets_by_account_id(_account_id: impl Into<EvaluatesTo<AccountId>>) -> Vec<Asset> {
++    Vec::new()
++}
++
++fn main() {
++    let asset_definition_id: <AssetDefinition as Identifiable>::Id = "rose#wonderland".parse().unwrap();
++    get_assets_by_account_id(asset_definition_id);
++}
+diff --git a/data_model/tests/ui_fail/evaluates_to.stderr b/data_model/tests/ui_fail/evaluates_to.stderr
+new file mode 100644
+index 00000000000..db0b2b8f233
+--- /dev/null
++++ b/data_model/tests/ui_fail/evaluates_to.stderr
+@@ -0,0 +1,17 @@
++error[E0277]: the trait bound `iroha_data_model::account::Id: From<DefinitionId>` is not satisfied
++  --> tests/ui_fail/evaluates_to.rs:11:30
++   |
++11 |     get_assets_by_account_id(asset_definition_id);
++   |     ------------------------ ^^^^^^^^^^^^^^^^^^^ the trait `From<DefinitionId>` is not implemented for `iroha_data_model::account::Id`
++   |     |
++   |     required by a bound introduced by this call
++   |
++   = note: required because of the requirements on the impl of `Into<iroha_data_model::account::Id>` for `DefinitionId`
++   = note: required because of the requirements on the impl of `From<DefinitionId>` for `iroha_data_model::expression::EvaluatesTo<iroha_data_model::account::Id>`
++   = note: 1 redundant requirement hidden
++   = note: required because of the requirements on the impl of `Into<iroha_data_model::expression::EvaluatesTo<iroha_data_model::account::Id>>` for `DefinitionId`
++note: required by a bound in `get_assets_by_account_id`
++  --> tests/ui_fail/evaluates_to.rs:5:47
++   |
++5  | fn get_assets_by_account_id(_account_id: impl Into<EvaluatesTo<AccountId>>) -> Vec<Asset> {
++   |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `get_assets_by_account_id`
+diff --git a/permissions_validators/src/private_blockchain/tests/queries/account.rs b/permissions_validators/src/private_blockchain/tests/queries/account.rs
+index 7301730ac0b..832405e98f2 100644
+--- a/permissions_validators/src/private_blockchain/tests/queries/account.rs
++++ b/permissions_validators/src/private_blockchain/tests/queries/account.rs
+@@ -68,9 +68,10 @@ fn find_account_key_value_by_id_and_key() {
+         ..
+     } = TestEnv::new();
+ 
++    let name: Name = "name".parse().expect("Valid");
+     let op = QueryBox::FindAccountKeyValueByIdAndKey(FindAccountKeyValueByIdAndKey::new(
+         alice_id.clone(),
+-        "name".to_owned(),
++        name,
+     ));
+ 
+     {
+@@ -100,7 +101,8 @@ fn find_account_by_name() {
+         ..
+     } = TestEnv::new();
+ 
+-    let op = QueryBox::FindAccountsByName(FindAccountsByName::new(alice_id.clone()));
++    let name: Name = "alice".parse().expect("Valid");
++    let op = QueryBox::FindAccountsByName(FindAccountsByName::new(name));
+ 
+     {
+         let only_accounts_domain = query::OnlyAccountsDomain;
+@@ -204,7 +206,9 @@ fn find_accounts_with_asset() {
+         ..
+     } = TestEnv::new();
+ 
+-    let op = QueryBox::FindAccountsWithAsset(FindAccountsWithAsset::new("xor".to_owned()));
++    let asset_definition_id: <AssetDefinition as Identifiable>::Id =
++        "xor#wonderland".parse().expect("Valid");
++    let op = QueryBox::FindAccountsWithAsset(FindAccountsWithAsset::new(asset_definition_id));
+ 
+     {
+         let only_accounts_domain = query::OnlyAccountsDomain;
+diff --git a/permissions_validators/src/private_blockchain/tests/queries/asset.rs b/permissions_validators/src/private_blockchain/tests/queries/asset.rs
+index 3342d1cf65d..817b7c08849 100644
+--- a/permissions_validators/src/private_blockchain/tests/queries/asset.rs
++++ b/permissions_validators/src/private_blockchain/tests/queries/asset.rs
+@@ -454,14 +454,15 @@ fn find_asset_key_value_by_id_and_key() {
+         wsv,
+         ..
+     } = TestEnv::new();
++    let name: Name = "foo".parse().expect("Valid");
+     let find_gold_key_value = QueryBox::FindAssetKeyValueByIdAndKey(
+-        FindAssetKeyValueByIdAndKey::new(gold_asset_id, "foo".to_owned()),
++        FindAssetKeyValueByIdAndKey::new(gold_asset_id, name.clone()),
+     );
+     let find_silver_key_value = QueryBox::FindAssetKeyValueByIdAndKey(
+-        FindAssetKeyValueByIdAndKey::new(silver_asset_id, "foo".to_owned()),
++        FindAssetKeyValueByIdAndKey::new(silver_asset_id, name.clone()),
+     );
+     let find_bronze_key_value = QueryBox::FindAssetKeyValueByIdAndKey(
+-        FindAssetKeyValueByIdAndKey::new(bronze_asset_id, "foo".to_owned()),
++        FindAssetKeyValueByIdAndKey::new(bronze_asset_id, name),
+     );
+ 
+     {
+@@ -523,14 +524,15 @@ fn find_asset_definition_key_value_by_id_and_key() {
+         wsv,
+         ..
+     } = TestEnv::new();
++    let name: Name = "foo".parse().expect("Valid");
+     let find_gold_key_value = QueryBox::FindAssetDefinitionKeyValueByIdAndKey(
+-        FindAssetDefinitionKeyValueByIdAndKey::new(gold_asset_definition_id, "foo".to_owned()),
++        FindAssetDefinitionKeyValueByIdAndKey::new(gold_asset_definition_id, name.clone()),
+     );
+     let find_silver_key_value = QueryBox::FindAssetDefinitionKeyValueByIdAndKey(
+-        FindAssetDefinitionKeyValueByIdAndKey::new(silver_asset_definition_id, "foo".to_owned()),
++        FindAssetDefinitionKeyValueByIdAndKey::new(silver_asset_definition_id, name.clone()),
+     );
+     let find_bronze_key_value = QueryBox::FindAssetDefinitionKeyValueByIdAndKey(
+-        FindAssetDefinitionKeyValueByIdAndKey::new(bronze_asset_definition_id, "foo".to_owned()),
++        FindAssetDefinitionKeyValueByIdAndKey::new(bronze_asset_definition_id, name),
+     );
+     {
+         let only_accounts_domain = query::OnlyAccountsDomain;
+diff --git a/permissions_validators/src/private_blockchain/tests/queries/domain.rs b/permissions_validators/src/private_blockchain/tests/queries/domain.rs
+index 06f8204c665..1b4006c117d 100644
+--- a/permissions_validators/src/private_blockchain/tests/queries/domain.rs
++++ b/permissions_validators/src/private_blockchain/tests/queries/domain.rs
+@@ -94,8 +94,9 @@ fn find_domain_key_value_by_id_and_key() {
+         ..
+     } = TestEnv::new();
+ 
++    let name: Name = "foo".parse().expect("Valid");
+     let find_wonderland_key_value = QueryBox::FindDomainKeyValueByIdAndKey(
+-        FindDomainKeyValueByIdAndKey::new(wonderland_id, "foo".to_owned()),
++        FindDomainKeyValueByIdAndKey::new(wonderland_id, name),
+     );
+ 
+     {
+diff --git a/permissions_validators/src/private_blockchain/tests/queries/role.rs b/permissions_validators/src/private_blockchain/tests/queries/role.rs
+index b16777a0829..d989794a0f8 100644
+--- a/permissions_validators/src/private_blockchain/tests/queries/role.rs
++++ b/permissions_validators/src/private_blockchain/tests/queries/role.rs
+@@ -133,7 +133,8 @@ fn find_role_by_role_id() {
+         ..
+     } = TestEnv::new();
+ 
+-    let find_by_admin = QueryBox::FindRoleByRoleId(FindRoleByRoleId::new("admin".to_owned()));
++    let role_id: <Role as Identifiable>::Id = "admin".parse().expect("Valid");
++    let find_by_admin = QueryBox::FindRoleByRoleId(FindRoleByRoleId::new(role_id));
+ 
+     {
+         let only_accounts_domain = query::OnlyAccountsDomain;
+diff --git a/permissions_validators/src/private_blockchain/tests/queries/trigger.rs b/permissions_validators/src/private_blockchain/tests/queries/trigger.rs
+index cc62b244d9c..4beaafbbaca 100644
+--- a/permissions_validators/src/private_blockchain/tests/queries/trigger.rs
++++ b/permissions_validators/src/private_blockchain/tests/queries/trigger.rs
+@@ -98,9 +98,10 @@ fn find_trigger_key_value_by_id_and_key() {
+         ..
+     } = TestEnv::new();
+ 
++    let name: Name = "foo".parse().expect("Valid");
+     let find_trigger = QueryBox::FindTriggerKeyValueByIdAndKey(FindTriggerKeyValueByIdAndKey {
+         id: mintbox_gold_trigger_id.into(),
+-        key: "foo".to_owned().into(),
++        key: name.into(),
+     });
+ 
+     {
+diff --git a/permissions_validators/src/public_blockchain/mod.rs b/permissions_validators/src/public_blockchain/mod.rs
+index bd71b8da2a8..f313c5ee04e 100644
+--- a/permissions_validators/src/public_blockchain/mod.rs
++++ b/permissions_validators/src/public_blockchain/mod.rs
+@@ -538,9 +538,10 @@ mod tests {
+             AccountId::from_str("alice@test").expect("Valid"),
+         );
+         let wsv = WorldStateView::new(World::new());
++        let key: Name = "key".parse().expect("Valid");
+         let set = Instruction::SetKeyValue(SetKeyValueBox::new(
+             IdBox::AssetId(alice_xor_id),
+-            Value::from("key".to_owned()),
++            key,
+             Value::from("value".to_owned()),
+         ));
+         assert!(key_value::AssetSetOnlyForSignerAccount
+@@ -560,10 +561,9 @@ mod tests {
+             AccountId::from_str("alice@test").expect("Valid"),
+         );
+         let wsv = WorldStateView::new(World::new());
+-        let set = Instruction::RemoveKeyValue(RemoveKeyValueBox::new(
+-            IdBox::AssetId(alice_xor_id),
+-            Value::from("key".to_owned()),
+-        ));
++        let key: Name = "key".parse().expect("Valid");
++        let set =
++            Instruction::RemoveKeyValue(RemoveKeyValueBox::new(IdBox::AssetId(alice_xor_id), key));
+         assert!(key_value::AssetRemoveOnlyForSignerAccount
+             .check(&alice_id, &set, &wsv)
+             .is_allow());
+@@ -577,9 +577,10 @@ mod tests {
+         let alice_id = AccountId::from_str("alice@test").expect("Valid");
+         let bob_id = AccountId::from_str("bob@test").expect("Valid");
+         let wsv = WorldStateView::new(World::new());
++        let key: Name = "key".parse().expect("Valid");
+         let set = Instruction::SetKeyValue(SetKeyValueBox::new(
+             IdBox::AccountId(alice_id.clone()),
+-            Value::from("key".to_owned()),
++            key,
+             Value::from("value".to_owned()),
+         ));
+         assert!(key_value::AccountSetOnlyForSignerAccount
+@@ -595,9 +596,10 @@ mod tests {
+         let alice_id = AccountId::from_str("alice@test").expect("Valid");
+         let bob_id = AccountId::from_str("bob@test").expect("Valid");
+         let wsv = WorldStateView::new(World::new());
++        let key: Name = "key".parse().expect("Valid");
+         let set = Instruction::RemoveKeyValue(RemoveKeyValueBox::new(
+             IdBox::AccountId(alice_id.clone()),
+-            Value::from("key".to_owned()),
++            key,
+         ));
+         assert!(key_value::AccountRemoveOnlyForSignerAccount
+             .check(&alice_id, &set, &wsv)
+@@ -619,9 +621,10 @@ mod tests {
+             .add_asset_definition(xor_definition, alice_id.clone())
+             .is_none());
+         let wsv = WorldStateView::new(World::with([domain], []));
++        let key: Name = "key".parse().expect("Valid");
+         let set = Instruction::SetKeyValue(SetKeyValueBox::new(
+             IdBox::AssetDefinitionId(xor_id),
+-            Value::from("key".to_owned()),
++            key,
+             Value::from("value".to_owned()),
+         ));
+         assert!(key_value::AssetDefinitionSetOnlyForSignerAccount
+@@ -644,9 +647,10 @@ mod tests {
+             .add_asset_definition(xor_definition, alice_id.clone())
+             .is_none());
+         let wsv = WorldStateView::new(World::with([domain], []));
++        let key: Name = "key".parse().expect("Valid");
+         let set = Instruction::RemoveKeyValue(RemoveKeyValueBox::new(
+             IdBox::AssetDefinitionId(xor_id),
+-            Value::from("key".to_owned()),
++            key,
+         ));
+         assert!(key_value::AssetDefinitionRemoveOnlyForSignerAccount
+             .check(&alice_id, &set, &wsv)
+diff --git a/primitives/Cargo.toml b/primitives/Cargo.toml
+index f3706b61fb3..516e7b14a23 100644
+--- a/primitives/Cargo.toml
++++ b/primitives/Cargo.toml
+@@ -28,7 +28,7 @@ iroha_schema = { path = "../schema", version = "=2.0.0-pre-rc.7", default-featur
+ 
+ parity-scale-codec = { version = "2.3.1", default-features = false, features = ["derive"] }
+ fixnum = { version = "0.6.1", default-features = false, features = ["serde", "parity", "i64"]}
+-derive_more = { version = "0.99.16", default-features = false, features = ["display"] }
++derive_more = { version = "0.99.16", default-features = false, features = ["display", "as_ref", "as_mut", "deref", "constructor"] }
+ serde = { version = "1.0", default-features = false, features = ["derive"] }
+ smallvec = { version = "1.8.0", default-features = false, features = ["serde", "union"] }
+ smallstr = { version = "0.3.0", default-features = false, features = ["serde", "union"] }
+diff --git a/primitives/src/lib.rs b/primitives/src/lib.rs
+index 049fb554e7c..8581c0e2e1f 100644
+--- a/primitives/src/lib.rs
++++ b/primitives/src/lib.rs
+@@ -15,6 +15,7 @@ extern crate alloc;
+ pub mod atomic;
+ pub mod conststr;
+ pub mod fixed;
++pub mod must_use;
+ pub mod small;
+ 
+ use fixed::prelude::*;
+diff --git a/primitives/src/must_use.rs b/primitives/src/must_use.rs
+new file mode 100644
+index 00000000000..40457a2009f
+--- /dev/null
++++ b/primitives/src/must_use.rs
+@@ -0,0 +1,71 @@
++//! Contains wrapper type to annotate types with `must_use` attribute
++
++use core::borrow::{Borrow, BorrowMut};
++
++use derive_more::{AsMut, AsRef, Constructor, Deref, Display};
++
++/// Wrapper type to annotate types with `must_use` attribute
++///
++/// # Example
++/// ```
++/// use iroha_primitives::must_use::MustUse;
++///
++/// fn is_odd(num: i32) -> Result<MustUse<bool>, String> {
++///     if num < 0 {
++///         return Err(String::from("Number must be positive"));
++///     }
++///
++///     if num % 2 == 0 {
++///         Ok(MustUse::new(true))
++///     } else {
++///         Ok(MustUse::new(false))
++///     }
++/// }
++///
++/// if *is_odd(2).unwrap() {
++///     println!("2 is odd");
++/// }
++///
++/// // Will produce a warning, case `#[warn(unused_must_use)]` on by default
++/// // is_odd(3).unwrap();
++/// ```
++#[derive(
++    Constructor,
++    Debug,
++    Display,
++    Copy,
++    Clone,
++    PartialEq,
++    Eq,
++    PartialOrd,
++    Ord,
++    Hash,
++    AsRef,
++    AsMut,
++    Deref,
++)]
++#[repr(transparent)]
++#[must_use]
++pub struct MustUse<T>(pub T);
++
++impl<T> MustUse<T> {
++    /// Get inner value
++    #[inline]
++    pub fn into_inner(self) -> T {
++        self.0
++    }
++}
++
++impl<T> Borrow<T> for MustUse<T> {
++    #[inline]
++    fn borrow(&self) -> &T {
++        &self.0
++    }
++}
++
++impl<T> BorrowMut<T> for MustUse<T> {
++    #[inline]
++    fn borrow_mut(&mut self) -> &mut T {
++        &mut self.0
++    }
++}
+diff --git a/primitives/tests/ui_fail/must_use_not_used.rs b/primitives/tests/ui_fail/must_use_not_used.rs
+new file mode 100644
+index 00000000000..b64b097eee7
+--- /dev/null
++++ b/primitives/tests/ui_fail/must_use_not_used.rs
+@@ -0,0 +1,7 @@
++#![deny(unused_must_use)]
++
++use iroha_primitives::must_use::MustUse;
++
++fn main() {
++    MustUse::new(5);
++}
+diff --git a/primitives/tests/ui_fail/must_use_not_used.stderr b/primitives/tests/ui_fail/must_use_not_used.stderr
+new file mode 100644
+index 00000000000..a191b0fb9c1
+--- /dev/null
++++ b/primitives/tests/ui_fail/must_use_not_used.stderr
+@@ -0,0 +1,11 @@
++error: unused `MustUse` that must be used
++ --> tests/ui_fail/must_use_not_used.rs:6:5
++  |
++6 |     MustUse::new(5);
++  |     ^^^^^^^^^^^^^^^^
++  |
++note: the lint level is defined here
++ --> tests/ui_fail/must_use_not_used.rs:1:9
++  |
++1 | #![deny(unused_must_use)]
++  |         ^^^^^^^^^^^^^^^

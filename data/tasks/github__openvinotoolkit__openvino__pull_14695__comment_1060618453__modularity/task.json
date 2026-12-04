@@ -1,0 +1,14 @@
+{
+  "id": "github__openvinotoolkit__openvino__pull_14695__comment_1060618453__modularity",
+  "repo": "openvinotoolkit/openvino",
+  "start_sha": "6f507d90738da7bd0a33f0a9ffb66f1199f39b64",
+  "locality": {
+    "diff_hunk": "@@ -125,16 +115,14 @@ void Graph::CreateGraph(const std::vector<NodePtr> &graphNodes,\n     CPU_DEBUG_CAP_ENABLE(serialize(*this));\n }\n \n-template void Graph::CreateGraph(const std::shared_ptr<const ngraph::Function>&,\n-        const ExtensionManager::Ptr&, WeightsSharing::Ptr&, const std::shared_ptr<std::mutex>& mutex);\n-template void Graph::CreateGraph(const CNNNetwork&,\n-        const ExtensionManager::Ptr&, WeightsSharing::Ptr&, const std::shared_ptr<std::mutex>& mutex);\n+template void Graph::CreateGraph(const std::shared_ptr<const ngraph::Function>&, RuntimeEnv::Ptr);\n+template void Graph::CreateGraph(const CNNNetwork&, RuntimeEnv::Ptr);\n \n-void Graph::Replicate(const std::shared_ptr<const ov::Model> &subgraph, const ExtensionManager::Ptr& extMgr) {\n+void Graph::Replicate(const std::shared_ptr<const ov::Model> &subgraph) {\n     this->_name = \"subgraph\";\n     this->reuse_io_tensors = false;\n \n-    isQuantizedFlag = (config.lpTransformsMode == Config::On) &&\n+    isQuantizedFlag = (rtEnv->config.lpTransformsMode == Config::On) &&",
+    "line": 125,
+    "path": "src/plugins/intel_cpu/src/graph.cpp",
+    "start_line": 125
+  },
+  "category": "modularity",
+  "task_instruction": "This flag can definitely be a part of the `rtEnv`, so could you please move this check to the rtEnv initialization stage.",
+  "inferred_language": "C++"
+}

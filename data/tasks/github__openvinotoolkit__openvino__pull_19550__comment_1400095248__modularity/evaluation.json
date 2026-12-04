@@ -1,0 +1,27 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "src/**",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "configure_command": "set -e; git submodule update --init --recursive --jobs 8; cmake -S . -B build-oracle -GNinja -DCMAKE_BUILD_TYPE=Debug -DENABLE_TESTS=ON -DENABLE_FUNCTIONAL_TESTS=ON -DENABLE_PYTHON=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_FLAGS='-O0 -g --coverage' -DCMAKE_CXX_FLAGS='-O0 -g --coverage' -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_SHARED_LINKER_FLAGS=--coverage",
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\nset -e; export CCACHE_BASEDIR=$PWD; cmake --build build-oracle --target ov_cpu_func_tests -j8\nset -e; export LD_LIBRARY_PATH=$PWD/bin/intel64/Debug; bin/intel64/Debug/ov_cpu_func_tests --gtest_filter=OVClassConfigTestCPU.smoke_PluginGetPropertiesDoesNotThrow --gtest_color=no; printf 'cpu-plugin-properties-ok\\n'",
+  "test_timeout_seconds": 14400,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++/gcov 9.4, CMake/Ninja, ccache, exact recursive submodules, OpenVINO CPU functional tests; repository is /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

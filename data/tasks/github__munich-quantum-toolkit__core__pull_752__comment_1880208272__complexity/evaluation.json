@@ -1,0 +1,29 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**",
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\nset -e; mkdir -p oracle-src; cp '/opt/oracle/harnesses/CMakeLists.mqt96.txt' oracle-src/CMakeLists.txt; cmake -S oracle-src -B build-oracle -GNinja -DPRODUCTION_ROOT=$PWD -DORACLE_SOURCE='/opt/oracle/harnesses/mqt_dcx_inverse.cpp' -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-O0 -g --coverage' -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_SHARED_LINKER_FLAGS=--coverage; cmake --build build-oracle --target mqt-dcx-oracle -j2\nset -e; out=$(./build-oracle/mqt-dcx-oracle); printf '%s\\n' \"$out\"; test \"$out\" = 'true 4'",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++/gcov 11.4, CMake, Ninja, and repository-pinned FetchContent dependencies; repository is /workspace.",
+  "grading_env": {
+    "CMAKE_TOOLCHAIN_FILE": "/opt/deps/mqt-deps/toolchain.cmake"
+  },
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

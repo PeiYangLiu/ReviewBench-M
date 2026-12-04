@@ -1,0 +1,29 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "core-bundle/src/**/*.php",
+    "core-bundle/contao/**/*.php"
+  ],
+  "test_files": [
+    "test/**",
+    "tests/**",
+    "spec/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/spec/**",
+    "oracle/**",
+    "oracle_*",
+    "**/*Test.php",
+    "**/*_spec.rb",
+    "OracleModelVirtualFieldsTest.php"
+  ],
+  "allow_test_callsite_sync_files": [
+    "core-bundle/tests/Contao/ModelTest.php"
+  ],
+  "test_command": "cd /workspace && cp -a /opt/oracle/fixtures/. /workspace/; rm -f /tmp/oracle-coverage.json; export HOME=/workspace XDEBUG_MODE=coverage ORACLE_TARGET=/workspace/core-bundle/contao/library/Contao/Model.php ORACLE_COVERAGE_JSON=/tmp/oracle-coverage.json; bash -lc 'php -d auto_prepend_file=/opt/oracle/tools/php_coverage_prepend.php vendor/bin/phpunit -c core-bundle/phpunit.xml.dist OracleModelVirtualFieldsTest.php --filter testSetRowExpandsVirtualFields'",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "php:8.2-cli-bookworm, Xdebug; fresh fetch exact start_sha; evaluator=/usr/local/bin/python. Supplied bookworm runtime /usr/local is copied. Grader alone injects /opt/oracle; original oracle inner operations/assertions unchanged; no full suite beyond oracle selection is claimed.",
+  "apply_oracle_repairs": true
+}

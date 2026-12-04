@@ -1,0 +1,14 @@
+{
+  "id": "github__thunder-id__thunderid__pull_958__comment_2660493624__duplication",
+  "repo": "thunder-id/thunderid",
+  "start_sha": "661049ae2d39b4ecfd193272ed97bf9ae486b49c",
+  "locality": {
+    "diff_hunk": "@@ -387,15 +391,104 @@ func (uh *userHandler) HandleSelfUserCredentialUpdateRequest(w http.ResponseWrit\n \t\treturn\n \t}\n \n-\tif svcErr := uh.userService.UpdateUserCredentials(userID, updateRequest.Attributes); svcErr != nil {\n-\t\thandleError(w, svcErr)\n+\t// Parse the attributes to get credential types and values\n+\tvar attrs map[string]json.RawMessage\n+\tif err := json.Unmarshal(updateRequest.Attributes, &attrs); err != nil {\n+\t\thandleError(w, &ErrorInvalidRequestFormat)\n+\t\treturn\n+\t}\n+\n+\tif len(attrs) == 0 {\n+\t\thandleError(w, &ErrorMissingCredentials)\n \t\treturn\n \t}\n \n+\t// Update each credential type\n+\tfor credentialType, credentialValue := range attrs {",
+    "line": 407,
+    "path": "backend/internal/user/handler.go",
+    "start_line": 407
+  },
+  "category": "duplication",
+  "task_instruction": "Shouldn't we move this to service layer? IMO validation for credential types, parsing and hashing should be performed at the service layer. In future, there maybe a requirement to update credentials from a executor or some other service and it directly calls the user service. With the current implementation executor or some external service has to duplicate the validation/ hashing/ etc in their side. Should be able to accept `json.RawMessage` in the user service method similar to `UpdateUserAttributes` method",
+  "inferred_language": "Go"
+}

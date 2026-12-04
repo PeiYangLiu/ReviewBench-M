@@ -1,0 +1,21 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "*.cs",
+    "*.csproj",
+    "*.props",
+    "*.targets"
+  ],
+  "test_files": [
+    "test/**",
+    "tests/**",
+    "src/Tests/**",
+    "**/*.Tests/**"
+  ],
+  "test_command": "bash /opt/oracle/prepare.sh && cd /opt/oracle/task/repo && dotnet test test/ReverseProxy.Tests/Yarp.ReverseProxy.Tests.csproj --no-restore --no-build -f net8.0 --filter FullyQualifiedName~Yarp.ReverseProxy.Configuration.Tests.ConfigValidatorTests --nologo -v minimal",
+  "test_timeout_seconds": 2400,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Pinned .NET SDK 8.0; /workspace contains the pristine repository.",
+  "apply_oracle_repairs": true
+}

@@ -1,0 +1,14 @@
+{
+  "id": "github__asterinas__asterinas__pull_512__comment_1411823983__complexity",
+  "repo": "asterinas/asterinas",
+  "start_sha": "924a58adc3e8fd7619ae45af110b80a0694761fd",
+  "locality": {
+    "diff_hunk": "@@ -0,0 +1,174 @@\n+use core::sync::atomic::{AtomicBool, Ordering};\n+\n+use alloc::sync::Arc;\n+use jinux_frame::sync::SpinLock;\n+\n+use crate::events::IoEvents;\n+use crate::net::iface::{EventHandler, RawTcpSocket};\n+use crate::net::poll_ifaces;\n+use crate::prelude::*;\n+\n+use crate::process::signal::{Pollee, Poller};\n+use crate::{\n+    net::iface::{AnyBoundSocket, IpEndpoint},\n+    return_errno_with_message,\n+};\n+\n+use super::{connected::ConnectedStream, listen::ListenStream};\n+\n+pub struct ConnectingStream {\n+    nonblocking: AtomicBool,\n+    bound_socket: Arc<AnyBoundSocket>,\n+    pollee: Pollee,\n+    state: SpinLock<State>,\n+}\n+\n+enum State {",
+    "line": 26,
+    "path": "services/libs/jinux-std/src/net/socket/ip/stream/connecting.rs",
+    "start_line": 26
+  },
+  "category": "complexity",
+  "task_instruction": "I appreciate that spliting the connecting stream from init stream. This helps simplify the connect code. I think we should allow state change from ConnectingStream to InitStream, instead of maintain a `Init` state in ConnectingStream. First, Suppose if a socket is not bound to any port when connecting, the socket will be bound to empheral port (by kernel) to do connecting. If the connecting request is refused, the port will be released. Then it will become an unbound socket. However, `ConnectingStream` always suppose it is bound. Second, a `ConnectingStream` have a `listen` method is to some extend strange.",
+  "inferred_language": "Rust"
+}

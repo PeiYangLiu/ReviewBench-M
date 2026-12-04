@@ -1,0 +1,25 @@
+{
+  "environment_file_replacements": [
+    {
+      "old_sha256": "76c0d6474c3ab5f0a0dbeea00cd243dce431365b81c0b21e51554e65f630b4a3",
+      "path": "Cargo.toml",
+      "reason": "Pins each variant to its exact commit-era Vector workspace manifest while the source-only golden crosses the vector-lib dependency consolidation.",
+      "source": "session/111/start-Cargo.toml",
+      "source_sha256": "76c0d6474c3ab5f0a0dbeea00cd243dce431365b81c0b21e51554e65f630b4a3"
+    },
+    {
+      "old_sha256": "99604395560ee61787fac9f6f03c74d373a47b68a15ee5d92517c7cb4ecba930",
+      "path": "Cargo.lock",
+      "reason": "Pins the exact start and target dependency graphs required by their respective production APIs.",
+      "source": "session/111/start-Cargo.lock",
+      "source_sha256": "99604395560ee61787fac9f6f03c74d373a47b68a15ee5d92517c7cb4ecba930"
+    }
+  ],
+  "session_files": [
+    {
+      "path": "tests/oracle_datadog.rs",
+      "purpose": "Generate and deserialize the real public Datadog logs sink configuration without compiling target-only unit-test modules.",
+      "source": "session/111/oracle_datadog.rs"
+    }
+  ]
+}

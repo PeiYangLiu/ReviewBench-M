@@ -1,0 +1,13 @@
+{
+  "id": "github__WikiEducationFoundation__WikiEduDashboard__pull_6461__comment_2389371762__modularity",
+  "repo": "WikiEducationFoundation/WikiEduDashboard",
+  "start_sha": "b7ae44b3a0e0a4aa65c362f8433cf511d378de9f",
+  "locality": {
+    "line": 65,
+    "path": "app/services/update_course_wiki_timeslices.rb",
+    "start_line": 65
+  },
+  "category": "modularity",
+  "task_instruction": "I think `UpdateCourseWikiTimeslices` and `SplitTimeslice` are too tightly coupled. Ideally, I think `SplitTimeslice` would only be responsible for splitting a timeslice, not for fetching, calculating and storing stats, or updating other records. Is that practical?",
+  "inferred_language": "Ruby"
+}

@@ -1,0 +1,608 @@
+{
+  "schema": "reviewbench-m-dockerhub/v1",
+  "benchmark_revision": "reviewbench-m-v1",
+  "repository": "ttv56/reviewbench",
+  "count": 100,
+  "images": {
+    "github__APSIMInitiative__ApsimX__pull_7156__comment_821196504__modularity": {
+      "image": "ttv56/reviewbench:github__APSIMInitiative__ApsimX__pull_7156__comment_821196504__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:d2f00df7a942e3b1a2e3a1035f8958a925c7a78fbc84b77e6eeba48e2aa901df"
+      ]
+    },
+    "github__AvaloniaUI__Avalonia__pull_21875__comment_3958471230__architecture": {
+      "image": "ttv56/reviewbench:github__AvaloniaUI__Avalonia__pull_21875__comment_3958471230__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:f2b04440d02b94d9c33678db47c66fef8c40ea235f885a66c8abed3c01f9995a"
+      ]
+    },
+    "github__AvaloniaUI__Avalonia__pull_22774__comment_4554162964__architecture": {
+      "image": "ttv56/reviewbench:github__AvaloniaUI__Avalonia__pull_22774__comment_4554162964__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:9785e131e7c5933671c31b9a149429be3804461c0ca3220f47ec6806c158bc83"
+      ]
+    },
+    "github__Azure__azure-kusto-java__pull_335__comment_1432746104__api_design": {
+      "image": "ttv56/reviewbench:github__Azure__azure-kusto-java__pull_335__comment_1432746104__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:9034d3deaa995196f2bfff55c3c53264e9145174c70172f1b9ac66ce4a1a15e6"
+      ]
+    },
+    "github__ComputationalRadiationPhysics__picongpu__pull_5493__comment_2526151445__duplication": {
+      "image": "ttv56/reviewbench:github__ComputationalRadiationPhysics__picongpu__pull_5493__comment_2526151445__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:f9da7a0611658ff6a7e358367b0f66456e8bf8dd14a747ccd2478e1e0a88773b"
+      ]
+    },
+    "github__Consensys__web3signer__pull_489__comment_789312375__modularity": {
+      "image": "ttv56/reviewbench:github__Consensys__web3signer__pull_489__comment_789312375__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:07d24f29b771775770faef4c26d7f83459d4c8e86ef731882c030e3c08e443e9"
+      ]
+    },
+    "github__Constellation-Labs__tessellation__pull_1398__comment_2717994910__duplication": {
+      "image": "ttv56/reviewbench:github__Constellation-Labs__tessellation__pull_1398__comment_2717994910__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:45a763a86c28ea691a1219a5a5cf62da69d7b36b1a7171919424da089823deb5"
+      ]
+    },
+    "github__DLR-FT__wasm-interpreter__pull_99__comment_1857404043__complexity": {
+      "image": "ttv56/reviewbench:github__DLR-FT__wasm-interpreter__pull_99__comment_1857404043__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:4d15baf7610079a11271e701de8e1f604e3f17b3ead828d93153de8231beebd3"
+      ]
+    },
+    "github__DeFiCh__ain__pull_1583__comment_1028043823__modularity": {
+      "image": "ttv56/reviewbench:github__DeFiCh__ain__pull_1583__comment_1028043823__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:0f72adddb7da5f0f02fba96c7a7bb8c6d62a152ef0e40f316df61bb5cfd1fe0d"
+      ]
+    },
+    "github__EmumbaOrg__postgres-invoice-pilot__pull_161__comment_2626811464__modularity": {
+      "image": "ttv56/reviewbench:github__EmumbaOrg__postgres-invoice-pilot__pull_161__comment_2626811464__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:4d15ad9ab2ba360ffef16e2f68630fadc2b659d7a91544861e8ce91e8219323b"
+      ]
+    },
+    "github__GoogleCloudPlatform__terraform-google-conversion__pull_806__comment_947033816__readability": {
+      "image": "ttv56/reviewbench:github__GoogleCloudPlatform__terraform-google-conversion__pull_806__comment_947033816__readability",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:e14b432f16b173c2d164e8f3b6ad6a7505473c68e448eb7459e72065f0733555"
+      ]
+    },
+    "github__LMMS__lmms__pull_6610__comment_1435713441__modularity": {
+      "image": "ttv56/reviewbench:github__LMMS__lmms__pull_6610__comment_1435713441__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:768ea0e22161f69c167e793ece3879cb960f985cce8a530deba4fbd377dd8a14"
+      ]
+    },
+    "github__MariaDB__server__pull_3600__comment_1826609355__api_design": {
+      "image": "ttv56/reviewbench:github__MariaDB__server__pull_3600__comment_1826609355__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:9c51842b3f4319ce07981baf4d420816455dd0c2451f6ddd55e08a31dbda019a"
+      ]
+    },
+    "github__Not-Endurance__not-timing-system__pull_280__comment_1837686269__api_design": {
+      "image": "ttv56/reviewbench:github__Not-Endurance__not-timing-system__pull_280__comment_1837686269__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:d20a6ca7246a40ba5ed556b315ebb6a9331a94b3f5ddf2bdf95cb16dc2610e52"
+      ]
+    },
+    "github__PrestaShop__PrestaShop__pull_29951__comment_1059956875__api_design": {
+      "image": "ttv56/reviewbench:github__PrestaShop__PrestaShop__pull_29951__comment_1059956875__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:d558dbe1cdb23f3993ec3ba1cb652fb0b110374de7cf723854996161f976c6dc"
+      ]
+    },
+    "github__PrivateBin__PrivateBin__pull_1014__comment_1018461878__modularity": {
+      "image": "ttv56/reviewbench:github__PrivateBin__PrivateBin__pull_1014__comment_1018461878__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:88e8e5d65cac185e68d2315c9302eb7d8063738be90fb04dc226e800927a9149"
+      ]
+    },
+    "github__Reservoir-In-Processor__rip-sim__pull_53__comment_1359506025__duplication": {
+      "image": "ttv56/reviewbench:github__Reservoir-In-Processor__rip-sim__pull_53__comment_1359506025__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:be62fd1e514f855b181d7eca3e6f1a2a2af6482eef5bb315565aee329e0b156d"
+      ]
+    },
+    "github__SciCompMod__memilio__pull_690__comment_1394151706__complexity": {
+      "image": "ttv56/reviewbench:github__SciCompMod__memilio__pull_690__comment_1394151706__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:df340a886c12e7f880052828d85eec83c8dd7e9ff4878badcccd5547f12c3647"
+      ]
+    },
+    "github__WikiEducationFoundation__WikiEduDashboard__pull_6461__comment_2389371762__modularity": {
+      "image": "ttv56/reviewbench:github__WikiEducationFoundation__WikiEduDashboard__pull_6461__comment_2389371762__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:bb40c87595c6695e53ae5646b137b9b39e019a1c5629a88d6eeb508bf4a031a9"
+      ]
+    },
+    "github__alpenlabs__alpen__pull_568__comment_1899653893__modularity": {
+      "image": "ttv56/reviewbench:github__alpenlabs__alpen__pull_568__comment_1899653893__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:0a462e00276bc3bc4bae7b4395ec738750c1525d57b9a62274fec6e66889bf17"
+      ]
+    },
+    "github__apache__arrow-rs__pull_6637__comment_1961509233__api_design": {
+      "image": "ttv56/reviewbench:github__apache__arrow-rs__pull_6637__comment_1961509233__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:4005662dbe404b9264def6526638ffdaeaac57f880e726846da78b4a2d208dc7"
+      ]
+    },
+    "github__apache__datafusion__pull_7400__comment_1324946837__complexity": {
+      "image": "ttv56/reviewbench:github__apache__datafusion__pull_7400__comment_1324946837__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:45423725179cfff06baa7f81fa75191e18d93401b9fde371d64bc2a07d1a7ea7"
+      ]
+    },
+    "github__apache__iotdb__pull_5976__comment_880613644__api_design": {
+      "image": "ttv56/reviewbench:github__apache__iotdb__pull_5976__comment_880613644__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:65ad343f50a0582e68782a66a60f4c052525e118dbdbe48a6bd0ecbbacf4dbb6"
+      ]
+    },
+    "github__apache__pulsar__pull_26127__comment_3505205706__api_design": {
+      "image": "ttv56/reviewbench:github__apache__pulsar__pull_26127__comment_3505205706__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:d5966c7b282f1a3430fe6329829cc20464db01f73a993e862d62ff690acf40bc"
+      ]
+    },
+    "github__apache__solr__pull_3433__comment_2231064740__modularity": {
+      "image": "ttv56/reviewbench:github__apache__solr__pull_3433__comment_2231064740__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:f040e9ad3247c4b9169174a44e07fe49ae9d55d665491a8ee10194050617b254"
+      ]
+    },
+    "github__argotorg__solidity__pull_15368__comment_1985954289__modularity": {
+      "image": "ttv56/reviewbench:github__argotorg__solidity__pull_15368__comment_1985954289__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:d7b4a4fa5d261f5bef2459c7e64395a0048b6f372be9b0e60aed1142c8ff67a8"
+      ]
+    },
+    "github__artefactual__atom__pull_1880__comment_1850922164__complexity": {
+      "image": "ttv56/reviewbench:github__artefactual__atom__pull_1880__comment_1850922164__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:2c421dd589594a6f59b8e696ed2d65ac44b014ad6115d1909bc63872043422f3"
+      ]
+    },
+    "github__asterinas__asterinas__pull_512__comment_1411823983__complexity": {
+      "image": "ttv56/reviewbench:github__asterinas__asterinas__pull_512__comment_1411823983__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:2413a9736b698a25a5357cc0d07e1f4944c5e95847033cf16d963443562e63b8"
+      ]
+    },
+    "github__axelarnetwork__axelar-amplifier__pull_671__comment_1823219669__complexity": {
+      "image": "ttv56/reviewbench:github__axelarnetwork__axelar-amplifier__pull_671__comment_1823219669__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:6e3c0b8d57a85567d56fe114824fd2d046b77f53e79dac364bc458796a4eca19"
+      ]
+    },
+    "github__celeritas-project__celeritas__pull_577__comment_1051230466__modularity": {
+      "image": "ttv56/reviewbench:github__celeritas-project__celeritas__pull_577__comment_1051230466__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:bb06a4d6b6fcddf6eff8366e8b5ce5924b26b7904d01ea86a4dc9a3a926e1775"
+      ]
+    },
+    "github__contao__contao__pull_8838__comment_2459042154__modularity": {
+      "image": "ttv56/reviewbench:github__contao__contao__pull_8838__comment_2459042154__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:11b66e6eb3b44b17605a15bbbd7a4d8ed72b02a18938b6aace9bf80f7e4b3364"
+      ]
+    },
+    "github__dafny-lang__dafny__pull_4342__comment_1307681583__api_design": {
+      "image": "ttv56/reviewbench:github__dafny-lang__dafny__pull_4342__comment_1307681583__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:2e0a005a15f334b3bc02c12f28f8797aa0fe6a6a7763fe7fffad5a555cbfa102"
+      ]
+    },
+    "github__delta-io__delta__pull_4805__comment_2164617196__api_design": {
+      "image": "ttv56/reviewbench:github__delta-io__delta__pull_4805__comment_2164617196__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:7541f990468cd731384460145fcb126fd57701c2f39b22b1259385af74571244"
+      ]
+    },
+    "github__diesel-rs__diesel__pull_4916__comment_2721231640__architecture": {
+      "image": "ttv56/reviewbench:github__diesel-rs__diesel__pull_4916__comment_2721231640__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:056214681716d6cd5cc49b438fad5668fa5ddf56761bc2e2241f62b9c2d5486f"
+      ]
+    },
+    "github__dotnet__dotnet-monitor__pull_1797__comment_869700377__naming": {
+      "image": "ttv56/reviewbench:github__dotnet__dotnet-monitor__pull_1797__comment_869700377__naming",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:8e7d7b2f61e2b1b5dfdac2c032315bb0cce2a93a2a8af655963997d6099336b5"
+      ]
+    },
+    "github__dotnet__efcore__pull_39369__comment_4417730291__architecture": {
+      "image": "ttv56/reviewbench:github__dotnet__efcore__pull_39369__comment_4417730291__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:db352ef3a60520ad635ef090869d90ec4c98dbdfb82850809179a651c96f4819"
+      ]
+    },
+    "github__dotnet__extensions__pull_6078__comment_1989916623__architecture": {
+      "image": "ttv56/reviewbench:github__dotnet__extensions__pull_6078__comment_1989916623__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:d11bbbde73c13526d4be78902b076aea79fbda7eee1dd23b6b4591c777154fb6"
+      ]
+    },
+    "github__dotnet__msbuild__pull_13681__review_4244722252__architecture": {
+      "image": "ttv56/reviewbench:github__dotnet__msbuild__pull_13681__review_4244722252__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:b457db89f7be1797de8297837e643a67c90d49f682d4ba3f6b2af350682bb240"
+      ]
+    },
+    "github__dotnet__yarp__pull_2293__comment_1396485094__api_design": {
+      "image": "ttv56/reviewbench:github__dotnet__yarp__pull_2293__comment_1396485094__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:3f4395ba29bb0479feaaef2ba1b3af92b4e7fa0fbe0157413ce211042570caea"
+      ]
+    },
+    "github__duckdb__duckdb__pull_28206__comment_4440329268__architecture": {
+      "image": "ttv56/reviewbench:github__duckdb__duckdb__pull_28206__comment_4440329268__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:9070bbfa71bce40325bbd2d9c26ace075cc50fd1bf42cbf4f1f7c114cbda9b52"
+      ]
+    },
+    "github__duckdb__duckdb__pull_28638__review_5840793313__architecture": {
+      "image": "ttv56/reviewbench:github__duckdb__duckdb__pull_28638__review_5840793313__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:90daf411c93461a446ae75f53d38471e35aa7b0214f69944e473120bf7f1cc39"
+      ]
+    },
+    "github__duckdb__duckdb__pull_4878__comment_992158503__duplication": {
+      "image": "ttv56/reviewbench:github__duckdb__duckdb__pull_4878__comment_992158503__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:c3084c58b095498cfa5dc84f03b9b41d22501c7076922fbb89be563ef1bc6925"
+      ]
+    },
+    "github__duckdb__duckdb__pull_9909__comment_1418919357__duplication": {
+      "image": "ttv56/reviewbench:github__duckdb__duckdb__pull_9909__comment_1418919357__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:e93dfa6b0829df02983c2c2cbb778bbda814c9622aef744c74fcfcd8614bbbbf"
+      ]
+    },
+    "github__endless-sky__endless-sky__pull_8504__comment_1522014751__complexity": {
+      "image": "ttv56/reviewbench:github__endless-sky__endless-sky__pull_8504__comment_1522014751__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:602fd4df5ca7249349155c0963b26fc189bfe5a1ca22becae513c50403467774"
+      ]
+    },
+    "github__fwcd__kotlin-language-server__pull_337__comment_1166141162__testability": {
+      "image": "ttv56/reviewbench:github__fwcd__kotlin-language-server__pull_337__comment_1166141162__testability",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:39897ba250d1bdb93fc70ca03c12725867dc8879cb7e3713f33e474ea0958e1a"
+      ]
+    },
+    "github__gemini-testing__html-reporter__pull_623__comment_1879870196__modularity": {
+      "image": "ttv56/reviewbench:github__gemini-testing__html-reporter__pull_623__comment_1879870196__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:0ce28a5b1426476bb536757aa5386602a0b5bd8f173aac0e4ca473cfc3d07aab"
+      ]
+    },
+    "github__getsentry__sentry-rust__pull_479__comment_908614480__duplication": {
+      "image": "ttv56/reviewbench:github__getsentry__sentry-rust__pull_479__comment_908614480__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:642c5e4e5232da76ea167e807fb43dfe0974b882e2cc086178aea6ca996757cf"
+      ]
+    },
+    "github__ggml-org__llama.cpp__pull_32669__comment_4644809775__architecture": {
+      "image": "ttv56/reviewbench:github__ggml-org__llama.cpp__pull_32669__comment_4644809775__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:93aa14090d62fbe199da3fa222624237bd770c96749572dd171d211268a792e1"
+      ]
+    },
+    "github__google__bigwheels__pull_155__comment_1192248474__naming": {
+      "image": "ttv56/reviewbench:github__google__bigwheels__pull_155__comment_1192248474__naming",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:27d4e0466c6455658c19b37610a698ad2ddc4f8746aa841f6b24588eba890916"
+      ]
+    },
+    "github__googleapis__google-cloud-cpp__pull_8450__comment_814448718__modularity": {
+      "image": "ttv56/reviewbench:github__googleapis__google-cloud-cpp__pull_8450__comment_814448718__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:4084bdb47a47e68672a5839e449e52de21cc2203f8808701408c98a64e1caa87"
+      ]
+    },
+    "github__googleapis__google-cloud-go__pull_6314__comment_916947041__api_design": {
+      "image": "ttv56/reviewbench:github__googleapis__google-cloud-go__pull_6314__comment_916947041__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:fdd0c89dea260cab4a19f06c55ac65a584d5cf72c1190c1a44a1ae78d0b6ab70"
+      ]
+    },
+    "github__graphql-dotnet__graphql-dotnet__pull_2999__comment_820505856__api_design": {
+      "image": "ttv56/reviewbench:github__graphql-dotnet__graphql-dotnet__pull_2999__comment_820505856__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:c88098308f990a53b6bac47d309de7713687777935eb32471f7bb999a3838810"
+      ]
+    },
+    "github__hashicorp__go-azure-sdk__pull_753__comment_1409055185__modularity": {
+      "image": "ttv56/reviewbench:github__hashicorp__go-azure-sdk__pull_753__comment_1409055185__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:ebfaf1212dab0b9618a0a9ae8558e397ce478db50ea6e018b4294b5573e79265"
+      ]
+    },
+    "github__hiero-ledger__hiero-mirror-node__pull_6034__comment_1207163967__duplication": {
+      "image": "ttv56/reviewbench:github__hiero-ledger__hiero-mirror-node__pull_6034__comment_1207163967__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:01d84e023199fcf61b96d41249b60834b088552ba5fdb3c3a650608ef446c50c"
+      ]
+    },
+    "github__hoverkraft-tech__ci-dokumentor__pull_186__comment_2395724185__duplication": {
+      "image": "ttv56/reviewbench:github__hoverkraft-tech__ci-dokumentor__pull_186__comment_2395724185__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:dbd6fa8f5122b0455a5cae571a09491d917cfe4f171b4ff1a1cc6412ecd9b0cd"
+      ]
+    },
+    "github__hyperledger-iroha__iroha__pull_2582__comment_943262264__duplication": {
+      "image": "ttv56/reviewbench:github__hyperledger-iroha__iroha__pull_2582__comment_943262264__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:88de5f41c302b78252e6b42cadea0e2329f0031a420c8479f87c4b2aac1a34b3"
+      ]
+    },
+    "github__image-rs__image__pull_2672__comment_2602759902__api_design": {
+      "image": "ttv56/reviewbench:github__image-rs__image__pull_2672__comment_2602759902__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:b684eb55ecefe46589ab79134b8ff2dc830ab16b281d06cf72ee0062886a268e"
+      ]
+    },
+    "github__informalsystems__hermes__pull_1989__comment_880826714__complexity": {
+      "image": "ttv56/reviewbench:github__informalsystems__hermes__pull_1989__comment_880826714__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:c443594ca02773be1ae4bda863efa3a55ed2b2012ec4ddcd00944b8730a5cf9a"
+      ]
+    },
+    "github__iqvia-hds-oss__snow-owl__pull_1185__comment_3403155949__modularity": {
+      "image": "ttv56/reviewbench:github__iqvia-hds-oss__snow-owl__pull_1185__comment_3403155949__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:7848dd32bc0f4aa812dfc5c6a78431911cd522b116fd8e8c8e49eba70e943da1"
+      ]
+    },
+    "github__jwplayer__ott-web-app__pull_202__comment_1041482941__api_design": {
+      "image": "ttv56/reviewbench:github__jwplayer__ott-web-app__pull_202__comment_1041482941__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:51a94af4e9b5f3e97f23dd46e579df4dbf6bdf3fc7d98bd5e3d797b8eced0173"
+      ]
+    },
+    "github__kamu-data__kamu-cli__pull_941__comment_1843087682__api_design": {
+      "image": "ttv56/reviewbench:github__kamu-data__kamu-cli__pull_941__comment_1843087682__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:4b6c06fd2b48a5f803df064d6ab72d6d862a7ad97edc475e106586cd58134d43"
+      ]
+    },
+    "github__kubernetes__kubernetes__pull_143838__review_5852717261__architecture": {
+      "image": "ttv56/reviewbench:github__kubernetes__kubernetes__pull_143838__review_5852717261__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:ff38488ea4ea6bf027b3c6260b0a3e2ad650a86df4b202bd465f101065d5768f"
+      ]
+    },
+    "github__kubewarden__audit-scanner__pull_51__comment_1232230872__api_design": {
+      "image": "ttv56/reviewbench:github__kubewarden__audit-scanner__pull_51__comment_1232230872__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:1c82945b772356929bba97a0740b927418b59ed8b275dc905da9bd19e9ca6b61"
+      ]
+    },
+    "github__lanl__singularity-eos__pull_75__comment_792881520__duplication": {
+      "image": "ttv56/reviewbench:github__lanl__singularity-eos__pull_75__comment_792881520__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:654bab2905aac7beb217ec68a763e0d76e8908084424d99f93430934afb44e5c"
+      ]
+    },
+    "github__libp2p__rust-libp2p__pull_4811__comment_1388724471__complexity": {
+      "image": "ttv56/reviewbench:github__libp2p__rust-libp2p__pull_4811__comment_1388724471__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:dfdfa55b92bb0aa4e9a3d51c023b4fd228e935af1fd845aa4831b826ff059644"
+      ]
+    },
+    "github__mfem__mfem__pull_4044__comment_1472274036__duplication": {
+      "image": "ttv56/reviewbench:github__mfem__mfem__pull_4044__comment_1472274036__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:151764f5c9261fcc1d4d9821e1c31f62da462f716b4af7afbb7dcd1d253bb838"
+      ]
+    },
+    "github__microsoft__snmalloc__pull_530__comment_882849194__api_design": {
+      "image": "ttv56/reviewbench:github__microsoft__snmalloc__pull_530__comment_882849194__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:2b9822598c1920a0546cc0afb1f6310d119fd6a33b4c27c7b1c86086c64384b1"
+      ]
+    },
+    "github__microsoft__vcpkg-tool__pull_908__comment_1120995340__modularity": {
+      "image": "ttv56/reviewbench:github__microsoft__vcpkg-tool__pull_908__comment_1120995340__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:c3da071ac39f25cb5120ed1dc0a85a6466dc57582911e9d685cf89a73ebd17a3"
+      ]
+    },
+    "github__modelix__modelix.core__pull_691__comment_1575691517__complexity": {
+      "image": "ttv56/reviewbench:github__modelix__modelix.core__pull_691__comment_1575691517__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:81a323b4933503e2fb7d95fc062f35feceba1c553ba36499650eb25b0de5cf5d"
+      ]
+    },
+    "github__mongodb__mongodb-atlas-cli__pull_1010__comment_819752977__testability": {
+      "image": "ttv56/reviewbench:github__mongodb__mongodb-atlas-cli__pull_1010__comment_819752977__testability",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:a35cae277481b19727f66ae1e671258f6d40e46ca98d5c83ce87e4517907ee74"
+      ]
+    },
+    "github__munich-quantum-toolkit__core__pull_752__comment_1880208272__complexity": {
+      "image": "ttv56/reviewbench:github__munich-quantum-toolkit__core__pull_752__comment_1880208272__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:1d7d9c46896c910e7e8f54c44a7f5c7fd144848a0e87bfa9c4eda4b6434ef56d"
+      ]
+    },
+    "github__nucypher__ferveo__pull_139__comment_1259717965__api_design": {
+      "image": "ttv56/reviewbench:github__nucypher__ferveo__pull_139__comment_1259717965__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:93bd8b8a76a0573b51a13458f2370e53cdd212b2b364d9701a8c3ba28118700a"
+      ]
+    },
+    "github__oasisprotocol__nexus__pull_188__comment_1048936446__modularity": {
+      "image": "ttv56/reviewbench:github__oasisprotocol__nexus__pull_188__comment_1048936446__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:c4a6ab00749808c7973d09c39dd5701b05318d4811b013ac27f5c8ed21c5d3ea"
+      ]
+    },
+    "github__openthread__openthread__pull_8966__comment_1171970977__modularity": {
+      "image": "ttv56/reviewbench:github__openthread__openthread__pull_8966__comment_1171970977__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:ca80f1af066a13cfb85595043162e6680dcc880f676f4ca3924b12b87c97a8d9"
+      ]
+    },
+    "github__openvinotoolkit__openvino__pull_14695__comment_1060618453__modularity": {
+      "image": "ttv56/reviewbench:github__openvinotoolkit__openvino__pull_14695__comment_1060618453__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:cc87f536965d0d3d496569fe1178e1459e97bfeb2a25a648b47594a546d44971"
+      ]
+    },
+    "github__openvinotoolkit__openvino__pull_19550__comment_1400095248__modularity": {
+      "image": "ttv56/reviewbench:github__openvinotoolkit__openvino__pull_19550__comment_1400095248__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:4eb0d38f44a841b6cff55d8d914501dacc8c5c4a5d4a47f9a8557888246fc3cd"
+      ]
+    },
+    "github__opossum-tool__OpossumUI__pull_987__comment_972768731__duplication": {
+      "image": "ttv56/reviewbench:github__opossum-tool__OpossumUI__pull_987__comment_972768731__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:23211c2a9f19c62e74475302296aea8c2c0e1f178e3362490b4525972c227d09"
+      ]
+    },
+    "github__paritytech__jsonrpsee__pull_799__comment_908485920__complexity": {
+      "image": "ttv56/reviewbench:github__paritytech__jsonrpsee__pull_799__comment_908485920__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:c6949b5ae1561fbb1d0fe4ff54d7544f7a93cf97d97456b85f83b698a5dc669e"
+      ]
+    },
+    "github__paritytech__jsonrpsee__pull_831__comment_930966025__duplication": {
+      "image": "ttv56/reviewbench:github__paritytech__jsonrpsee__pull_831__comment_930966025__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:e64e69caf4748ad880c774f400f53f93053ce1a617dc74a1718c6b4af078e6c4"
+      ]
+    },
+    "github__paritytech__subxt__pull_1505__comment_1575005007__duplication": {
+      "image": "ttv56/reviewbench:github__paritytech__subxt__pull_1505__comment_1575005007__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:990055ae6f801011a22069d6508336920beba3198d1c4f7b933c223abe4df1e5"
+      ]
+    },
+    "github__pingcap__tidb__pull_65532__review_3933603641__architecture": {
+      "image": "ttv56/reviewbench:github__pingcap__tidb__pull_65532__review_3933603641__architecture",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:8bd5c7c279ebec1dd6eb3b22477112fd36a5d10725062418a18e48e4c54e0142"
+      ]
+    },
+    "github__renovatebot__renovate__pull_33058__comment_1882885567__testability": {
+      "image": "ttv56/reviewbench:github__renovatebot__renovate__pull_33058__comment_1882885567__testability",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:d93af1441a7f467ba744521bc2e1465fadd18c4885419cfec6af8f02b839c24e"
+      ]
+    },
+    "github__reposense__RepoSense__pull_2078__comment_1472205280__duplication": {
+      "image": "ttv56/reviewbench:github__reposense__RepoSense__pull_2078__comment_1472205280__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:998aba2b8914d71e0b0853131edfd1684e4f3d408a48fc06cb435115c1f7e249"
+      ]
+    },
+    "github__rilldata__rill__pull_5656__comment_1787666582__api_design": {
+      "image": "ttv56/reviewbench:github__rilldata__rill__pull_5656__comment_1787666582__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:c6d7164663e57d88995a086099662c522600cb7e385aac2ae315fa3b3f5b45e2"
+      ]
+    },
+    "github__scala-js__scala-js__pull_4652__comment_835745894__modularity": {
+      "image": "ttv56/reviewbench:github__scala-js__scala-js__pull_4652__comment_835745894__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:8981d0b300b7b958aaa1e344980b5928558c7101f141a2e9e2ec7b89f99a4ea9"
+      ]
+    },
+    "github__scala-js__scala-js__pull_4988__comment_1667390828__api_design": {
+      "image": "ttv56/reviewbench:github__scala-js__scala-js__pull_4988__comment_1667390828__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:3afa0be371f4c2fb956a79e42aea74856ed7fca17bfe5955d7c1ee7ae6fc3f31"
+      ]
+    },
+    "github__scala-js__scala-js__pull_5205__comment_2573493434__duplication": {
+      "image": "ttv56/reviewbench:github__scala-js__scala-js__pull_5205__comment_2573493434__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:45cf4416a957a0a50b3cd11ced70bd55e789f283d84794f9e574fd5345583330"
+      ]
+    },
+    "github__scala__scala3__pull_16157__comment_1016525825__complexity": {
+      "image": "ttv56/reviewbench:github__scala__scala3__pull_16157__comment_1016525825__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:5f873556914cc120b64cf94968f7f71391c626c7ab868f2a6b01a7740cac375f"
+      ]
+    },
+    "github__scalameta__metals__pull_5982__comment_1446082372__naming": {
+      "image": "ttv56/reviewbench:github__scalameta__metals__pull_5982__comment_1446082372__naming",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:4f6f17ea9e764127c1e44cba410173d19b6ea9a71404d65596f5adb90d6bb7ca"
+      ]
+    },
+    "github__shopware__shopware__pull_13722__comment_2567973929__modularity": {
+      "image": "ttv56/reviewbench:github__shopware__shopware__pull_13722__comment_2567973929__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:7a4392c282bfb755817b845de2d8bc07e78a458e1f1d13357fa92ab204cbdafa"
+      ]
+    },
+    "github__smithy-lang__smithy-swift__pull_450__comment_1010508361__complexity": {
+      "image": "ttv56/reviewbench:github__smithy-lang__smithy-swift__pull_450__comment_1010508361__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:3026202cf353dca5dcbe2fd9212bb5ef477c4ca5c3b5e0dbd5c24fa2be22cedc"
+      ]
+    },
+    "github__softwaremill__elasticmq__pull_824__comment_1219124477__modularity": {
+      "image": "ttv56/reviewbench:github__softwaremill__elasticmq__pull_824__comment_1219124477__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:b9abf34d14213183173512248a9875502ba0ed8c7f905180870299ac10dadcd9"
+      ]
+    },
+    "github__thunder-id__thunderid__pull_958__comment_2660493624__duplication": {
+      "image": "ttv56/reviewbench:github__thunder-id__thunderid__pull_958__comment_2660493624__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:a514c6d54e5e207b874915a69ec681c5c3b8381fa9e7356cc0a907fbb78388e2"
+      ]
+    },
+    "github__typedb__typedb__pull_6632__comment_947751869__api_design": {
+      "image": "ttv56/reviewbench:github__typedb__typedb__pull_6632__comment_947751869__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:241f1361097cc7c1a2374edd16ae2b45b17426baeb87bd5f4961fd106b4db0cc"
+      ]
+    },
+    "github__typelevel__cats-effect__pull_3647__comment_1214605331__modularity": {
+      "image": "ttv56/reviewbench:github__typelevel__cats-effect__pull_3647__comment_1214605331__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:eb91fbc0196a219f8c7cf27bbb2d344f9e249a489a8dbaeab5739c7510c29e93"
+      ]
+    },
+    "github__uliegecsm__kokkos-execution__pull_62__comment_2960393283__complexity": {
+      "image": "ttv56/reviewbench:github__uliegecsm__kokkos-execution__pull_62__comment_2960393283__complexity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:484ef73a4e633dd215946b6a62d684265ea874201acceac756f63267c8d12e7c"
+      ]
+    },
+    "github__use-ink__cargo-contract__pull_1213__comment_1291334340__api_design": {
+      "image": "ttv56/reviewbench:github__use-ink__cargo-contract__pull_1213__comment_1291334340__api_design",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:57c99ea7e0c6401568f47728188aa81999ffcc7414c15f9cfea4f5693b853d3a"
+      ]
+    },
+    "github__vectordotdev__vector__pull_18929__comment_1372273555__naming": {
+      "image": "ttv56/reviewbench:github__vectordotdev__vector__pull_18929__comment_1372273555__naming",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:60a512d02913d3a051632f05a923de684e37a844bae27ac0811aa424c9b5016b"
+      ]
+    },
+    "github__vectordotdev__vector__pull_19892__comment_1507749224__duplication": {
+      "image": "ttv56/reviewbench:github__vectordotdev__vector__pull_19892__comment_1507749224__duplication",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:3daf0345bbd31931aa97e5b7fcc83da94b1da1e39859c9020d016c3cc05cb4a6"
+      ]
+    },
+    "github__weaveworks__weave-gitops-enterprise__pull_3371__comment_1330605683__modularity": {
+      "image": "ttv56/reviewbench:github__weaveworks__weave-gitops-enterprise__pull_3371__comment_1330605683__modularity",
+      "repo_digests": [
+        "ttv56/reviewbench@sha256:acf5c63076182dbe3d5ffb8ca43311deabe2a0fa104214ed857039aee9fe9429"
+      ]
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "test/functional/feature_on_chain_government.py"
+  ],
+  "test_command": "cd /workspace && make -j2 && python3 test/functional/feature_on_chain_government.py",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C++ repository at /workspace (base image: gcc:11.5.0); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

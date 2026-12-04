@@ -1,0 +1,4116 @@
+diff --git a/linker-private-library/src/main/scala/org/scalajs/linker/runtime/RuntimeLong.scala b/linker-private-library/src/main/scala/org/scalajs/linker/runtime/RuntimeLong.scala
+index d73f8b2855..fddd45ffbc 100644
+--- a/linker-private-library/src/main/scala/org/scalajs/linker/runtime/RuntimeLong.scala
++++ b/linker-private-library/src/main/scala/org/scalajs/linker/runtime/RuntimeLong.scala
+@@ -12,8 +12,6 @@
+ 
+ package org.scalajs.linker.runtime
+ 
+-import scala.annotation.tailrec
+-
+ /* IMPORTANT NOTICE about this file
+  *
+  * The code of RuntimeLong is code-size- and performance critical. The methods
+@@ -22,66 +20,9 @@ import scala.annotation.tailrec
+  *
+  * This means that this implementation is oriented for performance over
+  * readability and idiomatic code.
+- *
+- * DRY is applied as much as possible but is bounded by the performance and
+- * code size requirements. We use a lot of inline_xyz helpers meant to be used
+- * when we already have the parameters on stack, but they are sometimes
+- * duplicated in entry points to avoid the explicit extraction of heap fields
+- * into temporary variables when they are used only once.
+- *
+- * Otherwise, we typically extract the lo and hi fields from the heap into
+- * local variables once, whether explicitly in vals or implicitly when passed
+- * as arguments to inlineable methods. This reduces heap/record accesses, and
+- * allows both our optimizer and the JIT to know that we indeed always have the
+- * same value (the JIT does not even know that fields are immutable, but even
+- * our optimizer does not make use of that information).
+  */
+ 
+-/** Emulates a Long on the JavaScript platform. */
+-@inline
+-final class RuntimeLong(val lo: Int, val hi: Int) {
+-  import RuntimeLong._
+-
+-  // java.lang.Object
+-
+-  @inline
+-  override def equals(that: Any): Boolean = that match {
+-    case that: RuntimeLong => RuntimeLong.equals(this, that)
+-    case _                 => false
+-  }
+-
+-  @inline override def hashCode(): Int = lo ^ hi
+-
+-  @inline override def toString(): String =
+-    RuntimeLong.toString(this)
+-
+-  // java.lang.Number
+-
+-  @inline def byteValue(): Byte = lo.toByte
+-  @inline def shortValue(): Short = lo.toShort
+-  @inline def intValue(): Int = lo
+-  @inline def longValue(): Long = this.asInstanceOf[Long]
+-  @inline def floatValue(): Float = RuntimeLong.toFloat(this)
+-  @inline def doubleValue(): Double = RuntimeLong.toDouble(this)
+-
+-  // java.lang.Comparable, including bridges
+-
+-  @inline
+-  def compareTo(that: Object): Int =
+-    RuntimeLong.compare(this, that.asInstanceOf[RuntimeLong])
+-
+-  @inline
+-  def compareTo(that: java.lang.Long): Int =
+-    RuntimeLong.compare(this, that.asInstanceOf[RuntimeLong])
+-
+-  // A few operator-friendly methods used by the division algorithms
+-
+-  @inline private def <<(b: Int): RuntimeLong = RuntimeLong.shl(this, b)
+-  @inline private def +(b: RuntimeLong): RuntimeLong = RuntimeLong.add(this, b)
+-  @inline private def -(b: RuntimeLong): RuntimeLong = RuntimeLong.sub(this, b)
+-  @inline private def *(b: RuntimeLong): RuntimeLong = RuntimeLong.mul(this, b)
+-}
+-
++/** Implementation for the Long operations on the JavaScript platform. */
+ object RuntimeLong {
+   private final val TwoPow32 = 4294967296.0
+   private final val TwoPow63 = 9223372036854775808.0
+@@ -91,153 +32,99 @@ object RuntimeLong {
+    */
+   private final val SafeDoubleHiMask = 0xffe00000
+ 
+-  /** The hi part of a (lo, hi) return value. */
+-  private[this] var hiReturn: Int = _
++  @inline
++  def pack(lo: Int, hi: Int): Long =
++    0L // replaced by a magic Transient(PackLong(lo, hi)) when loading the IR of this class
+ 
+   // Comparisons
+ 
+   @inline
+-  def compare(a: RuntimeLong, b: RuntimeLong): Int =
+-    RuntimeLong.compare(a.lo, a.hi, b.lo, b.hi)
+-
+-  @inline
+-  def equals(a: RuntimeLong, b: RuntimeLong): Boolean =
+-    a.lo == b.lo && a.hi == b.hi
++  def equals(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    alo == blo && ahi == bhi
+ 
+   @inline
+-  def notEquals(a: RuntimeLong, b: RuntimeLong): Boolean =
+-    !equals(a, b)
++  def notEquals(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    !equals(alo, ahi, blo, bhi)
+ 
+   @inline
+-  def lt(a: RuntimeLong, b: RuntimeLong): Boolean = {
+-    /* We should use `inlineUnsignedInt_<(a.lo, b.lo)`, but that first extracts
+-     * a.lo and b.lo into local variables, which cause the if/else not to be
+-     * a valid JavaScript expression anymore. This causes useless explosion of
+-     * JavaScript code at call site, when inlined. So we manually inline
+-     * `inlineUnsignedInt_<(a.lo, b.lo)` to avoid that problem.
+-     */
+-    val ahi = a.hi
+-    val bhi = b.hi
+-    if (ahi == bhi) (a.lo ^ 0x80000000) < (b.lo ^ 0x80000000)
++  def lt(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    if (ahi == bhi) inlineUnsignedInt_<(alo, blo)
+     else ahi < bhi
+-  }
+ 
+   @inline
+-  def le(a: RuntimeLong, b: RuntimeLong): Boolean = {
+-    /* Manually inline `inlineUnsignedInt_<=(a.lo, b.lo)`.
+-     * See the comment in `<` for the rationale.
+-     */
+-    val ahi = a.hi
+-    val bhi = b.hi
+-    if (ahi == bhi) (a.lo ^ 0x80000000) <= (b.lo ^ 0x80000000)
++  def le(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    if (ahi == bhi) inlineUnsignedInt_<=(alo, blo)
+     else ahi < bhi
+-  }
+ 
+   @inline
+-  def gt(a: RuntimeLong, b: RuntimeLong): Boolean = {
+-    /* Manually inline `inlineUnsignedInt_>a.lo, b.lo)`.
+-     * See the comment in `<` for the rationale.
+-     */
+-    val ahi = a.hi
+-    val bhi = b.hi
+-    if (ahi == bhi) (a.lo ^ 0x80000000) > (b.lo ^ 0x80000000)
++  def gt(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    if (ahi == bhi) inlineUnsignedInt_>(alo, blo)
+     else ahi > bhi
+-  }
+ 
+   @inline
+-  def ge(a: RuntimeLong, b: RuntimeLong): Boolean = {
+-    /* Manually inline `inlineUnsignedInt_>=(a.lo, b.lo)`.
+-     * See the comment in `<` for the rationale.
+-     */
+-    val ahi = a.hi
+-    val bhi = b.hi
+-    if (ahi == bhi) (a.lo ^ 0x80000000) >= (b.lo ^ 0x80000000)
++  def ge(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    if (ahi == bhi) inlineUnsignedInt_>=(alo, blo)
+     else ahi > bhi
+-  }
+ 
+   @inline
+-  def ltu(a: RuntimeLong, b: RuntimeLong): Boolean = {
+-    /* Manually inline `inlineUnsignedInt_<(a.lo, b.lo)`.
+-     * See the comment in `<` for the rationale.
+-     */
+-    val ahi = a.hi
+-    val bhi = b.hi
+-    if (ahi == bhi) (a.lo ^ 0x80000000) < (b.lo ^ 0x80000000)
++  def ltu(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    if (ahi == bhi) inlineUnsignedInt_<(alo, blo)
+     else inlineUnsignedInt_<(ahi, bhi)
+-  }
+ 
+   @inline
+-  def leu(a: RuntimeLong, b: RuntimeLong): Boolean = {
+-    /* Manually inline `inlineUnsignedInt_<=(a.lo, b.lo)`.
+-     * See the comment in `<` for the rationale.
+-     */
+-    val ahi = a.hi
+-    val bhi = b.hi
+-    if (ahi == bhi) (a.lo ^ 0x80000000) <= (b.lo ^ 0x80000000)
+-    else inlineUnsignedInt_<=(ahi, bhi)
+-  }
++  def leu(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    if (ahi == bhi) inlineUnsignedInt_<=(alo, blo)
++    else inlineUnsignedInt_<(ahi, bhi)
+ 
+   @inline
+-  def gtu(a: RuntimeLong, b: RuntimeLong): Boolean = {
+-    /* Manually inline `inlineUnsignedInt_>(a.lo, b.lo)`.
+-     * See the comment in `<` for the rationale.
+-     */
+-    val ahi = a.hi
+-    val bhi = b.hi
+-    if (ahi == bhi) (a.lo ^ 0x80000000) > (b.lo ^ 0x80000000)
++  def gtu(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    if (ahi == bhi) inlineUnsignedInt_>(alo, blo)
+     else inlineUnsignedInt_>(ahi, bhi)
+-  }
+ 
+   @inline
+-  def geu(a: RuntimeLong, b: RuntimeLong): Boolean = {
+-    /* Manually inline `inlineUnsignedInt_>=(a.lo, b.lo)`.
+-     * See the comment in `<` for the rationale.
+-     */
+-    val ahi = a.hi
+-    val bhi = b.hi
+-    if (ahi == bhi) (a.lo ^ 0x80000000) >= (b.lo ^ 0x80000000)
+-    else inlineUnsignedInt_>=(ahi, bhi)
+-  }
++  def geu(alo: Int, ahi: Int, blo: Int, bhi: Int): Boolean =
++    if (ahi == bhi) inlineUnsignedInt_>=(alo, blo)
++    else inlineUnsignedInt_>(ahi, bhi)
+ 
+   // Bitwise operations
+ 
+   @inline
+-  def or(a: RuntimeLong, b: RuntimeLong): RuntimeLong =
+-    new RuntimeLong(a.lo | b.lo, a.hi | b.hi)
++  def or(alo: Int, ahi: Int, blo: Int, bhi: Int): Long =
++    pack(alo | blo, ahi | bhi)
+ 
+   @inline
+-  def and(a: RuntimeLong, b: RuntimeLong): RuntimeLong =
+-    new RuntimeLong(a.lo & b.lo, a.hi & b.hi)
++  def and(alo: Int, ahi: Int, blo: Int, bhi: Int): Long =
++    pack(alo & blo, ahi & bhi)
+ 
+   @inline
+-  def xor(a: RuntimeLong, b: RuntimeLong): RuntimeLong =
+-    new RuntimeLong(a.lo ^ b.lo, a.hi ^ b.hi)
++  def xor(alo: Int, ahi: Int, blo: Int, bhi: Int): Long =
++    pack(alo ^ blo, ahi ^ bhi)
+ 
+   // Shifts
+ 
+   /** Shift left */
+   @inline
+-  def shl(a: RuntimeLong, n: Int): RuntimeLong = {
++  def shl(lo: Int, hi: Int, n: Int): Long = {
+     /* This should *reasonably* be:
+      *   val n1 = n & 63
+      *   if (n1 < 32)
+-     *     new RuntimeLong(lo << n1, if (n1 == 0) hi else (lo >>> 32-n1) | (hi << n1))
++     *     RTLong(lo << n1, if (n1 == 0) hi else (lo >>> 32-n1) | (hi << n1))
+      *   else
+-     *     new RuntimeLong(0, lo << n1)
++     *     RTLong(0, lo << n1)
+      *
+      * Replacing n1 by its definition, we have:
+      *   if (n & 63 < 32)
+-     *     new RuntimeLong(lo << (n & 63),
++     *     RTLong(lo << (n & 63),
+      *         if ((n & 63) == 0) hi else (lo >>> 32-(n & 63)) | (hi << (n & 63)))
+      *   else
+-     *     new RuntimeLong(0, lo << (n & 63))
++     *     RTLong(0, lo << (n & 63))
+      *
+      * Since the values on the rhs of shifts are always in arithmetic mod 32,
+      * we can get:
+      *   if (n & 63 < 32)
+-     *     new RuntimeLong(lo << n, if ((n & 63) == 0) hi else (lo >>> -n) | (hi << n))
++     *     RTLong(lo << n, if ((n & 63) == 0) hi else (lo >>> -n) | (hi << n))
+      *   else
+-     *     new RuntimeLong(0, lo << n)
++     *     RTLong(0, lo << n)
+      *
+      * The condition `n & 63 < 32` is equivalent to
+      *   (n & 63) & 32 == 0
+@@ -245,7 +132,7 @@ object RuntimeLong {
+      *   n & 32 == 0
+      *
+      * In the then part, we have `n & 32 == 0` hence `n & 63 == n & 31`:
+-     *   new RuntimeLong(lo << n, if ((n & 31) == 0) hi else (lo >>> -n) | (hi << n))
++     *   RTLong(lo << n, if ((n & 31) == 0) hi else (lo >>> -n) | (hi << n))
+      *
+      * Consider the following portion:
+      *   if ((n & 31) == 0) hi else (lo >>> -n) | (hi << n)
+@@ -271,58 +158,53 @@ object RuntimeLong {
+      *
+      * Summarizing, so far we have
+      *   if (n & 32 == 0)
+-     *     new RuntimeLong(lo << n, (lo >>> 1 >>> (31-n)) | (hi << n))
++     *     RTLong(lo << n, (lo >>> 1 >>> (31-n)) | (hi << n))
+      *   else
+-     *     new RuntimeLong(0, lo << n)
++     *     RTLong(0, lo << n)
+      *
+      * If we distribute the condition in the lo and hi arguments of the
+-     * constructors, we get a version with only one RuntimeLong output, which
+-     * avoids reification as records by the optimizer, yielding shorter code.
++     * constructors, we get a version with only one pack output, which avoids
++     * reification as records by the optimizer, yielding shorter code.
+      * It is potentially slightly less efficient, except when `n` is constant,
+      * which is often the case anyway.
+      *
+      * Finally we have:
+      */
+-    val lo = a.lo
+-    new RuntimeLong(
++    pack(
+         if ((n & 32) == 0) lo << n else 0,
+-        if ((n & 32) == 0) (lo >>> 1 >>> (31-n)) | (a.hi << n) else lo << n)
++        if ((n & 32) == 0) (lo >>> 1 >>> (31-n)) | (hi << n) else lo << n)
+   }
+ 
+   /** Logical shift right */
+   @inline
+-  def shr(a: RuntimeLong, n: Int): RuntimeLong = {
++  def shr(lo: Int, hi: Int, n: Int): Long = {
+     // This derives in a similar way as in <<
+-    val hi = a.hi
+-    new RuntimeLong(
+-        if ((n & 32) == 0) (a.lo >>> n) | (hi << 1 << (31-n)) else hi >>> n,
++    pack(
++        if ((n & 32) == 0) (lo >>> n) | (hi << 1 << (31-n)) else hi >>> n,
+         if ((n & 32) == 0) hi >>> n else 0)
+   }
+ 
+   /** Arithmetic shift right */
+   @inline
+-  def sar(a: RuntimeLong, n: Int): RuntimeLong = {
++  def sar(lo: Int, hi: Int, n: Int): Long = {
+     // This derives in a similar way as in <<
+-    val hi = a.hi
+-    new RuntimeLong(
+-        if ((n & 32) == 0) (a.lo >>> n) | (hi << 1 << (31-n)) else hi >> n,
++    pack(
++        if ((n & 32) == 0) (lo >>> n) | (hi << 1 << (31-n)) else hi >> n,
+         if ((n & 32) == 0) hi >> n else hi >> 31)
+   }
+ 
+   // Arithmetic operations
+ 
+   @inline
+-  def add(a: RuntimeLong, b: RuntimeLong): RuntimeLong = {
++  def add(alo: Int, ahi: Int, blo: Int, bhi: Int): Long = {
+     // Hacker's Delight, Section 2-16
+-    val alo = a.lo
+-    val blo = b.lo
+     val lo = alo + blo
+-    new RuntimeLong(lo,
+-        a.hi + b.hi + (((alo & blo) | ((alo | blo) & ~lo)) >>> 31))
++    pack(lo,
++        ahi + bhi + (((alo & blo) | ((alo | blo) & ~lo)) >>> 31))
+   }
+ 
+   @inline
+-  def sub(a: RuntimeLong, b: RuntimeLong): RuntimeLong = {
++  def sub(alo: Int, ahi: Int, blo: Int, bhi: Int): Long = {
+     /* Hacker's Delight, Section 2-16
+      *
+      * We deviate a bit from the original algorithm. Hacker's Delight uses
+@@ -331,19 +213,13 @@ object RuntimeLong {
+      * better when `a.hi` and `b.hi` are both known to be 0. This happens in
+      * practice when `a` and `b` are 0-extended from `Int` values.
+      */
+-    val alo = a.lo
+-    val blo = b.lo
+     val lo = alo - blo
+-    new RuntimeLong(lo,
+-        a.hi - b.hi + (((~alo & blo) | (~(alo ^ blo) & lo)) >> 31))
++    pack(lo,
++        ahi - bhi + (((~alo & blo) | (~(alo ^ blo) & lo)) >> 31))
+   }
+ 
+   @inline
+-  def abs(a: RuntimeLong): RuntimeLong =
+-    inline_abs(a.lo, a.hi)
+-
+-  @inline
+-  def mul(a: RuntimeLong, b: RuntimeLong): RuntimeLong = {
++  def mul(alo: Int, ahi: Int, blo: Int, bhi: Int): Long = {
+     /* The following algorithm is based on the decomposition in 32-bit and then
+      * 16-bit subproducts of the unsigned interpretation of operands.
+      *
+@@ -532,9 +408,6 @@ object RuntimeLong {
+      *        a1b1 +[32] (c1part >>>[32] 16) +[32] ((a1b0 +[32] (c1part &[32] 0xffff)) >>>[32] 16)
+      */
+ 
+-    val alo = a.lo
+-    val blo = b.lo
+-
+     /* Note that the optimizer normalizes constants in * to be on the
+      * left-hand-side (when it cannot do constant-folding to begin with).
+      * Therefore, `b` is never constant in practice.
+@@ -562,11 +435,11 @@ object RuntimeLong {
+     // hi = a.lo*b.hi + a.hi*b.lo + carry_from_lo_*
+     val c1part = (a0b0 >>> 16) + a0b1
+     val hi = {
+-      alo*b.hi + a.hi*blo + a1 * b1 + (c1part >>> 16) +
++      alo*bhi + ahi*blo + a1 * b1 + (c1part >>> 16) +
+       (((c1part & 0xffff) + a1b0) >>> 16) // collapses to 0 when a1b0 = 0
+     }
+ 
+-    new RuntimeLong(lo, hi)
++    pack(lo, hi)
+   }
+ 
+   /** Computes `longBitsToDouble(a)`.
+@@ -575,26 +448,27 @@ object RuntimeLong {
+    *  underlying buffer is at least 8 bytes long.
+    */
+   @inline
+-  def bitsToDouble(a: RuntimeLong,
++  def bitsToDouble(lo: Int, hi: Int,
+       fpBitsDataView: scala.scalajs.js.typedarray.DataView): Double = {
+ 
+-    fpBitsDataView.setInt32(0, a.lo, littleEndian = true)
+-    fpBitsDataView.setInt32(4, a.hi, littleEndian = true)
++    fpBitsDataView.setInt32(0, lo, littleEndian = true)
++    fpBitsDataView.setInt32(4, hi, littleEndian = true)
+     fpBitsDataView.getFloat64(0, littleEndian = true)
+   }
+ 
+   @inline
+-  def toString(a: RuntimeLong): String =
+-    toString(a.lo, a.hi)
++  def toString(lo: Int, hi: Int): String =
++    toStringImpl(lo, hi)
+ 
+-  private def toString(lo: Int, hi: Int): String = {
++  private def toStringImpl(lo: Int, hi: Int): String = {
+     if (isInt32(lo, hi)) {
+       lo.toString()
+     } else if (isSignedSafeDouble(hi)) {
+       asSafeDouble(lo, hi).toString()
+     } else {
+-      val abs = inline_abs(lo, hi)
+-      val s = toUnsignedStringLarge(abs.lo, abs.hi)
++      val aAbs = abs(lo, hi)
++      // Calls back into toInt() and shr()
++      val s = toUnsignedStringLarge(aAbs.toInt, (aAbs >>> 32).toInt)
+       if (hi < 0) "-" + s else s
+     }
+   }
+@@ -690,15 +564,15 @@ object RuntimeLong {
+   }
+ 
+   @inline
+-  def toInt(a: RuntimeLong): Int =
+-    a.lo
++  def toInt(lo: Int, hi: Int): Int =
++    lo
+ 
+   @inline
+-  def toDouble(a: RuntimeLong): Double =
+-    signedToDoubleApprox(a.lo, a.hi)
++  def toDouble(lo: Int, hi: Int): Double =
++    signedToDoubleApprox(lo, hi)
+ 
+   @inline
+-  def toFloat(a: RuntimeLong): Float = {
++  def toFloat(lo: Int, hi: Int): Float = {
+     /* This implementation is based on the property that, *if* the conversion
+      * `x.toDouble` is lossless, then the result of `x.toFloat` is equivalent
+      * to `x.toDouble.toFloat`.
+@@ -753,8 +627,6 @@ object RuntimeLong {
+      * unsigned regardless, when converting to a double.
+      */
+ 
+-    val lo = a.lo
+-    val hi = a.hi
+     val compressedLo =
+       if (isSignedSafeDouble(hi) || (lo & 0xffff) == 0) lo
+       else (lo & ~0xffff) | 0x8000
+@@ -762,42 +634,37 @@ object RuntimeLong {
+   }
+ 
+   @inline
+-  def clz(a: RuntimeLong): Int = {
++  def clz(lo: Int, hi: Int): Int = {
+     /* Warning to the next adventurer to come here: the best branchless
+      * algorithm I found was worse (performance-wise) than the naive
+      * implementation here.
+      * The algorithm was `val hiz = clz(hi); hiz + ((hiz << 26 >> 31) & clz(lo))`.
+      */
+-    val hi = a.hi
+     if (hi != 0) Integer.numberOfLeadingZeros(hi)
+-    else 32 + Integer.numberOfLeadingZeros(a.lo)
++    else 32 + Integer.numberOfLeadingZeros(lo)
+   }
+ 
+   @inline
+-  def fromInt(value: Int): RuntimeLong =
+-    new RuntimeLong(value, value >> 31)
++  def fromInt(value: Int): Long =
++    pack(value, value >> 31)
+ 
+   @inline
+-  def fromUnsignedInt(value: Int): RuntimeLong =
+-    new RuntimeLong(value, 0)
++  def fromUnsignedInt(value: Int): Long =
++    pack(value, 0)
+ 
+   @inline
+-  def fromDouble(value: Double): RuntimeLong = {
+-    val lo = fromDoubleImpl(value)
+-    new RuntimeLong(lo, hiReturn)
+-  }
++  def fromDouble(value: Double): Long =
++    fromDoubleImpl(value)
+ 
+-  private def fromDoubleImpl(value: Double): Int = {
++  private def fromDoubleImpl(value: Double): Long = {
+     /* When value is NaN, the conditions of the 3 `if`s are false, and we end
+      * up returning (NaN | 0, (NaN / TwoPow32) | 0), which is correctly (0, 0).
+      */
+ 
+     if (value < -TwoPow63) {
+-      hiReturn = 0x80000000
+-      0
++      Long.MinValue
+     } else if (value >= TwoPow63) {
+-      hiReturn = 0x7fffffff
+-      0xffffffff
++      Long.MaxValue
+     } else {
+       val rawLo = rawToInt(value)
+       val rawHi = rawToInt(value / TwoPow32)
+@@ -839,8 +706,7 @@ object RuntimeLong {
+        *
+        * Combining the negative and positive cases, we get:
+        */
+-      hiReturn = if (value < 0 && rawLo != 0) rawHi - 1 else rawHi
+-      rawLo
++      pack(rawLo, if (value < 0 && rawLo != 0) rawHi - 1 else rawHi)
+     }
+   }
+ 
+@@ -851,16 +717,17 @@ object RuntimeLong {
+    */
+   @inline
+   def fromDoubleBits(value: Double,
+-      fpBitsDataView: scala.scalajs.js.typedarray.DataView): RuntimeLong = {
++      fpBitsDataView: scala.scalajs.js.typedarray.DataView): Long = {
+ 
+     fpBitsDataView.setFloat64(0, value, littleEndian = true)
+-    new RuntimeLong(
++    pack(
+       fpBitsDataView.getInt32(0, littleEndian = true),
+       fpBitsDataView.getInt32(4, littleEndian = true)
+     )
+   }
+ 
+-  private def compare(alo: Int, ahi: Int, blo: Int, bhi: Int): Int = {
++  @inline
++  def compare(alo: Int, ahi: Int, blo: Int, bhi: Int): Int = {
+     if (ahi == bhi) {
+       if (alo == blo) 0
+       else if (inlineUnsignedInt_<(alo, blo)) -1
+@@ -877,14 +744,14 @@ object RuntimeLong {
+    *  intrinsic avoids 2 int multiplications.
+    */
+   @inline
+-  def multiplyFull(a: Int, b: Int): RuntimeLong = {
++  def multiplyFull(a: Int, b: Int): Long = {
+     /* We use Hacker's Delight, Section 8-2, Figure 8-2, to compute the hi
+      * word of the result. We reuse intermediate products to compute the lo
+-     * word, like we do in `RuntimeLong.*`.
++     * word, like we do in `RuntimeLong.mul`.
+      *
+      * We swap the role of a1b0 and a0b1 compared to Hacker's Delight, to
+      * optimize for the case where a1b0 collapses to 0, like we do in
+-     * `RuntimeLong.*`. The optimizer normalizes constants in multiplyFull to
++     * `RuntimeLong.mul`. The optimizer normalizes constants in multiplyFull to
+      * be on the left-hand-side (when it cannot do constant-folding to begin
+      * with). Therefore, `b` is never constant in practice.
+      */
+@@ -909,57 +776,67 @@ object RuntimeLong {
+       (((t & 0xffff) + a1b0) >> 16) // collapses to 0 when a1b0 = 0
+     }
+ 
+-    new RuntimeLong(lo, hi)
++    pack(lo, hi)
+   }
+ 
+   @inline
+-  def divide(a: RuntimeLong, b: RuntimeLong): RuntimeLong = {
+-    val lo = divideImpl(a.lo, a.hi, b.lo, b.hi)
+-    new RuntimeLong(lo, hiReturn)
+-  }
++  def divide(alo: Int, ahi: Int, blo: Int, bhi: Int): Long =
++    divideImpl(alo, ahi, blo, bhi)
+ 
+   @noinline
+-  def divideImpl(alo: Int, ahi: Int, blo: Int, bhi: Int): Int = {
+-    val aAbs = inline_abs(alo, ahi)
+-    val bAbs = inline_abs(blo, bhi)
+-    val absRLo = unsignedDivModHelper(aAbs.lo, aAbs.hi, bAbs.lo, bAbs.hi, askQuotient = true)
+-    if ((ahi ^ bhi) >= 0) absRLo // a and b have the same sign bit
+-    else inline_negate_hiReturn(absRLo, hiReturn)
++  def divideImpl(alo: Int, ahi: Int, blo: Int, bhi: Int): Long = {
++    val aAbs = abs(alo, ahi)
++    val bAbs = abs(blo, bhi)
++
++    // Calls back into toInt() and shr(), free after optimizations
++    val aAbsLo = aAbs.toInt
++    val aAbsHi = (aAbs >>> 32).toInt
++    val bAbsLo = bAbs.toInt
++    val bAbsHi = (bAbs >>> 32).toInt
++
++    val absR = unsignedDivModHelper(aAbsLo, aAbsHi, bAbsLo, bAbsHi, askQuotient = true)
++    if ((ahi ^ bhi) >= 0)
++      absR // a and b have the same sign bit
++    else
++      -absR // calls back into sub()
+   }
+ 
+   @inline
+-  def divideUnsigned(a: RuntimeLong, b: RuntimeLong): RuntimeLong = {
+-    val lo = divideUnsignedImpl(a.lo, a.hi, b.lo, b.hi)
+-    new RuntimeLong(lo, hiReturn)
+-  }
++  def divideUnsigned(alo: Int, ahi: Int, blo: Int, bhi: Int): Long =
++    divideUnsignedImpl(alo, ahi, blo, bhi)
+ 
+   @noinline
+-  def divideUnsignedImpl(alo: Int, ahi: Int, blo: Int, bhi: Int): Int =
++  def divideUnsignedImpl(alo: Int, ahi: Int, blo: Int, bhi: Int): Long =
+     unsignedDivModHelper(alo, ahi, blo, bhi, askQuotient = true)
+ 
+   @inline
+-  def remainder(a: RuntimeLong, b: RuntimeLong): RuntimeLong = {
+-    val lo = remainderImpl(a.lo, a.hi, b.lo, b.hi)
+-    new RuntimeLong(lo, hiReturn)
+-  }
++  def remainder(alo: Int, ahi: Int, blo: Int, bhi: Int): Long =
++    remainderImpl(alo, ahi, blo, bhi)
+ 
+   @noinline
+-  def remainderImpl(alo: Int, ahi: Int, blo: Int, bhi: Int): Int = {
+-    val aAbs = inline_abs(alo, ahi)
+-    val bAbs = inline_abs(blo, bhi)
+-    val absRLo = unsignedDivModHelper(aAbs.lo, aAbs.hi, bAbs.lo, bAbs.hi, askQuotient = false)
+-    if (ahi < 0) inline_negate_hiReturn(absRLo, hiReturn)
+-    else absRLo
++  def remainderImpl(alo: Int, ahi: Int, blo: Int, bhi: Int): Long = {
++    val aAbs = abs(alo, ahi)
++    val bAbs = abs(blo, bhi)
++
++    // Calls back into toInt() and shr(), free after optimizations
++    val aAbsLo = aAbs.toInt
++    val aAbsHi = (aAbs >>> 32).toInt
++    val bAbsLo = bAbs.toInt
++    val bAbsHi = (bAbs >>> 32).toInt
++
++    val absR = unsignedDivModHelper(aAbsLo, aAbsHi, bAbsLo, bAbsHi, askQuotient = false)
++    if (ahi < 0)
++      -absR // calls back into sub()
++    else
++      absR
+   }
+ 
+   @inline
+-  def remainderUnsigned(a: RuntimeLong, b: RuntimeLong): RuntimeLong = {
+-    val lo = remainderUnsignedImpl(a.lo, a.hi, b.lo, b.hi)
+-    new RuntimeLong(lo, hiReturn)
+-  }
++  def remainderUnsigned(alo: Int, ahi: Int, blo: Int, bhi: Int): Long =
++    remainderUnsignedImpl(alo, ahi, blo, bhi)
+ 
+   @noinline
+-  def remainderUnsignedImpl(alo: Int, ahi: Int, blo: Int, bhi: Int): Int =
++  def remainderUnsignedImpl(alo: Int, ahi: Int, blo: Int, bhi: Int): Long =
+     unsignedDivModHelper(alo, ahi, blo, bhi, askQuotient = false)
+ 
+   /* The algorithm of the following method uses 3 different cases, depending on
+@@ -1259,44 +1136,42 @@ object RuntimeLong {
+    */
+   @inline
+   private def unsignedDivModHelper(alo: Int, ahi: Int, blo: Int, bhi: Int,
+-      askQuotient: Boolean): Int = {
+-
+-    // scalastyle:off return
++      askQuotient: Boolean): Long = {
+ 
+     /* Conveniently, when b = 0, we enter the first case, where the first thing
+      * we do is an int division by blo, which will throw an ArithmeticException.
+      * So we don't need a separate check for that case here.
+      */
+ 
+-    val result = if (bothZero(bhi, blo & 0xffe00000)) {
++    if (bothZero(bhi, blo & 0xffe00000)) {
+       // b < 2^21
+ 
+       if (askQuotient) {
+         val quotHi = Integer.divideUnsigned(ahi, blo)
+         val k = ahi - blo * quotHi
+         val quotLo = rawToInt(asSafeDouble(alo, k) / blo.toDouble)
+-        new RuntimeLong(quotLo, quotHi)
++        pack(quotLo, quotHi)
+       } else {
+         val k = Integer.remainderUnsigned(ahi, blo)
+         val quotLo = rawToInt(asSafeDouble(alo, k) / blo.toDouble)
+         val remLo = alo - blo * quotLo
+-        new RuntimeLong(remLo, 0)
++        pack(remLo, 0)
+       }
+     } else if ((bhi & 0xc0000000) == 0) {
+       // 2^21 <= b < 2^62
+ 
+-      val a = new RuntimeLong(alo, ahi)
+-      val b = new RuntimeLong(blo, bhi)
++      val a = pack(alo, ahi)
++      val b = pack(blo, bhi)
+       val aHat = unsignedToDoubleApprox(alo, ahi)
+       val bHat = unsignedToDoubleApprox(blo, bhi)
+       val qHat = fromUnsignedSafeDouble(aHat / bHat)
+       val rHat = a - b * qHat
+ 
+-      if (rHat.hi < 0) {
+-        if (askQuotient) qHat - new RuntimeLong(1, 0)
++      if (rHat < 0L) {
++        if (askQuotient) qHat - 1L
+         else rHat + b
+       } else if (geu(rHat, b)) {
+-        if (askQuotient) qHat + new RuntimeLong(1, 0)
++        if (askQuotient) qHat + 1L
+         else rHat - b
+       } else {
+         if (askQuotient) qHat
+@@ -1304,17 +1179,12 @@ object RuntimeLong {
+       }
+     } else {
+       // 2^62 <= b
+-      return unsignedDivModHugeDivisor(alo, ahi, blo, bhi, askQuotient)
++      unsignedDivModHugeDivisor(alo, ahi, blo, bhi, askQuotient)
+     }
+-
+-    hiReturn = result.hi
+-    result.lo
+-
+-    // scalastyle:on return
+   }
+ 
+   private def unsignedDivModHugeDivisor(alo: Int, ahi: Int, blo: Int, bhi: Int,
+-      askQuotient: Boolean): Int = {
++      askQuotient: Boolean): Long = {
+ 
+     /* Called for b >= 2^62.
+      * Such huge divisors are practically useless, but they defeat the
+@@ -1326,8 +1196,8 @@ object RuntimeLong {
+      * a "binary search" (with 1 or 2 steps) among those.
+      */
+ 
+-    val a = new RuntimeLong(alo, ahi)
+-    val b = new RuntimeLong(blo, bhi)
++    val a = pack(alo, ahi)
++    val b = pack(blo, bhi)
+ 
+     // First (optional) step of the binary search
+     var quot1 = 0
+@@ -1347,20 +1217,15 @@ object RuntimeLong {
+     // Second (mandatory) step; at this point, rem1 < 2*b (mathematically)
+     val rem1LTUb = ltu(rem1, b) // compute once for code size
+     if (askQuotient) {
+-      hiReturn = 0
+       if (rem1LTUb)
+-        quot1
++        pack(quot1, 0)
+       else
+-        quot1 + 1
++        pack(quot1 + 1, 0)
+     } else {
+-      if (rem1LTUb) {
+-        hiReturn = rem1.hi
+-        rem1.lo
+-      } else {
+-        val rem2 = rem1 - b
+-        hiReturn = rem2.hi
+-        rem2.lo
+-      }
++      if (rem1LTUb)
++        rem1
++      else
++        rem1 - b
+     }
+   }
+ 
+@@ -1398,9 +1263,9 @@ object RuntimeLong {
+   @inline def asSafeDouble(lo: Int, hi: Int): Double =
+     signedToDoubleApprox(lo, hi)
+ 
+-  /** Converts an unsigned safe double into its RuntimeLong representation. */
+-  @inline def fromUnsignedSafeDouble(x: Double): RuntimeLong =
+-    new RuntimeLong(unsignedSafeDoubleLo(x), unsignedSafeDoubleHi(x))
++  /** Converts an unsigned safe double into its Long representation. */
++  @inline def fromUnsignedSafeDouble(x: Double): Long =
++    pack(unsignedSafeDoubleLo(x), unsignedSafeDoubleHi(x))
+ 
+   /** Computes the lo part of a long from an unsigned safe double. */
+   @inline def unsignedSafeDoubleLo(x: Double): Int =
+@@ -1485,14 +1350,15 @@ object RuntimeLong {
+     (a ^ 0x80000000) >= (b ^ 0x80000000)
+ 
+   @inline
+-  def inline_negate_hiReturn(lo: Int, hi: Int): Int = {
+-    val n = sub(new RuntimeLong(0, 0), new RuntimeLong(lo, hi))
+-    hiReturn = n.hi
+-    n.lo
+-  }
++  def ltu(a: Long, b: Long): Boolean =
++    (a ^ 0x8000000000000000L) < (b ^ 0x8000000000000000L)
++
++  @inline
++  def geu(a: Long, b: Long): Boolean =
++    (a ^ 0x8000000000000000L) >= (b ^ 0x8000000000000000L)
+ 
+   @inline
+-  def inline_abs(lo: Int, hi: Int): RuntimeLong = {
++  def abs(lo: Int, hi: Int): Long = {
+     /* The algorithm here is inspired by Hacker's Delight formula for `abs`.
+      * However, a naive application of that formula does not give good code for
+      * our RuntimeLong implementation.
+@@ -1580,7 +1446,7 @@ object RuntimeLong {
+     val xlo = lo ^ sign
+     val rlo = xlo - sign
+     val rhi = (hi ^ sign) + ((xlo & ~rlo) >>> 31)
+-    new RuntimeLong(rlo, rhi)
++    pack(rlo, rhi)
+   }
+ 
+ }
+diff --git a/linker/js/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibHolder.scala b/linker/js/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibHolder.scala
+index 893d040212..e05daf9eef 100644
+--- a/linker/js/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibHolder.scala
++++ b/linker/js/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibHolder.scala
+@@ -28,7 +28,8 @@ object PrivateLibHolder {
+       val path = "org/scalajs/linker/runtime/" + name
+       val content = Base64.getDecoder().decode(contentBase64)
+       val tree = ir.Serializers.deserialize(ByteBuffer.wrap(content))
+-      new MemClassDefIRFileImpl(path, stableVersion, tree)
++      val patchedTree = PrivateLibPatches.patchClassDef(tree)
++      new MemClassDefIRFileImpl(path, stableVersion, patchedTree)
+     }
+   }
+ }
+diff --git a/linker/jvm/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibHolder.scala b/linker/jvm/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibHolder.scala
+index c4849c8955..9a61b1ecb5 100644
+--- a/linker/jvm/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibHolder.scala
++++ b/linker/jvm/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibHolder.scala
+@@ -24,14 +24,14 @@ object PrivateLibHolder {
+   private val stableVersion = ir.Version.fromInt(0) // never changes
+ 
+   private val sjsirPaths = Seq(
+-      "org/scalajs/linker/runtime/FloatingPointBitsPolyfills.sjsir",
+-      "org/scalajs/linker/runtime/FloatingPointBitsPolyfills$.sjsir",
+-      "org/scalajs/linker/runtime/RuntimeLong.sjsir",
+-      "org/scalajs/linker/runtime/RuntimeLong$.sjsir",
+-      "org/scalajs/linker/runtime/UndefinedBehaviorError.sjsir",
+-      "org/scalajs/linker/runtime/WasmRuntime.sjsir",
+-      "org/scalajs/linker/runtime/WasmRuntime$.sjsir",
+-      "scala/scalajs/js/JavaScriptException.sjsir"
++      "org/scalajs/linker/runtime/FloatingPointBitsPolyfills.sjsirp",
++      "org/scalajs/linker/runtime/FloatingPointBitsPolyfills$.sjsirp",
++      "org/scalajs/linker/runtime/RuntimeLong.sjsirp",
++      "org/scalajs/linker/runtime/RuntimeLong$.sjsirp",
++      "org/scalajs/linker/runtime/UndefinedBehaviorError.sjsirp",
++      "org/scalajs/linker/runtime/WasmRuntime.sjsirp",
++      "org/scalajs/linker/runtime/WasmRuntime$.sjsirp",
++      "scala/scalajs/js/JavaScriptException.sjsirp"
+   )
+ 
+   val files: Seq[IRFile] = {
+@@ -39,7 +39,8 @@ object PrivateLibHolder {
+       val name = path.substring(path.lastIndexOf('/') + 1)
+       val content = readResource(name)
+       val tree = ir.Serializers.deserialize(ByteBuffer.wrap(content))
+-      new MemClassDefIRFileImpl(path, stableVersion, tree)
++      val patchedTree = PrivateLibPatches.patchClassDef(tree)
++      new MemClassDefIRFileImpl(path, stableVersion, patchedTree)
+     }
+   }
+ 
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/ClassEmitter.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/ClassEmitter.scala
+index 9e6b4fd44d..92830a8fc8 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/ClassEmitter.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/ClassEmitter.scala
+@@ -371,8 +371,17 @@ private[emitter] final class ClassEmitter(sjsGen: SJSGen) {
+     } yield {
+       val field = anyField.asInstanceOf[FieldDef]
+       implicit val pos = field.pos
+-      js.Assign(genSelectForDef(js.This(), field.name, field.originalName),
+-          genZeroOf(field.ftpe))
++      field.ftpe match {
++        case LongType if !useBigIntForLongs =>
++          val (lo, hi) = genSelectLongForDef(js.This(), field.name, field.originalName)
++          js.Block(
++            js.Assign(lo, js.IntLiteral(0)),
++            js.Assign(hi, js.IntLiteral(0))
++          )
++        case _ =>
++          js.Assign(genSelectForDef(js.This(), field.name, field.originalName),
++              genZeroOf(field.ftpe))
++      }
+     }
+   }
+ 
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/CoreJSLib.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/CoreJSLib.scala
+index bc8610d0c0..c93c40bb26 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/CoreJSLib.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/CoreJSLib.scala
+@@ -133,8 +133,8 @@ private[emitter] object CoreJSLib {
+     private def buildPreObjectDefinitions(): List[Tree] = {
+       defineFileLevelThis() :::
+       defineJSBuiltinsSnapshotsAndPolyfills() :::
+-      declareCachedL0() :::
+       defineCharClass() :::
++      defineLongClass() :::
+       defineRuntimeFunctions() :::
+       defineObjectGetClassFunctions() :::
+       defineDispatchFunctions() :::
+@@ -155,7 +155,7 @@ private[emitter] object CoreJSLib {
+     }
+ 
+     private def buildInitializations(): List[Tree] = {
+-      assignCachedL0()
++      Nil
+     }
+ 
+     private def defineFileLevelThis(): List[Tree] = {
+@@ -517,20 +517,6 @@ private[emitter] object CoreJSLib {
+       }
+     }
+ 
+-    private def declareCachedL0(): List[Tree] = {
+-      condDefs(!allowBigIntsForLongs)(
+-        extractWithGlobals(globalVarDecl(VarField.L0, CoreVar))
+-      )
+-    }
+-
+-    private def assignCachedL0(): List[Tree] = {
+-      condDefs(!allowBigIntsForLongs)(List(
+-        globalVar(VarField.L0, CoreVar) := genScalaClassNew(
+-            LongImpl.RuntimeLongClass, LongImpl.initFromParts, 0, 0),
+-        genClassDataOf(LongRef) DOT cpn.zero := globalVar(VarField.L0, CoreVar)
+-      ))
+-    }
+-
+     private def defineCharClass(): List[Tree] = {
+       val ctor = {
+         val c = varRef("c")
+@@ -555,6 +541,33 @@ private[emitter] object CoreJSLib {
+       }
+     }
+ 
++    private def defineLongClass(): List[Tree] = {
++      condDefs(!allowBigIntsForLongs) {
++        val ctor = {
++          val lo = varRef("lo")
++          val hi = varRef("hi")
++          MethodDef(static = false, Ident("constructor"), paramList(lo, hi), None, Block(
++            This() DOT cpn.lo := lo,
++            This() DOT cpn.hi := hi
++          ))
++        }
++
++        val toStr = {
++          MethodDef(static = false, Ident("toString"), Nil, None, {
++            Return(genLongApplyStatic(LongImpl.toString_, This() DOT cpn.lo, This() DOT cpn.hi))
++          })
++        }
++
++        if (useClassesForRegularClasses) {
++          extractWithGlobals(globalClassDef(VarField.Long, CoreVar, None, ctor :: toStr :: Nil))
++        } else {
++          defineFunction(VarField.Long, ctor.args, ctor.body) :::
++          setPrototypeVar(globalVar(VarField.Long, CoreVar)) :::
++          assignES5ClassMembers(globalVar(VarField.Long, CoreVar), List(toStr))
++        }
++      }
++    }
++
+     private def defineRuntimeFunctions(): List[Tree] = (
+       condDefs(asInstanceOfs != CheckedBehavior.Unchecked || arrayStores != CheckedBehavior.Unchecked)(
+         /* Returns a safe string description of a value.
+@@ -684,7 +697,15 @@ private[emitter] object CoreJSLib {
+         Return(If(instance DOT classData DOT cpn.isArrayClass,
+             genApply(instance, cloneMethodName, Nil),
+             genCallHelper(VarField.objectClone, instance)))
+-      }
++      } :::
++
++      condDefs(arrayIndexOutOfBounds != CheckedBehavior.Unchecked && !useBigIntForLongs)(
++        defineFunction2(VarField.aJCheckGet) { (u, i) =>
++          If((i >>> 0) >= (u.length >>> 0), {
++            genCallHelper(VarField.throwArrayIndexOutOfBoundsException, (i >>> 1) | 0)
++          })
++        }
++      )
+     )
+ 
+     private def defineObjectGetClassFunctions(): List[Tree] = {
+@@ -809,10 +830,15 @@ private[emitter] object CoreJSLib {
+         }
+ 
+         def genHijackedMethodApply(className: ClassName): Tree = {
+-          val instanceAsPrimitive =
+-            if (className == BoxedCharacterClass) genCallHelper(VarField.uC, instance)
+-            else instance
+-          Apply(globalVar(VarField.f, (className, methodName)), instanceAsPrimitive :: args)
++          val instanceAsPrimitive = className match {
++            case BoxedCharacterClass =>
++              List(instance DOT cpn.c)
++            case BoxedLongClass if !useBigIntForLongs =>
++              List(instance DOT cpn.lo, instance DOT cpn.hi)
++            case _ =>
++              List(instance)
++          }
++          Apply(globalVar(VarField.f, (className, methodName)), instanceAsPrimitive ::: args)
+         }
+ 
+         def genBodyNoSwitch(hijackedClasses: List[ClassName]): Tree = {
+@@ -930,7 +956,10 @@ private[emitter] object CoreJSLib {
+               })
+             }, {
+               genArrowFunction(paramList(x), {
+-                Return(Apply(globalVar(VarField.s, (FloatingPointBitsPolyfillsClass, polyfillMethod)), List(x)))
++                val args =
++                  if (polyfillMethod.paramTypeRefs.head != LongRef || useBigIntForLongs) List(x)
++                  else List(x DOT cpn.lo, x DOT cpn.hi)
++                Return(Apply(globalVar(VarField.s, (FloatingPointBitsPolyfillsClass, polyfillMethod)), args))
+               })
+             })
+           }))
+@@ -1070,7 +1099,7 @@ private[emitter] object CoreJSLib {
+             Return(Apply(genIdentBracketSelect(fpBitsDataView, "getFloat64"), List(0, bool(true))))
+           )
+         } else {
+-          Return(genLongApplyStatic(LongImpl.bitsToDouble, x, fpBitsDataView))
++          Return(genLongApplyStatic(LongImpl.bitsToDouble, x DOT cpn.lo, x DOT cpn.hi, fpBitsDataView))
+         }
+       }
+     }
+@@ -1190,7 +1219,15 @@ private[emitter] object CoreJSLib {
+ 
+       condDefs(esVersion < ESVersion.ES2015)(
+         defineFunction5(VarField.systemArraycopy) { (src, srcPos, dest, destPos, length) =>
+-          genCallHelper(VarField.arraycopyGeneric, src.u, srcPos, dest.u, destPos, length)
++          if (useBigIntForLongs) {
++            genCallHelper(VarField.arraycopyGeneric, src.u, srcPos, dest.u, destPos, length)
++          } else {
++            If((src DOT classData) === genClassDataOf(ArrayTypeRef(LongRef, 1)), {
++              genCallHelper(VarField.arraycopyGeneric, src.u, srcPos << 1, dest.u, destPos << 1, length << 1)
++            }, {
++              genCallHelper(VarField.arraycopyGeneric, src.u, srcPos, dest.u, destPos, length)
++            })
++          }
+         }
+       ) :::
+       condDefs(esVersion >= ESVersion.ES2015 && nullPointers != CheckedBehavior.Unchecked)(
+@@ -1433,7 +1470,15 @@ private[emitter] object CoreJSLib {
+       defineFunction1(VarField.bC) { c =>
+         Return(New(globalVar(VarField.Char, CoreVar), c :: Nil))
+       } :::
+-      extractWithGlobals(globalVarDef(VarField.bC0, CoreVar, genCallHelper(VarField.bC, 0)))
++      extractWithGlobals(globalVarDef(VarField.bC0, CoreVar, genCallHelper(VarField.bC, 0))) :::
++
++      // Boxes for Longs
++      condDefs(!useBigIntForLongs)(
++        defineFunction2(VarField.bL) { (lo, hi) =>
++          Return(New(globalVar(VarField.Long, CoreVar), lo :: hi :: Nil))
++        } :::
++        extractWithGlobals(globalVarDef(VarField.bL0, CoreVar, genCallHelper(VarField.bL, 0, 0)))
++      )
+     ) ::: (
+       if (asInstanceOfs != CheckedBehavior.Unchecked) {
+         // Unboxes for everything
+@@ -1453,7 +1498,7 @@ private[emitter] object CoreJSLib {
+           defineUnbox(VarField.uB, BoxedByteClass, _ | 0) :::
+           defineUnbox(VarField.uS, BoxedShortClass, _ | 0) :::
+           defineUnbox(VarField.uI, BoxedIntegerClass, _ | 0) :::
+-          defineUnbox(VarField.uJ, BoxedLongClass, v => If(v === Null(), genLongZero(), v)) :::
++          defineUnbox(VarField.uJ, BoxedLongClass, v => If(v === Null(), genBoxedZeroOf(LongType), v)) :::
+ 
+           /* Since the type test ensures that v is either null or a float, we can
+            * use + instead of fround.
+@@ -1470,7 +1515,7 @@ private[emitter] object CoreJSLib {
+             Return(If(v === Null(), 0, v DOT cpn.c))
+           } :::
+           defineFunction1(VarField.uJ) { v =>
+-            Return(If(v === Null(), genLongZero(), v))
++            Return(If(v === Null(), genBoxedZeroOf(LongType), v))
+           }
+         )
+       }
+@@ -1498,32 +1543,50 @@ private[emitter] object CoreJSLib {
+           })
+         }
+ 
++        def lengthOf(arrayVal: Tree): Tree =
++          if (componentTypeRef == LongRef && !useBigIntForLongs) (arrayVal.u.length >>> 1) | 0
++          else arrayVal.u.length
++
+         val getAndSet = if (arrayIndexOutOfBounds != CheckedBehavior.Unchecked) {
+           val i = varRef("i")
+           val v = varRef("v")
++          val w = varRef("w")
+ 
+           val boundsCheck = {
+-            If((i < 0) || (i >= This().u.length),
++            If((i < 0) || (i >= lengthOf(This())),
+                 genCallHelper(VarField.throwArrayIndexOutOfBoundsException, i))
+           }
+ 
+           val getName = genSyntheticPropertyForDef(SyntheticProperty.get)
+           val setName = genSyntheticPropertyForDef(SyntheticProperty.set)
+ 
+-          List(
+-              MethodDef(static = false, getName, paramList(i), None, {
+-                Block(
+-                    boundsCheck,
+-                    Return(BracketSelect(This().u, i))
+-                )
+-              }),
+-              MethodDef(static = false, setName, paramList(i, v), None, {
+-                Block(
+-                    boundsCheck,
+-                    BracketSelect(This().u, i) := v
+-                )
+-              })
+-          )
++          if (componentTypeRef == LongRef && !useBigIntForLongs) {
++            List(
++                MethodDef(static = false, setName, paramList(i, v, w), None, {
++                  Block(
++                      boundsCheck,
++                      i := (i << 1),
++                      BracketSelect(This().u, i) := v,
++                      BracketSelect(This().u, (i + 1) | 0) := w
++                  )
++                })
++            )
++          } else {
++            List(
++                MethodDef(static = false, getName, paramList(i), None, {
++                  Block(
++                      boundsCheck,
++                      Return(BracketSelect(This().u, i))
++                  )
++                }),
++                MethodDef(static = false, setName, paramList(i, v), None, {
++                  Block(
++                      boundsCheck,
++                      BracketSelect(This().u, i) := v
++                  )
++                })
++            )
++          }
+         } else if (isArrayOfObject && arrayStores != CheckedBehavior.Unchecked) {
+           /* We need to define a straightforward "set" method, without any
+            * check necessary, which will be overridden in subclasses.
+@@ -1550,24 +1613,29 @@ private[emitter] object CoreJSLib {
+ 
+           val copyToName = genSyntheticPropertyForDef(SyntheticProperty.copyTo)
+ 
++          def scale(sizeVal: Tree): Tree =
++            if (componentTypeRef == LongRef && !useBigIntForLongs) sizeVal << 1
++            else sizeVal
++
+           val methodDef = MethodDef(static = false, copyToName,
+               paramList(srcPos, dest, destPos, length), None, {
+             if (isTypedArray) {
+               Block(
+                   if (semantics.arrayIndexOutOfBounds != CheckedBehavior.Unchecked) {
+-                    genCallHelper(VarField.arraycopyCheckBounds, This().u.length,
+-                        srcPos, dest.u.length, destPos, length)
++                    genCallHelper(VarField.arraycopyCheckBounds, lengthOf(This()),
++                        srcPos, lengthOf(dest), destPos, length)
+                   } else {
+                     Skip()
+                   },
+                   Apply(genIdentBracketSelect(dest.u, "set"),
+-                      Apply(genIdentBracketSelect(This().u, "subarray"), srcPos :: ((srcPos + length) | 0) :: Nil) ::
+-                      destPos ::
++                      Apply(genIdentBracketSelect(This().u, "subarray"),
++                          scale(srcPos) :: scale((srcPos + length) | 0) :: Nil) ::
++                      scale(destPos) ::
+                       Nil)
+               )
+             } else {
+-              genCallHelper(VarField.arraycopyGeneric, This().u, srcPos,
+-                  dest.u, destPos, length)
++              genCallHelper(VarField.arraycopyGeneric, This().u, scale(srcPos),
++                  dest.u, scale(destPos), length)
+             }
+           })
+           methodDef :: Nil
+@@ -1616,18 +1684,27 @@ private[emitter] object CoreJSLib {
+           If(arg < 0, genCallHelper(VarField.throwNegativeArraySizeException))
+         }
+ 
++        val scaleArg =
++          if (componentTypeRef == LongRef && !useBigIntForLongs) Assign(arg, arg << 1)
++          else Skip()
++
+         getArrayUnderlyingTypedArrayClassRef(componentTypeRef) match {
+           case Some(typeArrayClassWithGlobalRefs) =>
+             Block(
+                 arraySizeCheck,
++                scaleArg,
+                 This().u := New(extractWithGlobals(typeArrayClassWithGlobalRefs), arg :: Nil)
+             )
+           case None =>
++            val zeroElem =
++              if (componentTypeRef == LongRef && !useBigIntForLongs) int(0)
++              else genZeroOf(componentTypeRef)
+             Block(
+                 arraySizeCheck,
++                scaleArg,
+                 This().u := New(ArrayRef, arg :: Nil),
+                 For(let(i, 0), i < arg, i.++, {
+-                  BracketSelect(This().u, i) := genZeroOf(componentTypeRef)
++                  BracketSelect(This().u, i) := zeroElem
+                 })
+             )
+         }
+@@ -1702,7 +1779,7 @@ private[emitter] object CoreJSLib {
+               If(arrayClass !== Undefined(), { // it is undefined for void
+                 privateFieldSet(cpn._arrayOf,
+                     Apply(New(globalVar(VarField.TypeData, CoreVar), Nil) DOT cpn.initSpecializedArray,
+-                        List(This(), arrayClass, typedArrayClass)))
++                        List(This(), arrayClass, typedArrayClass, arrayEncodedName === str("J"))))
+               }),
+               Return(This())
+           )
+@@ -1793,13 +1870,14 @@ private[emitter] object CoreJSLib {
+         val componentData = varRef("componentData")
+         val arrayClass = varRef("arrayClass")
+         val typedArrayClass = varRef("typedArrayClass")
++        val isLongArray = varRef("isLongArray")
+         val isAssignableFromFun = varRef("isAssignableFromFun")
+         val self = varRef("self")
+         val that = varRef("that")
+         val obj = varRef("obj")
+         val array = varRef("array")
+         MethodDef(static = false, Ident(cpn.initSpecializedArray),
+-            paramList(componentData, arrayClass, typedArrayClass, isAssignableFromFun), None, {
++            paramList(componentData, arrayClass, typedArrayClass, isLongArray, isAssignableFromFun), None, {
+           Block(
+               arrayClass.prototype DOT classData := This(),
+               initArrayCommonBody(arrayClass, componentData, componentData, 1),
+@@ -1808,15 +1886,41 @@ private[emitter] object CoreJSLib {
+                 genArrowFunction(paramList(that), Return(self === that))
+               }),
+               privateFieldSet(cpn.wrapArray, {
+-                If(typedArrayClass, {
+-                  genArrowFunction(paramList(array), {
+-                    Return(New(arrayClass, New(typedArrayClass, array :: Nil) :: Nil))
++                val whenNotRuntimeLongArray = {
++                  If(typedArrayClass, {
++                    genArrowFunction(paramList(array), {
++                      Return(New(arrayClass, New(typedArrayClass, array :: Nil) :: Nil))
++                    })
++                  }, {
++                    genArrowFunction(paramList(array), {
++                      Return(New(arrayClass, array :: Nil))
++                    })
+                   })
+-                }, {
+-                  genArrowFunction(paramList(array), {
+-                    Return(New(arrayClass, array :: Nil))
++                }
++                if (useBigIntForLongs) {
++                  whenNotRuntimeLongArray
++                } else {
++                  If(isLongArray, {
++                    genArrowFunction(paramList(array), {
++                      val len = varRef("len")
++                      val result = varRef("result")
++                      val u = varRef("u")
++                      val i = varRef("i")
++                      Block(
++                        const(len, array.length | 0),
++                        const(result, New(arrayClass, len :: Nil)),
++                        const(u, result.u),
++                        For(let(i, 0), i < len, i := (i + 1) | 0, Block(
++                          BracketSelect(u, i << 1) := BracketSelect(array, i) DOT cpn.lo,
++                          BracketSelect(u, ((i << 1) + 1) | 0) := BracketSelect(array, i) DOT cpn.hi
++                        )),
++                        Return(result)
++                      )
++                    })
++                  }, {
++                    whenNotRuntimeLongArray
+                   })
+-                })
++                }
+               }),
+               privateFieldSet(cpn.isInstance,
+                   genArrowFunction(paramList(obj), Return(obj instanceof arrayClass))),
+@@ -2187,6 +2291,7 @@ private[emitter] object CoreJSLib {
+               typeDataVar,
+               globalVar(VarField.ac, ObjectClass),
+               Undefined(), // typedArray
++              bool(false), // isLongArray
+               genArrowFunction(paramList(that), {
+                 val thatDepth = varRef("thatDepth")
+                 Block(
+@@ -2214,7 +2319,7 @@ private[emitter] object CoreJSLib {
+          */
+         val zero = primRef match {
+           case VoidRef                          => Undefined()
+-          case LongRef if !allowBigIntsForLongs => Null() // set later when $L0 is initialized
++          case LongRef if !allowBigIntsForLongs => genBoxedZeroOf(LongType)
+           case _                                => genZeroOf(primRef)
+         }
+ 
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/Emitter.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/Emitter.scala
+index 77e0c1ba39..d95a84a60f 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/Emitter.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/Emitter.scala
+@@ -1434,12 +1434,7 @@ object Emitter {
+         callMethod(BoxedStringClass, hashCodeMethodName),
+ 
+         cond(!config.coreSpec.esFeatures.allowBigIntsForLongs) {
+-          multiple(
+-              instanceTests(LongImpl.RuntimeLongClass),
+-              instantiateClass(LongImpl.RuntimeLongClass, LongImpl.AllConstructors.toList),
+-              callMethods(LongImpl.RuntimeLongClass, LongImpl.BoxedLongMethods.toList),
+-              callStaticMethods(LongImpl.RuntimeLongClass, LongImpl.OperatorMethods.toList)
+-          )
++          callStaticMethods(LongImpl.RuntimeLongClass, LongImpl.OperatorMethods.toList)
+         },
+ 
+         cond(config.coreSpec.esFeatures.esVersion < ESVersion.ES2015) {
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/FunctionEmitter.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/FunctionEmitter.scala
+index 8e89bbf327..78ae7399ae 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/FunctionEmitter.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/FunctionEmitter.scala
+@@ -488,11 +488,20 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+         implicit pos: Position): WithGlobals[js.Function] = {
+ 
+       performOptimisticThenPessimisticRuns {
+-        val thisIdent = fileLevelVarIdent(VarField.thiz, thisOriginalName)
++        val thisParams = if (env0.enclosingClassName.contains(BoxedLongClass) && !useBigIntForLongs) {
++          List(
++            js.ParamDef(fileLevelVarIdent(VarField.thiz, thisOriginalName)),
++            js.ParamDef(fileLevelVarIdent(VarField.thizhi, thisOriginalName))
++          )
++        } else {
++          List(
++            js.ParamDef(fileLevelVarIdent(VarField.thiz, thisOriginalName))
++          )
++        }
+         val env = env0.withExplicitThis()
+         val js.Function(jsFlags, jsParams, restParam, jsBody) =
+           desugarToFunctionInternal(ClosureFlags.function, params, None, body, isStat, env)
+-        js.Function(jsFlags, js.ParamDef(thisIdent) :: jsParams, restParam, jsBody)
++        js.Function(jsFlags, thisParams ::: jsParams, restParam, jsBody)
+       }
+     }
+ 
+@@ -536,7 +545,9 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+       val jsFlags =
+         if (esFeatures.useECMAScript2015Semantics) flags
+         else flags.withArrow(false)
+-      val jsParams = params.map(transformParamDef(_))
++      val jsParams =
++        if (useBigIntForLongs) params.map(transformParamDef(_))
++        else params.flatMap(transformParamDefExpanded(_))
+ 
+       if (es2015) {
+         val jsRestParam = restParam.map(transformParamDef(_))
+@@ -614,9 +625,20 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+             case Select(qualifier, field) =>
+               unnest(checkNotNull(qualifier), rhs) { (newQualifier, newRhs, env0) =>
+                 implicit val env = env0
+-                js.Assign(
+-                    genSelect(transformExprNoChar(newQualifier), field)(lhs.pos),
+-                    transformExpr(newRhs, lhs.tpe))
++                if (isRTLongType(lhs.tpe)) {
++                  val tempQual = newSyntheticVar()
++                  val (lhsLo, lhsHi) = genSelectLong(js.VarRef(tempQual), field)(lhs.pos)
++                  val (rhsLo, rhsHi) = transformLongExpr(newRhs)
++                  js.Block(
++                    genConst(tempQual, transformExprNoChar(newQualifier)),
++                    js.Assign(lhsLo, rhsLo),
++                    js.Assign(lhsHi, rhsHi)
++                  )
++                } else {
++                  js.Assign(
++                      genSelect(transformExprNoChar(newQualifier), field)(lhs.pos),
++                      transformExpr(newRhs, lhs.tpe))
++                }
+               }
+ 
+             case ArraySelect(array, index) =>
+@@ -624,7 +646,6 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                 implicit val env = env0
+                 val genArray = transformExprNoChar(newArray)
+                 val genIndex = transformExprNoChar(newIndex)
+-                val genRhs = transformExpr(newRhs, lhs.tpe)
+ 
+                 /* We need to use a checked 'set' if at least one of the following applies:
+                  * - Array index out of bounds are checked, or
+@@ -635,14 +656,42 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                   ((semantics.arrayStores != CheckedBehavior.Unchecked) && RefArray.is(array.tpe))
+                 }
+ 
+-                if (checked) {
+-                  genSyntheticPropApply(genArray, SyntheticProperty.set, genIndex, genRhs)
++                if (isRTLongType(lhs.tpe)) {
++                  val (rhsLo, rhsHi) = transformLongExpr(newRhs)
++
++                  if (checked) {
++                    genSyntheticPropApply(genArray, SyntheticProperty.set, genIndex, rhsLo, rhsHi)
++                  } else {
++                    withTempJSVar(genSyntheticPropSelect(genArray, SyntheticProperty.u)(lhs.pos)) { uRef =>
++                      genIndex match {
++                        case js.IntLiteral(genIndexValue) =>
++                          val scaledIdx = genIndexValue << 1
++                          js.Block(
++                            js.Assign(js.BracketSelect(uRef, js.IntLiteral(scaledIdx)(lhs.pos))(lhs.pos), rhsLo),
++                            js.Assign(js.BracketSelect(uRef, js.IntLiteral(scaledIdx + 1)(lhs.pos))(lhs.pos), rhsHi)
++                          )
++                        case _ =>
++                          withTempJSVar(genIndex << 1) { scaledIndex =>
++                            js.Block(
++                              js.Assign(js.BracketSelect(uRef, scaledIndex)(lhs.pos), rhsLo),
++                              js.Assign(js.BracketSelect(uRef, (scaledIndex + 1) | 0)(lhs.pos), rhsHi)
++                            )
++                          }
++                      }
++                    }
++                  }
+                 } else {
+-                  js.Assign(
+-                      js.BracketSelect(
+-                          genSyntheticPropSelect(genArray, SyntheticProperty.u)(lhs.pos),
+-                          genIndex)(lhs.pos),
+-                      genRhs)
++                  val genRhs = transformExpr(newRhs, lhs.tpe)
++
++                  if (checked) {
++                    genSyntheticPropApply(genArray, SyntheticProperty.set, genIndex, genRhs)
++                  } else {
++                    js.Assign(
++                        js.BracketSelect(
++                            genSyntheticPropSelect(genArray, SyntheticProperty.u)(lhs.pos),
++                            genIndex)(lhs.pos),
++                        genRhs)
++                  }
+                 }
+               }
+ 
+@@ -1018,6 +1067,15 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+             arg
+           } else {
+             implicit val pos = arg.pos
++
++            def extractInSyntheticVar(): Tree = {
++              val temp = newSyntheticVar()
++              val computeTemp = pushLhsInto(
++                  Lhs.VarDef(temp, arg.tpe, mutable = false), arg, Set.empty)
++              computeTemp +=: extractedStatements
++              Transient(JSVarRef(temp, mutable = false)(arg.tpe))
++            }
++
+             arg match {
+               case Block(stats :+ expr) =>
+                 val (jsStats, newEnv) = transformBlockStats(stats)
+@@ -1034,6 +1092,18 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                 }
+                 result
+ 
++              case _ if isRTLongType(arg.tpe) =>
++                if (isRTLongBoxingAvoidable(arg)) {
++                  // Do not unnecessarily box things that can be split
++                  extractInSyntheticVar()
++                } else {
++                  val temp = newSyntheticVar()
++                  val computeTemp = pushLhsInto(
++                      Lhs.VarDef(temp, BoxedRTLongType, mutable = false), arg, Set.empty)
++                  computeTemp +=: extractedStatements
++                  Transient(JSBoxedRTLongVarRef(temp))
++                }
++
+               case arg @ UnaryOp(op, lhs)
+                   if canUnaryOpBeExpression(arg) && (UnaryOp.isPureOp(op) || noExtractYet) =>
+                 UnaryOp(op, rec(lhs))
+@@ -1097,6 +1167,11 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+               case RecordSelect(record, field) if noExtractYet =>
+                 RecordSelect(rec(record), field)(arg.tpe)
+ 
++              case Transient(PackLong(lo, hi)) =>
++                val newHi = rec(hi)
++                Transient(PackLong(rec(lo), newHi))
++              case Transient(ExtractLongHi(longValue)) =>
++                Transient(ExtractLongHi(rec(longValue)))
+               case Transient(Cast(expr, tpe)) =>
+                 Transient(Cast(rec(expr), tpe))
+               case Transient(ZeroOf(runtimeClass)) =>
+@@ -1118,12 +1193,7 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                 If(rec(cond), thenp, elsep)(arg.tpe)
+ 
+               case _ =>
+-                val temp = newSyntheticVar()
+-                val computeTemp = pushLhsInto(
+-                    Lhs.VarDef(temp, arg.tpe, mutable = false), arg,
+-                    Set.empty)
+-                computeTemp +=: extractedStatements
+-                Transient(JSVarRef(temp, mutable = false)(arg.tpe))
++                extractInSyntheticVar()
+             }
+           }
+         }
+@@ -1232,10 +1302,7 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+         case Throw =>
+           false
+         case WrapAsThrowable | UnwrapFromThrowable =>
+-          tree.lhs match {
+-            case VarRef(_) | Transient(JSVarRef(_, _)) => true
+-            case _                                     => false
+-          }
++          isDuplicatable(tree.lhs)
+         case _ =>
+           true
+       }
+@@ -1275,6 +1342,22 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+           allowUnpure || !env.isLocalMutable(name)
+         case Transient(JSVarRef(_, mutable)) =>
+           allowUnpure || !mutable
++        case Transient(JSBoxedRTLongVarRef(_)) =>
++          true
++        case Transient(JSLongArraySelect(_, _)) =>
++          allowUnpure
++
++        // Other expressions that can be split if they are RTLongs
++        case Transient(PackLong(lo, hi)) =>
++          test(lo) && test(hi)
++        case Select(qualifier, _) =>
++          allowUnpure && testNPE(qualifier) && (!isRTLongType(tree.tpe) || isDuplicatable(qualifier))
++        case SelectStatic(_) =>
++          allowUnpure
++
++        // Other trees of type RTLong cannot be expressions, because we cannot split them
++        case _ if isRTLongType(tree.tpe) =>
++          false
+ 
+         case tree @ UnaryOp(op, lhs) if canUnaryOpBeExpression(tree) =>
+           if (op == UnaryOp.CheckNotNull)
+@@ -1318,6 +1401,8 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+         case IsInstanceOf(expr, _)   => test(expr)
+ 
+         // Transients preserving pureness (modulo NPE)
++        case Transient(ExtractLongHi(longValue)) =>
++          test(longValue)
+         case Transient(Cast(expr, _)) =>
+           test(expr)
+         case Transient(ZeroOf(runtimeClass)) =>
+@@ -1326,10 +1411,6 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+           test(obj)
+ 
+         // Expressions preserving side-effect freedom (modulo NPE)
+-        case Select(qualifier, _) =>
+-          allowUnpure && testNPE(qualifier)
+-        case SelectStatic(_) =>
+-          allowUnpure
+         case ArrayValue(tpe, elems) =>
+           allowUnpure && (elems forall test)
+         case JSArrayConstr(items) =>
+@@ -1429,6 +1510,16 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+       test(tree)
+     }
+ 
++    /** Can the given tree be freely duplicated without extra computation?
++     *
++     *  In practice, this tests whether the tree is a variable reference or a
++     *  literal.
++     */
++    private def isDuplicatable(tree: Tree): Boolean = tree match {
++      case VarRef(_) | Transient(JSVarRef(_, _)) | _:Literal => true
++      case _                                                 => false
++    }
++
+     /** Test whether the given tree is a standard JS expression.
+      */
+     def isExpression(tree: Tree)(implicit env: Env): Boolean =
+@@ -1444,6 +1535,92 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+     def isPureExpression(tree: Tree)(implicit env: Env): Boolean =
+       isExpressionInternal(tree, allowUnpure = false, allowSideEffects = false)
+ 
++    /** Test whether the given tree is an expression, or an RTLong computation
++     *  whose arguments are real expressions.
++     *
++     *  These can be directly assigned to an `Lhs`, but cannot otherwise be
++     *  used as expressions.
++     */
++    def isExpressionOrLongOpOfExpressions(tree: Tree)(implicit env: Env): Boolean = {
++      if (!isRTLongType(tree.tpe)) {
++        isExpression(tree)
++      } else {
++        // Unfortunately, there is significant duplication wrt. isExpressionInternal
++
++        def test(arg: Tree): Boolean = isExpression(arg)
++        def testAll(args: List[Tree]): Boolean = args.forall(test(_))
++
++        tree match {
++          case LongLiteral(_)                     => true
++          case VarRef(_)                          => true
++          case Transient(JSVarRef(_, mutable))    => true
++          case Transient(JSBoxedRTLongVarRef(_))  => true
++          case Transient(JSLongArraySelect(_, _)) => true
++
++          case Transient(PackLong(lo, hi)) =>
++            test(lo) && test(hi)
++          case Transient(Cast(expr, _)) =>
++            test(expr)
++
++          case tree @ UnaryOp(_, lhs) =>
++            canUnaryOpBeExpression(tree) && test(lhs)
++          case BinaryOp(_, lhs, rhs) =>
++            test(lhs) && test(rhs)
++
++          case Select(qualifier, _) =>
++            test(qualifier) && isDuplicatable(qualifier)
++          case SelectStatic(_) =>
++            true
++
++          case Apply(_, receiver, method, args) =>
++            test(receiver) && testAll(args)
++          case ApplyStatically(_, receiver, className, method, args) =>
++            test(receiver) && testAll(args)
++          case ApplyStatic(_, className, method, args) =>
++            testAll(args)
++          case ApplyDynamicImport(_, _, _, args) =>
++            testAll(args)
++          case ApplyTypedClosure(_, fun, args) =>
++            test(fun) && testAll(args)
++
++          case AsInstanceOf(expr, _) =>
++            test(expr)
++
++          case _ =>
++            false
++        }
++      }
++    }
++
++    /** Test whether, at the top level, the given tree (assumed of type `Long`)
++     *  is splittable.
++     */
++    def isSplittableLongAtTopLevel(tree: Tree)(implicit env: Env): Boolean = {
++      tree match {
++        case LongLiteral(_)                     => true
++        case VarRef(_)                          => true
++        case Transient(JSVarRef(_, mutable))    => true
++        case Transient(JSBoxedRTLongVarRef(_))  => true
++        case Transient(JSLongArraySelect(_, _)) => true
++        case Transient(PackLong(lo, hi))        => true
++        case Select(qualifier, _)               => true
++        case SelectStatic(_)                    => true
++        case _                                  => false
++      }
++    }
++
++    /** Test whether, at the top level, we can avoid boxing the result of the
++     *  given `tree`.
++     */
++    def isRTLongBoxingAvoidable(tree: Tree)(implicit env: Env): Boolean = {
++      tree match {
++        case _:Labeled | _:If | _:TryCatch | _:TryFinally | _:Match | _:ArraySelect =>
++          true
++        case _ =>
++          isSplittableLongAtTopLevel(tree)
++      }
++    }
++
+     def doVarDef(ident: js.Ident, tpe: Type, mutable: Boolean, rhs: Tree)(
+         implicit env: Env): js.Tree = {
+       implicit val pos = rhs.pos
+@@ -1458,6 +1635,13 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                 mutable || fMutable, fRhs)
+           })
+ 
++        case LongType if !useBigIntForLongs =>
++          val (lo, hi) = transformLongExpr(rhs)
++          js.Block(
++            genLet(identLongLo(ident), mutable, lo),
++            genLet(identLongHi(ident), mutable, hi)
++          )
++
+         case _ =>
+           genLet(ident, mutable, transformExpr(rhs, tpe))
+       }
+@@ -1473,6 +1657,12 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+             doEmptyVarDef(makeRecordFieldIdent(ident, fName, fOrigName), fTpe)
+           })
+ 
++        case LongType if !useBigIntForLongs =>
++          js.Block(
++            genEmptyMutableLet(identLongLo(ident)),
++            genEmptyMutableLet(identLongHi(ident))
++          )
++
+         case _ =>
+           genEmptyMutableLet(ident)
+       }
+@@ -1497,6 +1687,15 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                 fRhs)
+           })
+ 
++        case LongType if !useBigIntForLongs =>
++          // TODO Handle static mirrors
++          val (lhsLo, lhsHi) = transformLongExpr(lhs)
++          val (rhsLo, rhsHi) = transformLongExpr(rhs)
++          js.Block(
++            js.Assign(lhsLo, rhsLo),
++            js.Assign(lhsHi, rhsHi)
++          )
++
+         case _ =>
+           val base = js.Assign(transformExpr(lhs, preserveChar = true),
+               transformExpr(rhs, lhs.tpe))
+@@ -1593,6 +1792,17 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+         }
+       }
+ 
++      def lhsAcceptsUnsplittableRTLong(lhs: Lhs): Boolean = lhs match {
++        case Lhs.Discard | Lhs.ReturnFromFunction | Lhs.Throw =>
++          true
++        case Lhs.VarDef(_, tpe, _) =>
++          tpe != LongType
++        case Lhs.Assign(_) =>
++          false
++        case Lhs.Return(l) =>
++          lhsAcceptsUnsplittableRTLong(env.lhsForLabeledExpr(l))
++      }
++
+       if (rhs.tpe == NothingType && lhs != Lhs.Discard) {
+         /* A touch of peephole dead code elimination.
+          * Actually necessary to handle pushing an lhs into an infinite loop,
+@@ -1617,9 +1827,21 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+           val expr1 = redo(expr0)(env0)
+           js.Block(stats1 :+ expr1)
+ 
++        // Extract a VarDef for unsplittable longs, if the lhs cannot handle them
++
++        case _ if isRTLongType(rhs.tpe) && !lhsAcceptsUnsplittableRTLong(lhs) &&
++            !isRTLongBoxingAvoidable(rhs) =>
++          val temp = newSyntheticVar()
++          val computeTemp = pushLhsInto(
++              Lhs.VarDef(temp, BoxedRTLongType, mutable = false), rhs, Set.empty)
++          js.Block(
++            computeTemp,
++            redo(Transient(JSBoxedRTLongVarRef(temp)))
++          )
++
+         // Base case, rhs is already a regular JS expression
+ 
+-        case _ if isExpression(rhs) =>
++        case _ if isExpressionOrLongOpOfExpressions(rhs) =>
+           lhs match {
+             case Lhs.Discard =>
+               if (isSideEffectFreeExpression(rhs)) js.Skip()
+@@ -1629,10 +1851,15 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+             case Lhs.Assign(lhs) =>
+               doAssign(lhs, rhs)
+             case Lhs.ReturnFromFunction =>
+-              if (env.expectedReturnType == VoidType)
+-                js.Block(transformStat(rhs, tailPosLabels = Set.empty), js.Return(js.Undefined()))
+-              else
+-                js.Return(transformExpr(rhs, env.expectedReturnType))
++              env.expectedReturnType match {
++                case VoidType =>
++                  js.Block(transformStat(rhs, tailPosLabels = Set.empty), js.Return(js.Undefined()))
++                case LongType if !useBigIntForLongs =>
++                  // An RTLong must be boxed
++                  js.Return(transformExpr(rhs, BoxedRTLongType))
++                case expectedType =>
++                  js.Return(transformExpr(rhs, expectedType))
++              }
+             case Lhs.Return(l) =>
+               doReturnToLabel(l)
+             case Lhs.Throw =>
+@@ -1766,8 +1993,15 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+           }
+ 
+         case Select(qualifier, item) =>
+-          unnest(qualifier) { (newQualifier, env) =>
+-            redo(Select(newQualifier, item)(rhs.tpe))(env)
++          unnest(qualifier) { (newQualifier, newEnv) =>
++            implicit val env = newEnv
++            if (isRTLongType(rhs.tpe) && !isDuplicatable(newQualifier)) {
++              withTempJSVar(newQualifier) { varRef =>
++                redo(Select(varRef, item)(rhs.tpe))
++              }
++            } else {
++              redo(Select(newQualifier, item)(rhs.tpe))
++            }
+           }
+ 
+         case Apply(flags, receiver, method, args) =>
+@@ -1830,9 +2064,37 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+             redo(ArrayValue(tpe, newElems))(env)
+           }
+ 
+-        case ArraySelect(array, index) =>
+-          unnest(checkNotNull(array), index) { (newArray, newIndex, env) =>
+-            redo(ArraySelect(newArray, newIndex)(rhs.tpe))(env)
++        case rhs @ ArraySelect(array, index) =>
++          unnest(checkNotNull(array), index) { (newArray, newIndex, newEnv) =>
++            implicit val env = newEnv
++
++            if (!isRTLongType(rhs.tpe)) {
++              redo(ArraySelect(newArray, newIndex)(rhs.tpe))(env)
++            } else {
++              import TreeDSL._
++
++              val genArray = transformExprNoChar(newArray)
++              val genIndex = transformExprNoChar(newIndex)
++
++              withTempJSVar(genSyntheticPropSelect(genArray, SyntheticProperty.u)) { uRef =>
++                def checkAndRedo(scaledIndex: js.Tree): js.Tree = {
++                  val redone = redo(Transient(JSLongArraySelect(uRef, scaledIndex)))
++                  if (semantics.arrayIndexOutOfBounds == CheckedBehavior.Unchecked)
++                    redone
++                  else
++                    js.Block(genCallHelper(VarField.aJCheckGet, uRef, scaledIndex), redone)
++                }
++
++                genIndex match {
++                  case js.IntLiteral(genIndexValue) =>
++                    checkAndRedo(js.IntLiteral(genIndexValue << 1))
++                  case _ =>
++                    withTempJSVar(genIndex << 1) { scaledIndex =>
++                      checkAndRedo(scaledIndex)
++                    }
++                }
++              }
++            }
+           }
+ 
+         case RecordSelect(record, field) =>
+@@ -1850,6 +2112,16 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+             redo(AsInstanceOf(newExpr, tpe))(env)
+           }
+ 
++        case Transient(PackLong(lo, hi)) =>
++          unnest(lo, hi) { (newLo, newHi, env) =>
++            redo(Transient(PackLong(newLo, newHi)))(env)
++          }
++
++        case Transient(ExtractLongHi(longValue)) =>
++          unnest(longValue) { (newLongValue, env) =>
++            redo(Transient(ExtractLongHi(newLongValue)))(env)
++          }
++
+         case Transient(Cast(expr, tpe)) =>
+           unnest(expr) { (newExpr, env) =>
+             redo(Transient(Cast(newExpr, tpe)))(env)
+@@ -2085,15 +2357,17 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+ 
+     private def withTempJSVar(value: Tree)(makeBody: Transient => js.Tree)(
+         implicit env: Env, pos: Position): js.Tree = {
+-      withTempJSVar(transformExpr(value, value.tpe), value.tpe)(makeBody)
++      val varIdent = newSyntheticVar()
++      val varDef = genLet(varIdent, mutable = false, transformExpr(value, value.tpe))
++      val body = makeBody(Transient(JSVarRef(varIdent, mutable = false)(value.tpe)))
++      js.Block(varDef, body)
+     }
+ 
+-    private def withTempJSVar(value: js.Tree, tpe: Type)(
+-        makeBody: Transient => js.Tree)(
++    private def withTempJSVar(value: js.Tree)(makeBody: js.VarRef => js.Tree)(
+         implicit pos: Position): js.Tree = {
+       val varIdent = newSyntheticVar()
+       val varDef = genLet(varIdent, mutable = false, value)
+-      val body = makeBody(Transient(JSVarRef(varIdent, mutable = false)(tpe)))
++      val body = makeBody(js.VarRef(varIdent))
+       js.Block(varDef, body)
+     }
+ 
+@@ -2192,18 +2466,39 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+ 
+     def transformTypedArgs(methodName: MethodName, args: List[Tree])(
+         implicit env: Env): List[js.Tree] = {
+-      if (args.forall(_.tpe != CharType)) {
++      if (args.forall(a => a.tpe != CharType && !isRTLongType(a.tpe))) {
+         // Fast path
+         args.map(transformExpr(_, preserveChar = true))
+       } else {
+-        args.zip(methodName.paramTypeRefs).map {
+-          case (arg, CharRef) => transformExpr(arg, preserveChar = true)
+-          case (arg, _)       => transformExpr(arg, preserveChar = false)
++        args.zip(methodName.paramTypeRefs).flatMap {
++          case (arg, CharRef) =>
++            transformExpr(arg, preserveChar = true) :: Nil
++          case (arg, LongRef) if !useBigIntForLongs =>
++            val (lo, hi) = transformLongExpr(arg)
++            List(lo, hi)
++          case (arg, _) =>
++            transformExpr(arg, preserveChar = false) :: Nil
+         }
+       }
+     }
+ 
+-    /** Desugar an expression of the IR into JavaScript. */
++    def transformTypedArgs(paramTypes: List[Type], args: List[Tree])(
++        implicit env: Env): List[js.Tree] = {
++      args.zip(paramTypes).flatMap {
++        case (arg, LongType) if !useBigIntForLongs =>
++          val (lo, hi) = transformLongExpr(arg)
++          List(lo, hi)
++        case (arg, paramType) =>
++          transformExpr(arg, paramType) :: Nil
++      }
++    }
++
++    /** Desugar an expression of the IR into JavaScript.
++     *
++     *  With RuntimeLong, expressions of type `long` will be emitted in their
++     *  boxed form by this method. So it is only valid if the expected type is
++     *  a supertype of `jl.Long!`.
++     */
+     def transformExpr(tree: Tree, preserveChar: Boolean)(
+         implicit env: Env): js.Tree = {
+ 
+@@ -2232,6 +2527,17 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+       }
+ 
+       val baseResult: js.Tree = tree match {
++        // For splittable Long expressions, reuse the codegen in transformLongExpr
++
++        case _ if isRTLongType(tree.tpe) && isSplittableLongAtTopLevel(tree) =>
++          tree match {
++            case Transient(JSBoxedRTLongVarRef(name)) =>
++              js.VarRef(name)
++            case _ =>
++              val (lo, hi) = transformLongExpr(tree)
++              genCallHelper(VarField.bL, lo, hi)
++          }
++
+         // Control flow constructs
+ 
+         case Block(stats :+ expr) =>
+@@ -2276,37 +2582,50 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+         case Apply(_, receiver, method, args) =>
+           val methodName = method.name
+ 
+-          def newReceiver(asChar: Boolean): js.Tree = {
+-            if (asChar) {
+-              /* When statically calling a (hijacked) method of j.l.Character,
+-               * the receiver must be passed as a primitive CharType. If it is
+-               * not already a CharType, we must introduce a cast to unbox the
+-               * value.
+-               */
+-              if (receiver.tpe == CharType)
+-                transformExpr(receiver, preserveChar = true)
+-              else
+-                transformExpr(AsInstanceOf(checkNotNull(receiver), CharType), preserveChar = true)
+-            } else {
+-              /* For other primitive types, unboxes/casts are not necessary,
+-               * because they would only convert `null` to the zero value of
+-               * the type. However, `null` is ruled out by `checkNotNull` (or
+-               * because it is UB).
+-               */
+-              transformExprNoChar(checkNotNull(receiver))
+-            }
+-          }
++          def newNormalReceiver: js.Tree =
++            transformExprNoChar(checkNotNull(receiver))
+ 
+           val newArgs = transformTypedArgs(method.name, args)
+ 
+           def genNormalApply(): js.Tree =
+-            js.Apply(newReceiver(false) DOT genMethodIdent(method), newArgs)
++            js.Apply(newNormalReceiver DOT genMethodIdent(method), newArgs)
+ 
+           def genDispatchApply(): js.Tree =
+-            js.Apply(globalVar(VarField.dp, methodName), newReceiver(false) :: newArgs)
+-
+-          def genHijackedMethodApply(className: ClassName): js.Tree =
+-            genApplyStaticLike(VarField.f, className, method, newReceiver(className == BoxedCharacterClass) :: newArgs)
++            js.Apply(globalVar(VarField.dp, methodName), newNormalReceiver :: newArgs)
++
++          def genHijackedMethodApply(className: ClassName): js.Tree = {
++            className match {
++              case BoxedLongClass if !useBigIntForLongs =>
++                if (receiver.tpe == LongType) {
++                  val (lo, hi) = transformLongExpr(receiver)
++                  genApplyStaticLike(VarField.f, className, method, lo :: hi :: newArgs)
++                } else {
++                  /* Abuse the dispatch method to extract the lo and hi fields
++                   * while preserving evaluation order. This is not efficient,
++                   * but it only happens when we do not use the optimizer.
++                   */
++                  genDispatchApply()
++                }
++              case BoxedCharacterClass =>
++                /* When statically calling a (hijacked) method of j.l.Character,
++                 * the receiver must be passed as a primitive CharType. If it is
++                 * not already a CharType, we must introduce a cast to unbox the
++                 * value.
++                 */
++                val charReceiver =
++                  if (receiver.tpe == CharType) receiver
++                  else Transient(Cast(checkNotNull(receiver), CharType))
++                val newRec = transformExpr(charReceiver, preserveChar = true)
++                genApplyStaticLike(VarField.f, className, method, newRec :: newArgs)
++              case _ =>
++                /* For other primitive types, unboxes/casts are not necessary,
++                 * because they would only convert `null` to the zero value of
++                 * the type. However, `null` is ruled out by `checkNotNull` (or
++                 * because it is UB).
++                 */
++                genApplyStaticLike(VarField.f, className, method, newNormalReceiver :: newArgs)
++            }
++          }
+ 
+           if (isMaybeHijackedClass(receiver.tpe) &&
+               !methodName.isReflectiveProxy) {
+@@ -2314,10 +2633,6 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+               case AnyType | AnyNotNullType =>
+                 genDispatchApply()
+ 
+-              case LongType | ClassType(BoxedLongClass, _) if !useBigIntForLongs =>
+-                // All methods of java.lang.Long are also in RuntimeLong
+-                genNormalApply()
+-
+               case _ if hijackedMethodsInheritedFromObject.contains(methodName) =>
+                 /* Methods inherited from j.l.Object do not have a dedicated
+                  * hijacked method that we can call, even when we know the
+@@ -2381,8 +2696,7 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+           val newFun = transformExprNoChar(checkNotNull(fun))
+           val newArgs = fun.tpe match {
+             case ClosureType(paramTypes, _, _) =>
+-              for ((arg, paramType) <- args.zip(paramTypes)) yield
+-                transformExpr(arg, paramType)
++              transformTypedArgs(paramTypes, args)
+             case NothingType | NullType =>
+               args.map(transformExpr(_, preserveChar = true))
+             case _ =>
+@@ -2393,7 +2707,14 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+ 
+         case UnaryOp(op, lhs) =>
+           import UnaryOp._
+-          val newLhs = transformExpr(lhs, preserveChar = (op == CharToInt || op == CheckNotNull))
++
++          def newLhs: js.Tree = transformExpr(lhs, preserveChar = (op == CharToInt || op == CheckNotNull))
++
++          def rtLongOp(rtLongMethodName: MethodName): js.Tree = {
++            val (lo, hi) = transformLongExpr(lhs)
++            genLongApplyStatic(rtLongMethodName, lo, hi)
++          }
++
+           (op: @switch) match {
+             case Boolean_! => js.UnaryOp(JSUnaryOp.!, newLhs)
+ 
+@@ -2419,10 +2740,18 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                   js.BinaryOp(JSBinaryOp.<<, newLhs, js.IntLiteral(16)),
+                   js.IntLiteral(16))
+             case LongToInt =>
+-              if (useBigIntForLongs)
++              if (useBigIntForLongs) {
+                 js.Apply(genGlobalVarRef("Number"), List(wrapBigInt32(newLhs)))
+-              else
+-                genLongApplyStatic(LongImpl.toInt, newLhs)
++              } else {
++                val (lo, hi) = transformLongExpr(lhs)
++                hi match {
++                  case _:js.VarRef | _:js.IntLiteral =>
++                    // we can safely drop the hi word
++                    lo
++                  case _ =>
++                    genLongApplyStatic(LongImpl.toInt, lo, hi)
++                }
++              }
+             case DoubleToInt =>
+               genCallHelper(VarField.doubleToInt, newLhs)
+             case DoubleToFloat =>
+@@ -2433,7 +2762,7 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+               if (useBigIntForLongs)
+                 js.Apply(genGlobalVarRef("Number"), List(newLhs))
+               else
+-                genLongApplyStatic(LongImpl.toDouble, newLhs)
++                rtLongOp(LongImpl.toDouble)
+             case DoubleToLong =>
+               if (useBigIntForLongs)
+                 genCallHelper(VarField.doubleToLong, newLhs)
+@@ -2445,7 +2774,7 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+               if (useBigIntForLongs)
+                 genCallHelper(VarField.longToFloat, newLhs)
+               else
+-                genLongApplyStatic(LongImpl.toFloat, newLhs)
++                rtLongOp(LongImpl.toFloat)
+ 
+             // String.length
+             case String_length =>
+@@ -2473,9 +2802,15 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+               js.Apply(genGetDataOf(newLhs) DOT cpn.getSuperclass, Nil)
+ 
+             case Array_length =>
+-              genIdentBracketSelect(
++              val rawLength = genIdentBracketSelect(
+                   genSyntheticPropSelect(newLhs, SyntheticProperty.u),
+                   "length")
++              lhs.tpe match {
++                case ArrayType(ArrayTypeRef(LongRef, 1), _) if !useBigIntForLongs =>
++                  or0(rawLength >>> js.IntLiteral(1))
++                case _ =>
++                  rawLength
++              }
+ 
+             case GetClass =>
+               genCallHelper(VarField.objectGetClass, newLhs)
+@@ -2519,18 +2854,20 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+               genCallHelper(VarField.systemIdentityHashCode, newLhs)
+ 
+             case WrapAsThrowable =>
+-              assert(newLhs.isInstanceOf[js.VarRef] || newLhs.isInstanceOf[js.This], newLhs)
++              val newLhs1 = newLhs
++              assert(isDuplicatable(lhs), newLhs1)
+               js.If(
+-                  genIsInstanceOfClass(newLhs, ThrowableClass),
+-                  newLhs,
+-                  genScalaClassNew(JavaScriptExceptionClass, AnyArgConstructorName, newLhs))
++                  genIsInstanceOfClass(newLhs1, ThrowableClass),
++                  newLhs1,
++                  genScalaClassNew(JavaScriptExceptionClass, AnyArgConstructorName, newLhs1))
+ 
+             case UnwrapFromThrowable =>
+-              assert(newLhs.isInstanceOf[js.VarRef] || newLhs.isInstanceOf[js.This], newLhs)
++              val newLhs1 = newLhs
++              assert(isDuplicatable(lhs), newLhs1)
+               js.If(
+-                  genIsInstanceOfClass(newLhs, JavaScriptExceptionClass),
+-                  genSelect(newLhs, FieldIdent(exceptionFieldName)),
+-                  newLhs)
++                  genIsInstanceOfClass(newLhs1, JavaScriptExceptionClass),
++                  genSelect(newLhs1, FieldIdent(exceptionFieldName)),
++                  newLhs1)
+ 
+             // Floating point bit manipulation
+             case Float_toBits =>
+@@ -2540,6 +2877,7 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+             case Double_toBits =>
+               genCallHelper(VarField.doubleToBits, newLhs)
+             case Double_fromBits =>
++              // TODO Don't box RuntimeLong pair
+               genCallHelper(VarField.doubleFromBits, newLhs)
+ 
+             // clz
+@@ -2549,7 +2887,7 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+               if (useBigIntForLongs)
+                 genCallHelper(VarField.longClz, newLhs)
+               else
+-                genLongApplyStatic(LongImpl.clz, newLhs)
++                rtLongOp(LongImpl.clz)
+ 
+             case UnsignedIntToLong =>
+               if (useBigIntForLongs)
+@@ -2560,14 +2898,40 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+ 
+         case BinaryOp(op, lhs, rhs) =>
+           import BinaryOp._
+-          val newLhs = transformExpr(lhs, preserveChar = (op == String_+))
+-          val newRhs = transformExpr(rhs, preserveChar = (op == String_+))
++
++          def newLhs: js.Tree = transformExprNoChar(lhs)
++          def newRhs: js.Tree = transformExprNoChar(rhs)
+ 
+           def extractClassData(origTree: Tree, jsTree: js.Tree): js.Tree = origTree match {
+             case ClassOf(typeRef) => genClassDataOf(typeRef)(implicitly, implicitly, origTree.pos)
+             case _                => genGetDataOf(jsTree)
+           }
+ 
++          def rtLongLongOp(rtLongMethodName: MethodName): js.Tree = {
++            val (lhsLo, lhsHi) = transformLongExpr(lhs)
++            val (rhsLo, rhsHi) = transformLongExpr(rhs)
++            genLongApplyStatic(rtLongMethodName, lhsLo, lhsHi, rhsLo, rhsHi)
++          }
++
++          def rtLongIntOp(rtLongMethodName: MethodName): js.Tree = {
++            val (lhsLo, lhsHi) = transformLongExpr(lhs)
++            genLongApplyStatic(rtLongMethodName, lhsLo, lhsHi, newRhs)
++          }
++
++          def longComparisonOp(bigIntBinaryOp: JSBinaryOp.Code, rtLongMethodName: MethodName): js.Tree = {
++            if (useBigIntForLongs)
++              js.BinaryOp(bigIntBinaryOp, newLhs, newRhs)
++            else
++              rtLongLongOp(rtLongMethodName)
++          }
++
++          def unsignedLongComparisonOp(bigIntBinaryOp: JSBinaryOp.Code, rtLongMethodName: MethodName): js.Tree = {
++            if (useBigIntForLongs)
++              js.BinaryOp(bigIntBinaryOp, wrapBigIntU64(newLhs), wrapBigIntU64(newRhs))
++            else
++              rtLongLongOp(rtLongMethodName)
++          }
++
+           (op: @switch) match {
+             case === | !== =>
+               /* Semantically, this is an `Object.is` test in JS. However, we
+@@ -2641,18 +3005,28 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+               js.BinaryOp(JSBinaryOp.!==, newLhs, newRhs)
+ 
+             case String_+ =>
+-              def charToString(t: js.Tree): js.Tree =
+-                genCallHelper(VarField.charToString, t)
+-
+-              (lhs.tpe, rhs.tpe) match {
+-                case (CharType, CharType) => charToString(newLhs) + charToString(newRhs)
+-                case (CharType, _)        => charToString(newLhs) + newRhs
+-                case (_, CharType)        => newLhs + charToString(newRhs)
+-                case (StringType, _)      => newLhs + newRhs
+-                case (_, StringType)      => newLhs + newRhs
+-                case _                    => (js.StringLiteral("") + newLhs) + newRhs
++              def transformToString(arg: Tree): js.Tree = arg.tpe match {
++                case CharType =>
++                  genCallHelper(VarField.charToString, transformExpr(arg, preserveChar = true))
++                case LongType if !useBigIntForLongs =>
++                  val (lo, hi) = transformLongExpr(arg)
++                  genLongApplyStatic(LongImpl.toString_, lo, hi)
++                case _ =>
++                  transformExprNoChar(arg)
++              }
++
++              def knownString(tpe: Type): Boolean = tpe match {
++                case StringType | CharType | LongType => true
++                case _                                => false
+               }
+ 
++              val lhsString = transformToString(lhs)
++              val rhsString = transformToString(rhs)
++              if (knownString(lhs.tpe) || knownString(rhs.tpe))
++                lhsString + rhsString
++              else
++                (js.StringLiteral("") + lhsString) + rhsString
++
+             case Int_+ => or0(js.BinaryOp(JSBinaryOp.+, newLhs, newRhs))
+             case Int_- =>
+               lhs match {
+@@ -2693,7 +3067,7 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+               if (useBigIntForLongs)
+                 wrapBigInt64(js.BinaryOp(JSBinaryOp.+, newLhs, newRhs))
+               else
+-                genLongApplyStatic(LongImpl.add, newLhs, newRhs)
++                rtLongLongOp(LongImpl.add)
+             case Long_- =>
+               if (useBigIntForLongs) {
+                 lhs match {
+@@ -2708,13 +3082,13 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                  * form is already optimal.
+                  * So we don't special-case it here either.
+                  */
+-                genLongApplyStatic(LongImpl.sub, newLhs, newRhs)
++                rtLongLongOp(LongImpl.sub)
+               }
+             case Long_* =>
+               if (useBigIntForLongs)
+                 wrapBigInt64(js.BinaryOp(JSBinaryOp.*, newLhs, newRhs))
+               else
+-                genLongApplyStatic(LongImpl.mul, newLhs, newRhs)
++                rtLongLongOp(LongImpl.mul)
+             case Long_/ | Long_% | Long_unsigned_/ | Long_unsigned_% =>
+               if (useBigIntForLongs) {
+                 val newRhs1 = rhs match {
+@@ -2735,19 +3109,19 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                   case Long_unsigned_/ => LongImpl.divideUnsigned
+                   case Long_unsigned_% => LongImpl.remainderUnsigned
+                 }
+-                genLongApplyStatic(implMethodName, newLhs, newRhs)
++                rtLongLongOp(implMethodName)
+               }
+ 
+             case Long_| =>
+               if (useBigIntForLongs)
+                 wrapBigInt64(js.BinaryOp(JSBinaryOp.|, newLhs, newRhs))
+               else
+-                genLongApplyStatic(LongImpl.or, newLhs, newRhs)
++                rtLongLongOp(LongImpl.or)
+             case Long_& =>
+               if (useBigIntForLongs)
+                 wrapBigInt64(js.BinaryOp(JSBinaryOp.&, newLhs, newRhs))
+               else
+-                genLongApplyStatic(LongImpl.and, newLhs, newRhs)
++                rtLongLongOp(LongImpl.and)
+             case Long_^ =>
+               if (useBigIntForLongs) {
+                 lhs match {
+@@ -2762,54 +3136,36 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+                  * form is already optimal.
+                  * So we don't special-case it here either.
+                  */
+-                genLongApplyStatic(LongImpl.xor, newLhs, newRhs)
++                rtLongLongOp(LongImpl.xor)
+               }
+             case Long_<< =>
+               if (useBigIntForLongs)
+                 wrapBigInt64(js.BinaryOp(JSBinaryOp.<<, newLhs, bigIntShiftRhs(newRhs)))
+               else
+-                genLongApplyStatic(LongImpl.shl, newLhs, newRhs)
++                rtLongIntOp(LongImpl.shl)
+             case Long_>>> =>
+               if (useBigIntForLongs)
+                 wrapBigInt64(js.BinaryOp(JSBinaryOp.>>, wrapBigIntU64(newLhs), bigIntShiftRhs(newRhs)))
+               else
+-                genLongApplyStatic(LongImpl.shr, newLhs, newRhs)
++                rtLongIntOp(LongImpl.shr)
+             case Long_>> =>
+               if (useBigIntForLongs)
+                 wrapBigInt64(js.BinaryOp(JSBinaryOp.>>, newLhs, bigIntShiftRhs(newRhs)))
+               else
+-                genLongApplyStatic(LongImpl.sar, newLhs, newRhs)
++                rtLongIntOp(LongImpl.sar)
+ 
+             case Long_== =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.===, newLhs, newRhs)
+-              else
+-                genLongApplyStatic(LongImpl.equals_, newLhs, newRhs)
++              longComparisonOp(JSBinaryOp.===, LongImpl.equals_)
+             case Long_!= =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.!==, newLhs, newRhs)
+-              else
+-                genLongApplyStatic(LongImpl.notEquals, newLhs, newRhs)
++              longComparisonOp(JSBinaryOp.!==, LongImpl.notEquals)
+             case Long_< =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.<, newLhs, newRhs)
+-              else
+-                genLongApplyStatic(LongImpl.lt, newLhs, newRhs)
++              longComparisonOp(JSBinaryOp.<, LongImpl.lt)
+             case Long_<= =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.<=, newLhs, newRhs)
+-              else
+-                genLongApplyStatic(LongImpl.le, newLhs, newRhs)
++              longComparisonOp(JSBinaryOp.<=, LongImpl.le)
+             case Long_> =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.>, newLhs, newRhs)
+-              else
+-                genLongApplyStatic(LongImpl.gt, newLhs, newRhs)
++              longComparisonOp(JSBinaryOp.>, LongImpl.gt)
+             case Long_>= =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.>=, newLhs, newRhs)
+-              else
+-                genLongApplyStatic(LongImpl.ge, newLhs, newRhs)
++              longComparisonOp(JSBinaryOp.>=, LongImpl.ge)
+ 
+             case Float_+ => genFround(js.BinaryOp(JSBinaryOp.+, newLhs, newRhs))
+             case Float_- => genFround(js.BinaryOp(JSBinaryOp.-, newLhs, newRhs))
+@@ -2866,37 +3222,31 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+             case Int_unsigned_>= => js.BinaryOp(JSBinaryOp.>=, shr0(newLhs), shr0(newRhs))
+ 
+             case Long_unsigned_< =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.<, wrapBigIntU64(newLhs), wrapBigIntU64(newRhs))
+-              else
+-                genLongApplyStatic(LongImpl.ltu, newLhs, newRhs)
++              unsignedLongComparisonOp(JSBinaryOp.<, LongImpl.ltu)
+             case Long_unsigned_<= =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.<=, wrapBigIntU64(newLhs), wrapBigIntU64(newRhs))
+-              else
+-                genLongApplyStatic(LongImpl.leu, newLhs, newRhs)
++              unsignedLongComparisonOp(JSBinaryOp.<=, LongImpl.leu)
+             case Long_unsigned_> =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.>, wrapBigIntU64(newLhs), wrapBigIntU64(newRhs))
+-              else
+-                genLongApplyStatic(LongImpl.gtu, newLhs, newRhs)
++              unsignedLongComparisonOp(JSBinaryOp.>, LongImpl.gtu)
+             case Long_unsigned_>= =>
+-              if (useBigIntForLongs)
+-                js.BinaryOp(JSBinaryOp.>=, wrapBigIntU64(newLhs), wrapBigIntU64(newRhs))
+-              else
+-                genLongApplyStatic(LongImpl.geu, newLhs, newRhs)
++              unsignedLongComparisonOp(JSBinaryOp.>=, LongImpl.geu)
+           }
+ 
+         case NewArray(typeRef, length) =>
+           js.New(genArrayConstrOf(typeRef), transformExprNoChar(length) :: Nil)
+ 
+         case ArrayValue(typeRef, elems) =>
+-          val preserveChar = typeRef match {
+-            case ArrayTypeRef(CharRef, 1) => true
+-            case _                        => false
++          val newElems = typeRef match {
++            case ArrayTypeRef(CharRef, 1) =>
++              elems.map(transformExpr(_, preserveChar = true))
++            case ArrayTypeRef(LongRef, 1) if !useBigIntForLongs =>
++              elems.flatMap { elem =>
++                val (elemLo, elemHi) = transformLongExpr(elem)
++                List(elemLo, elemHi)
++              }
++            case _ =>
++              elems.map(transformExprNoChar(_))
+           }
+-          extractWithGlobals(
+-              genArrayValue(typeRef, elems.map(transformExpr(_, preserveChar))))
++          extractWithGlobals(genArrayValue(typeRef, newElems))
+ 
+         case ArraySelect(array, index) =>
+           val newArray = transformExprNoChar(checkNotNull(array))
+@@ -2919,6 +3269,17 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+ 
+         // Transients
+ 
++        case Transient(ExtractLongHi(longValue)) =>
++          assert(!useBigIntForLongs, "RuntimeLong only")
++          val (lo, hi) = transformLongExpr(longValue)
++          lo match {
++            case _:js.VarRef | _:js.IntLiteral =>
++              // we can safely drop the lo word
++              hi
++            case _ =>
++              js.Block(lo, hi)
++          }
++
+         case Transient(Cast(expr, tpe)) =>
+           val newExpr = transformExpr(expr, preserveChar = true)
+           if (tpe == CharType && expr.tpe != CharType)
+@@ -2934,7 +3295,7 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+         case Transient(NativeArrayWrapper(elemClass, nativeArray)) =>
+           val newNativeArray = transformExprNoChar(nativeArray)
+           elemClass match {
+-            case ClassOf(elemTypeRef) =>
++            case ClassOf(elemTypeRef) if (elemTypeRef != LongRef) || useBigIntForLongs =>
+               val arrayTypeRef = ArrayTypeRef.of(elemTypeRef)
+               extractWithGlobals(
+                   genNativeArrayWrapper(arrayTypeRef, newNativeArray))
+@@ -3092,17 +3453,9 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+         case DoubleLiteral(value)   => js.DoubleLiteral(value)
+         case StringLiteral(value)   => js.StringLiteral(value)
+ 
+-        case LongLiteral(0L) =>
+-          genLongZero()
+         case LongLiteral(value) =>
+-          if (useBigIntForLongs) {
+-            js.BigIntLiteral(value)
+-          } else {
+-            val (lo, hi) = LongImpl.extractParts(value)
+-            genScalaClassNew(
+-                LongImpl.RuntimeLongClass, LongImpl.initFromParts,
+-                js.IntLiteral(lo), js.IntLiteral(hi))
+-          }
++          assert(useBigIntForLongs, "useBigIntForLongs only")
++          js.BigIntLiteral(value)
+ 
+         case ClassOf(typeRef) =>
+           genClassOf(typeRef)
+@@ -3156,6 +3509,77 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+         genCallHelper(VarField.bC, baseResult)
+     }
+ 
++    /** Desugar a Long expression of the IR into a pair `(lo, hi)` of JavaScript expressions.
++     *
++     *  This is only valid for splittable longs, i.e., those that pass the
++     *  `isExpression` test.
++     */
++    def transformLongExpr(tree: Tree)(implicit env: Env): (js.Tree, js.Tree) = {
++      import TreeDSL._
++
++      implicit val pos = tree.pos
++
++      assert(!useBigIntForLongs,
++          s"transformLongExpr must not be called with bigIntForLongs, at $pos with tree\n$tree")
++
++      tree match {
++        case LongLiteral(value) =>
++          val (lo, hi) = LongImpl.extractParts(value)
++          (js.IntLiteral(lo), js.IntLiteral(hi))
++
++        case tree @ VarRef(name) =>
++          env.varKind(name) match {
++            case VarKind.Mutable | VarKind.Immutable =>
++              val jsIdent = transformLocalVarRefIdent(tree)
++              (js.VarRef(identLongLo(jsIdent)), js.VarRef(identLongHi(jsIdent)))
++
++            case VarKind.ThisAlias =>
++              throw new AssertionError("ThisAlias cannot be a `long`")
++
++            case VarKind.ExplicitThisAlias =>
++              (fileLevelVar(VarField.thiz), fileLevelVar(VarField.thizhi))
++
++            case VarKind.ClassCapture =>
++              val newName = genName(name)
++              (fileLevelVar(VarField.cc, newName), fileLevelVar(VarField.cchi, newName))
++          }
++
++        case Transient(JSVarRef(name, _)) =>
++          (js.VarRef(identLongLo(name)), js.VarRef(identLongHi(name)))
++
++        case Transient(JSBoxedRTLongVarRef(name)) =>
++          val varRef = js.VarRef(name)
++          (varRef DOT cpn.lo, varRef DOT cpn.hi)
++
++        case Transient(JSLongArraySelect(jsArray, scaledIndex)) =>
++          val scaledIndexPlusOne = scaledIndex match {
++            case js.IntLiteral(scaledIndexValue) => js.IntLiteral(scaledIndexValue + 1)
++            case _                               => (scaledIndex + 1) | 0
++          }
++          val newLo = js.BracketSelect(jsArray, scaledIndex)
++          val newHi = js.BracketSelect(jsArray, scaledIndexPlusOne)
++          (newLo, newHi)
++
++        case Transient(PackLong(lo, hi)) =>
++          (transformExprNoChar(lo), transformExprNoChar(hi))
++
++        case tree: RecordSelect =>
++          val jsIdent = makeRecordFieldIdentForVarRef(tree)
++          (js.VarRef(identLongLo(jsIdent)), js.VarRef(identLongHi(jsIdent)))
++
++        case Select(qualifier, field) =>
++          genSelectLong(transformExprNoChar(checkNotNull(qualifier)), field)
++
++        case SelectStatic(item) =>
++          (globalVar(VarField.t, item.name), globalVar(VarField.thi, item.name))
++
++        case _ =>
++          throw new IllegalArgumentException(
++              "Invalid tree in FunctionEmitter.transformLongExpr() of class " +
++              tree.getClass)
++      }
++    }
++
+     private def transformApplyDynamicImport(tree: ApplyDynamicImport)(
+         implicit env: Env): js.Tree = {
+       implicit val pos = tree.pos
+@@ -3209,7 +3633,14 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+         val captureName = param.name.name
+ 
+         val varKind = prepareCapture(value, Some(captureName), flags.arrow) { () =>
+-          capturesBuilder += transformParamDef(param) -> transformExpr(value, param.ptpe)
++          if (!isRTLongType(param.ptpe)) {
++            capturesBuilder += transformParamDef(param) -> transformExpr(value, param.ptpe)
++          } else {
++            val List(loParam, hiParam) = transformParamDefExpanded(param)
++            val (loValue, hiValue) = transformLongExpr(value)
++            capturesBuilder += loParam -> loValue
++            capturesBuilder += hiParam -> hiValue
++          }
+         }
+ 
+         captureName -> varKind
+@@ -3287,6 +3718,9 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+       }
+     }
+ 
++    def isRTLongType(tpe: Type): Boolean =
++      tpe == LongType && !useBigIntForLongs
++
+     def isMaybeHijackedClass(tpe: Type): Boolean = tpe match {
+       case ClassType(className, _) =>
+         HijackedClasses.contains(className) ||
+@@ -3336,6 +3770,22 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {
+     private def transformParamDef(paramDef: ParamDef): js.ParamDef =
+       js.ParamDef(transformLocalVarIdent(paramDef.name, paramDef.originalName))(paramDef.pos)
+ 
++    private def transformParamDefExpanded(paramDef: ParamDef): List[js.ParamDef] = {
++      assert(!useBigIntForLongs,
++          s"transformParamDefExpanded must not be called with bigIntForLongs at ${paramDef.pos}")
++      val ident = transformLocalVarIdent(paramDef.name, paramDef.originalName)
++      if (paramDef.ptpe == LongType)
++        List(js.ParamDef(identLongLo(ident))(paramDef.pos), js.ParamDef(identLongHi(ident))(paramDef.pos))
++      else
++        js.ParamDef(ident)(paramDef.pos) :: Nil
++    }
++
++    private def identLongLo(ident: js.Ident): js.Ident =
++      js.Ident(ident.name + "_$_lo")(ident.pos)
++
++    private def identLongHi(ident: js.Ident): js.Ident =
++      js.Ident(ident.name + "_$_hi")(ident.pos)
++
+     private def transformLabelIdent(label: LabelName)(implicit pos: Position): js.Ident =
+       js.Ident(genName(label))
+ 
+@@ -3417,6 +3867,9 @@ private object FunctionEmitter {
+ 
+   private val thisOriginalName: OriginalName = OriginalName("this")
+ 
++  /** In their boxed form, RTLongs are typed as `jl.Long!`. */
++  private val BoxedRTLongType: ClassType = ClassType(BoxedLongClass, nullable = false)
++
+   private object PrimArray {
+     def unapply(tpe: ArrayType): Option[PrimRef] = tpe.arrayTypeRef match {
+       case ArrayTypeRef(primRef: PrimRef, 1) => Some(primRef)
+@@ -3449,6 +3902,54 @@ private object FunctionEmitter {
+       out.print(ident.name)
+   }
+ 
++  /** A temp JS var ref that contains a `Long` in its boxed form.
++   *
++   *  Splitting it consists in accessing its `cpn.lo` and `cpn.hi` fields.
++   *  That is different from normal `Long` var refs, which are represented in
++   *  record form.
++   *
++   *  They are always synthetic temporaries, and therefore immutable.
++   */
++  private final case class JSBoxedRTLongVarRef(ident: js.Ident)
++      extends Transient.Value {
++
++    val tpe = LongType
++
++    def traverse(traverser: Traverser): Unit = ()
++
++    def transform(transformer: Transformer)(implicit pos: Position): Tree =
++      Transient(this)
++
++    def printIR(out: org.scalajs.ir.Printers.IRTreePrinter): Unit = {
++      out.print(ident.name)
++      out.print("^")
++    }
++  }
++
++  /** A selection from a Long array where the underlying JS array and scaled
++   *  index have already been extracted in immutable JS vars.
++   *
++   *  The scaled index may be a `js.IntLiteral` as well.
++   */
++  private final case class JSLongArraySelect(jsArray: js.VarRef, scaledIndex: js.Tree)
++      extends Transient.Value {
++
++    val tpe = LongType
++
++    def traverse(traverser: Traverser): Unit = ()
++
++    def transform(transformer: Transformer)(implicit pos: Position): Tree =
++      Transient(this)
++
++    def printIR(out: org.scalajs.ir.Printers.IRTreePrinter): Unit = {
++      out.print("<jsLongArraySelect>(")
++      out.print(jsArray.show)
++      out.print(", ")
++      out.print(scaledIndex.show)
++      out.print(")")
++    }
++  }
++
+   private final case class JSNewVararg(ctor: Tree, argArray: Tree)
+       extends Transient.Value {
+     val tpe: Type = AnyType
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/LongImpl.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/LongImpl.scala
+index 86f9b419af..97bf2ac04f 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/LongImpl.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/LongImpl.scala
+@@ -18,43 +18,25 @@ import org.scalajs.ir.WellKnownNames._
+ 
+ private[linker] object LongImpl {
+   final val RuntimeLongClass = ClassName("org.scalajs.linker.runtime.RuntimeLong")
++  final val RuntimeLongModClass = ClassName("org.scalajs.linker.runtime.RuntimeLong$")
+ 
+-  final val lo = MethodName("lo", Nil, IntRef)
+-  final val hi = MethodName("hi", Nil, IntRef)
++  private final val TwoIntRefs = IntRef :: IntRef :: Nil
++  private final val ThreeIntRefs = IntRef :: TwoIntRefs
++  private final val FourIntRefs = IntRef :: ThreeIntRefs
+ 
+-  private final val RTLongRef = ClassRef(RuntimeLongClass)
+-  private final val OneRTLongRef = RTLongRef :: Nil
+-  private final val TwoRTLongRefs = RTLongRef :: OneRTLongRef
++  final val pack = MethodName("pack", TwoIntRefs, LongRef)
+ 
+   def unaryOp(name: String): MethodName =
+-    MethodName(name, OneRTLongRef, RTLongRef)
++    MethodName(name, TwoIntRefs, LongRef)
+ 
+   def binaryOp(name: String): MethodName =
+-    MethodName(name, TwoRTLongRefs, RTLongRef)
++    MethodName(name, FourIntRefs, LongRef)
+ 
+   def shiftOp(name: String): MethodName =
+-    MethodName(name, List(RTLongRef, IntRef), RTLongRef)
++    MethodName(name, ThreeIntRefs, LongRef)
+ 
+   def compareOp(name: String): MethodName =
+-    MethodName(name, TwoRTLongRefs, BooleanRef)
+-
+-  // Instance methods that we need to reach as part of the jl.Long boxing
+-
+-  private final val byteValue = MethodName("byteValue", Nil, ByteRef)
+-  private final val shortValue = MethodName("shortValue", Nil, ShortRef)
+-  private final val intValue = MethodName("intValue", Nil, IntRef)
+-  private final val longValue = MethodName("longValue", Nil, LongRef)
+-  private final val floatValue = MethodName("floatValue", Nil, FloatRef)
+-  private final val doubleValue = MethodName("doubleValue", Nil, DoubleRef)
+-
+-  private final val equalsO = MethodName("equals", List(ClassRef(ObjectClass)), BooleanRef)
+-  private final val hashCode_ = MethodName("hashCode", Nil, IntRef)
+-  private final val compareTo = MethodName("compareTo", List(ClassRef(BoxedLongClass)), IntRef)
+-  private final val compareToO = MethodName("compareTo", List(ClassRef(ObjectClass)), IntRef)
+-
+-  val BoxedLongMethods = Set(
+-      byteValue, shortValue, intValue, longValue, floatValue, doubleValue,
+-      equalsO, hashCode_, compareTo, compareToO)
++    MethodName(name, FourIntRefs, BooleanRef)
+ 
+   // Operator methods
+ 
+@@ -86,16 +68,18 @@ private[linker] object LongImpl {
+   final val gtu = compareOp("gtu")
+   final val geu = compareOp("geu")
+ 
+-  final val toInt = MethodName("toInt", OneRTLongRef, IntRef)
+-  final val toFloat = MethodName("toFloat", OneRTLongRef, FloatRef)
+-  final val toDouble = MethodName("toDouble", OneRTLongRef, DoubleRef)
+-  final val bitsToDouble = MethodName("bitsToDouble", List(RTLongRef, ObjectRef), DoubleRef)
+-  final val clz = MethodName("clz", OneRTLongRef, IntRef)
++  final val toInt = MethodName("toInt", TwoIntRefs, IntRef)
++  final val toFloat = MethodName("toFloat", TwoIntRefs, FloatRef)
++  final val toDouble = MethodName("toDouble", TwoIntRefs, DoubleRef)
++  final val bitsToDouble = MethodName("bitsToDouble", List(IntRef, IntRef, ObjectRef), DoubleRef)
++  final val clz = MethodName("clz", TwoIntRefs, IntRef)
++
++  final val fromInt = MethodName("fromInt", List(IntRef), LongRef)
++  final val fromUnsignedInt = MethodName("fromUnsignedInt", List(IntRef), LongRef)
++  final val fromDouble = MethodName("fromDouble", List(DoubleRef), LongRef)
++  final val fromDoubleBits = MethodName("fromDoubleBits", List(DoubleRef, ObjectRef), LongRef)
+ 
+-  final val fromInt = MethodName("fromInt", List(IntRef), RTLongRef)
+-  final val fromUnsignedInt = MethodName("fromUnsignedInt", List(IntRef), RTLongRef)
+-  final val fromDouble = MethodName("fromDouble", List(DoubleRef), RTLongRef)
+-  final val fromDoubleBits = MethodName("fromDoubleBits", List(DoubleRef, ObjectRef), RTLongRef)
++  final val toString_ = MethodName("toString", TwoIntRefs, ClassRef(BoxedStringClass))
+ 
+   val OperatorMethods = Set(
+     add, sub, mul,
+@@ -103,32 +87,23 @@ private[linker] object LongImpl {
+     or, and, xor, shl, shr, sar,
+     equals_, notEquals, lt, le, gt, ge, ltu, leu, gtu, geu,
+     toInt, toFloat, toDouble, bitsToDouble, clz,
+-    fromInt, fromUnsignedInt, fromDouble, fromDoubleBits
++    fromInt, fromUnsignedInt, fromDouble, fromDoubleBits,
++    toString_
+   )
+ 
+   // Methods used for intrinsics
+ 
+-  final val toString_ = MethodName("toString", OneRTLongRef, ClassRef(BoxedStringClass))
++  final val compare = MethodName("compare", FourIntRefs, IntRef)
+ 
+-  final val compare = MethodName("compare", TwoRTLongRefs, IntRef)
+-
+-  final val abs = MethodName("abs", OneRTLongRef, RTLongRef)
+-  final val multiplyFull = MethodName("multiplyFull", List(IntRef, IntRef), RTLongRef)
++  final val abs = MethodName("abs", TwoIntRefs, LongRef)
++  final val multiplyFull = MethodName("multiplyFull", TwoIntRefs, LongRef)
+ 
+   val AllIntrinsicMethods = Set(
+-    toString_,
+     compare,
+     abs,
+     multiplyFull
+   )
+ 
+-  // Constructors
+-
+-  final val initFromParts = MethodName.constructor(List(IntRef, IntRef))
+-
+-  val AllConstructors = Set(
+-      initFromParts)
+-
+   // Extract the parts to give to the initFromParts constructor
+ 
+   def extractParts(value: Long): (Int, Int) =
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibPatches.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibPatches.scala
+new file mode 100644
+index 0000000000..430c95e383
+--- /dev/null
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/PrivateLibPatches.scala
+@@ -0,0 +1,72 @@
++/*
++ * Scala.js (https://www.scala-js.org/)
++ *
++ * Copyright EPFL.
++ *
++ * Licensed under Apache License 2.0
++ * (https://www.apache.org/licenses/LICENSE-2.0).
++ *
++ * See the NOTICE file distributed with this work for
++ * additional information regarding copyright ownership.
++ */
++
++package org.scalajs.linker.backend.emitter
++
++import org.scalajs.ir.Trees._
++import org.scalajs.ir.WellKnownNames._
++
++/** Load-time patches for the private lib IR.
++ *
++ *  This introduces Transients into selected methods of the private lib. They
++ *  cannot be serialized, so they cannot be adapted when producing the sjsir.
++ */
++object PrivateLibPatches {
++  def patchClassDef(classDef: ClassDef): ClassDef = {
++    if (classDef.className == LongImpl.RuntimeLongModClass)
++      patchRuntimeLongModClass(classDef)
++    else
++      classDef
++  }
++
++  /** Patches the `RuntimeLong` module class.
++   *
++   *  Replaces the body of `pack()` by a `Transients.PackLong`.
++   */
++  private def patchRuntimeLongModClass(classDef: ClassDef): ClassDef = {
++    import classDef._
++
++    val newMethods = methods.map { methodDef =>
++      if (methodDef.methodName == LongImpl.pack)
++        patchRTLongPack(methodDef)
++      else
++        methodDef
++    }
++
++    ClassDef(
++      name,
++      originalName,
++      kind,
++      jsClassCaptures,
++      superClass,
++      interfaces,
++      jsSuperClass,
++      jsNativeLoadSpec,
++      fields,
++      newMethods,
++      jsConstructor,
++      jsMethodProps,
++      jsNativeMembers,
++      topLevelExportDefs
++    )(optimizerHints)
++  }
++
++  private def patchRTLongPack(methodDef: MethodDef): MethodDef = {
++    import methodDef._
++    val newBody = {
++      implicit val pos = body.get.pos
++      Transient(Transients.PackLong(args(0).ref, args(1).ref))
++    }
++    MethodDef(flags, name, originalName, args, resultType, Some(newBody))(
++        optimizerHints, version)(pos)
++  }
++}
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/SJSGen.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/SJSGen.scala
+index 09514782bb..18a2df62a4 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/SJSGen.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/SJSGen.scala
+@@ -57,6 +57,12 @@ private[emitter] final class SJSGen(
+     /** `Char.c`: the int value of the character. */
+     val c = "c"
+ 
++    /** `Long.l`: the lo word of the long. */
++    val lo = "l"
++
++    /** `Long.h`: the hi word of the long. */
++    val hi = "h"
++
+     // --- TypeData fields ---
+ 
+     /** `TypeData.constr`: the run-time constructor of the class. */
+@@ -222,23 +228,18 @@ private[emitter] final class SJSGen(
+   def genLongZero()(
+       implicit moduleContext: ModuleContext, globalKnowledge: GlobalKnowledge,
+       pos: Position): Tree = {
+-    if (useBigIntForLongs)
+-      BigIntLiteral(0L)
+-    else
+-      globalVar(VarField.L0, CoreVar)
++    assert(useBigIntForLongs, s"cannot generate a zero value for primitive long at $pos")
++    BigIntLiteral(0L)
+   }
+ 
+   def genBoxedZeroOf(tpe: Type)(
+       implicit moduleContext: ModuleContext, globalKnowledge: GlobalKnowledge,
+       pos: Position): Tree = {
+-    if (tpe == CharType) genBoxedCharZero()
+-    else genZeroOf(tpe)
+-  }
+-
+-  def genBoxedCharZero()(
+-      implicit moduleContext: ModuleContext, globalKnowledge: GlobalKnowledge,
+-      pos: Position): Tree = {
+-    globalVar(VarField.bC0, CoreVar)
++    tpe match {
++      case CharType                       => globalVar(VarField.bC0, CoreVar)
++      case LongType if !useBigIntForLongs => globalVar(VarField.bL0, CoreVar)
++      case _                              => genZeroOf(tpe)
++    }
+   }
+ 
+   def genLongApplyStatic(methodName: MethodName, args: Tree*)(
+@@ -278,7 +279,11 @@ private[emitter] final class SJSGen(
+       case FloatRef  => some("Float32Array")
+       case DoubleRef => some("Float64Array")
+ 
+-      case LongRef if useBigIntForLongs => some("BigInt64Array")
++      case LongRef =>
++        if (useBigIntForLongs)
++          some("BigInt64Array")
++        else
++          some("Int32Array") // where elements are spread over two slots
+ 
+       case _ => None
+     }
+@@ -289,12 +294,28 @@ private[emitter] final class SJSGen(
+     DotSelect(receiver, genFieldIdent(field.name)(field.pos))
+   }
+ 
++  def genSelectLong(receiver: Tree, field: irt.FieldIdent)(
++      implicit pos: Position): (Tree, Tree) = {
++    // TODO Name compressor
++    val baseName = genName(field.name)
++    val loIdent = Ident(baseName + "_$lo")(field.pos)
++    val hiIdent = Ident(baseName + "_$hi")(field.pos)
++    (DotSelect(receiver, loIdent), DotSelect(receiver, hiIdent))
++  }
++
+   def genSelectForDef(receiver: Tree, field: irt.FieldIdent,
+       originalName: OriginalName)(
+       implicit pos: Position): Tree = {
+     DotSelect(receiver, genFieldIdentForDef(field.name, originalName)(field.pos))
+   }
+ 
++  def genSelectLongForDef(receiver: Tree, field: irt.FieldIdent,
++      originalName: OriginalName)(
++      implicit pos: Position): (Tree, Tree) = {
++    // TODO Name compressor; originalName
++    genSelectLong(receiver, field)
++  }
++
+   private def genFieldIdent(fieldName: FieldName)(
+       implicit pos: Position): MaybeDelayedIdent = {
+     nameCompressor match {
+@@ -488,7 +509,7 @@ private[emitter] final class SJSGen(
+     import TreeDSL._
+ 
+     if (useBigIntForLongs) genCallHelper(VarField.isLong, expr)
+-    else expr instanceof globalVar(VarField.c, LongImpl.RuntimeLongClass)
++    else expr instanceof globalVar(VarField.Long, CoreVar)
+   }
+ 
+   def genAsInstanceOf(expr: Tree, tpe: Type)(
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/Transients.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/Transients.scala
+index a36f849331..860124006d 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/Transients.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/Transients.scala
+@@ -21,6 +21,47 @@ import org.scalajs.ir.Types._
+ 
+ object Transients {
+ 
++  /** Packs a `long` value from its `lo` and `hi` words. */
++  final case class PackLong(lo: Tree, hi: Tree) extends Transient.Value {
++    val tpe = LongType
++
++    def traverse(traverser: Traverser): Unit = {
++      traverser.traverse(lo)
++      traverser.traverse(hi)
++    }
++
++    def transform(transformer: Transformer)(implicit pos: Position): Tree =
++      Transient(PackLong(transformer.transform(lo), transformer.transform(hi)))
++
++    def printIR(out: IRTreePrinter): Unit = {
++      out.print("<packLong>(")
++      out.print(lo)
++      out.print(", ")
++      out.print(hi)
++      out.print(")")
++    }
++  }
++
++  /** Extracts the `hi` word of a `long` value.
++   *
++   *  To extract the `lo` word, use a `UnaryOp.LongToInt`.
++   */
++  final case class ExtractLongHi(value: Tree) extends Transient.Value {
++    val tpe = IntType
++
++    def traverse(traverser: Traverser): Unit =
++      traverser.traverse(value)
++
++    def transform(transformer: Transformer)(implicit pos: Position): Tree =
++      Transient(ExtractLongHi(transformer.transform(value)))
++
++    def printIR(out: IRTreePrinter): Unit = {
++      out.print("<hi>(")
++      out.print(value)
++      out.print(")")
++    }
++  }
++
+   /** Casts `expr` to the given `tpe`, without any check.
+    *
+    *  `expr.tpe` and `tpe` must be subtypes of `AnyType`.
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/TreeDSL.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/TreeDSL.scala
+index 540936dc78..586d2e3577 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/TreeDSL.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/TreeDSL.scala
+@@ -57,6 +57,8 @@ private[emitter] object TreeDSL {
+ 
+     def +(that: Tree)(implicit pos: Position): Tree =
+       BinaryOp(ir.Trees.JSBinaryOp.+, self, that)
++    def +(that: Int)(implicit pos: Position): Tree =
++      BinaryOp(ir.Trees.JSBinaryOp.+, self, IntLiteral(that))
+     def -(that: Tree)(implicit pos: Position): Tree =
+       BinaryOp(ir.Trees.JSBinaryOp.-, self, that)
+     def *(that: Tree)(implicit pos: Position): Tree =
+@@ -77,6 +79,8 @@ private[emitter] object TreeDSL {
+ 
+     def <<(that: Tree)(implicit pos: Position): Tree =
+       BinaryOp(ir.Trees.JSBinaryOp.<<, self, that)
++    def <<(that: Int)(implicit pos: Position): Tree =
++      BinaryOp(ir.Trees.JSBinaryOp.<<, self, IntLiteral(that))
+     def >>(that: Tree)(implicit pos: Position): Tree =
+       BinaryOp(ir.Trees.JSBinaryOp.>>, self, that)
+     def >>>(that: Tree)(implicit pos: Position): Tree =
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/VarField.scala b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/VarField.scala
+index 9ce22ed2aa..7f354fb62d 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/VarField.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/VarField.scala
+@@ -58,6 +58,9 @@ private[emitter] object VarField {
+   /** Static fields. */
+   final val t = mk("$t")
+ 
++  /** Static fields, hi word of a long. */
++  final val thi = mk("$thi")
++
+   /** Scala module accessor. */
+   final val m = mk("$m")
+ 
+@@ -123,12 +126,18 @@ private[emitter] object VarField {
+   /** Local field for class captures. */
+   final val cc = mk("$cc")
+ 
++  /** Local field for the hi word of a long class capture. */
++  final val cchi = mk("$cchi")
++
+   /** Local field for super class. */
+   final val superClass = mk("$superClass")
+ 
+   /** Local field for this replacement. */
+   final val thiz = mk("$thiz")
+ 
++  /** Local field for the hi word of a this replacement. */
++  final val thizhi = mk("$thizhi")
++
+   /** Local field for dynamic imports. */
+   final val module = mk("$module")
+ 
+@@ -143,9 +152,6 @@ private[emitter] object VarField {
+   /** The TypeData class. */
+   final val TypeData = mk("$TypeData")
+ 
+-  /** Long zero. */
+-  final val L0 = mk("$L0")
+-
+   /** DataView for floating point bit manipulation. */
+   final val fpBitsDataView = mk("$fpBitsDataView")
+ 
+@@ -167,6 +173,17 @@ private[emitter] object VarField {
+ 
+   final val charAt = mk("$charAt")
+ 
++  // Long
++
++  /** The Long class. */
++  final val Long = mk("$Long")
++
++  /** Box long. */
++  final val bL = mk("$bL")
++
++  /** Boxed Long zero. */
++  final val bL0 = mk("$bL0")
++
+   // Object helpers
+ 
+   final val objectClone = mk("$objectClone")
+@@ -245,6 +262,8 @@ private[emitter] object VarField {
+ 
+   final val throwNegativeArraySizeException = mk("$throwNegativeArraySizeException")
+ 
++  final val aJCheckGet = mk("$aJCheckGet")
++
+   // JS helpers
+ 
+   final val newJSObjectWithVarargs = mk("$newJSObjectWithVarargs")
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/checker/ClassDefChecker.scala b/linker/shared/src/main/scala/org/scalajs/linker/checker/ClassDefChecker.scala
+index 2d1437ee5f..15be9dc9e7 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/checker/ClassDefChecker.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/checker/ClassDefChecker.scala
+@@ -24,6 +24,7 @@ import org.scalajs.ir.WellKnownNames._
+ 
+ import org.scalajs.logging._
+ 
++import org.scalajs.linker.backend.emitter.Transients
+ import org.scalajs.linker.checker.ErrorReporter._
+ import org.scalajs.linker.standard.LinkedClass
+ 
+@@ -1050,6 +1051,14 @@ private final class ClassDefChecker(classDef: ClassDef,
+       case CreateJSClass(className, captureValues) =>
+         checkTrees(captureValues, env)
+ 
++      /* Since PackLong is introduced at load time into the IR of RuntimeLong,
++       * we have to unconditionally allow it. We trust users not to use it on
++       * their own.
++       */
++      case Transient(Transients.PackLong(lo, hi)) =>
++        checkTree(lo, env)
++        checkTree(hi, env)
++
+       case Transient(transient) =>
+         if (!featureSet.supports(FeatureSet.OptimizedTransients))
+           reportError(i"invalid transient tree of class ${transient.getClass().getName()}")
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/checker/IRChecker.scala b/linker/shared/src/main/scala/org/scalajs/linker/checker/IRChecker.scala
+index c25ae55672..a4cb6b7f18 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/checker/IRChecker.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/checker/IRChecker.scala
+@@ -24,6 +24,7 @@ import org.scalajs.ir.WellKnownNames._
+ 
+ import org.scalajs.logging._
+ 
++import org.scalajs.linker.backend.emitter.Transients
+ import org.scalajs.linker.frontend.{LinkingUnit, LinkTimeEvaluator, LinkTimeProperties}
+ import org.scalajs.linker.standard.LinkedClass
+ import org.scalajs.linker.checker.ErrorReporter._
+@@ -777,6 +778,14 @@ private final class IRChecker(linkTimeProperties: LinkTimeProperties,
+             typecheckExpect(value, env, ctpe)
+         }
+ 
++      /* Since PackLong is introduced at load time into the IR of RuntimeLong,
++       * we have to unconditionally allow it. We trust users not to use it on
++       * their own.
++       */
++      case Transient(Transients.PackLong(lo, hi)) =>
++        typecheckExpect(lo, env, IntType)
++        typecheckExpect(hi, env, IntType)
++
+       case Transient(transient) if featureSet.supports(FeatureSet.OptimizedTransients) =>
+         // No precise rules, but at least check that its children type-check on their own
+         transient.traverse(new Traversers.Traverser {
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/frontend/Refiner.scala b/linker/shared/src/main/scala/org/scalajs/linker/frontend/Refiner.scala
+index 4f778351ba..64f66f46c1 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/frontend/Refiner.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/frontend/Refiner.scala
+@@ -38,16 +38,6 @@ final class Refiner(config: CommonPhaseConfig, checkIR: Boolean) {
+     new Analyzer(config, initial = false, checkIRFor, failOnError = true, irLoader)
+   }
+ 
+-  /* TODO: Remove this and replace with `checkIR` once the optimizer generates
+-   * well-typed IR with runtime longs.
+-   */
+-  private val shouldRunIRChecker = {
+-    val optimizerUsesRuntimeLong =
+-      !config.coreSpec.esFeatures.allowBigIntsForLongs &&
+-      !config.coreSpec.targetIsWebAssembly
+-    checkIR && !optimizerUsesRuntimeLong
+-  }
+-
+   def refine(classDefs: Seq[(ClassDef, Version)],
+       moduleInitializers: List[ModuleInitializer],
+       symbolRequirements: SymbolRequirement, logger: Logger)(
+@@ -81,7 +71,7 @@ final class Refiner(config: CommonPhaseConfig, checkIR: Boolean) {
+             linkedTopLevelExports.flatten.toList, moduleInitializers, globalInfo)
+       }
+ 
+-      if (shouldRunIRChecker) {
++      if (checkIR) {
+         logger.time("Refiner: Check IR") {
+           val errorCount = IRChecker.check(linkTimeProperties, result, logger,
+               CheckingPhase.Optimizer)
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/frontend/optimizer/IntegerDivisions.scala b/linker/shared/src/main/scala/org/scalajs/linker/frontend/optimizer/IntegerDivisions.scala
+index 33163d162a..f5c26e54f1 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/frontend/optimizer/IntegerDivisions.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/frontend/optimizer/IntegerDivisions.scala
+@@ -524,37 +524,29 @@ private[optimizer] object IntegerDivisions {
+        * literals required).
+        */
+ 
+-      if (useRuntimeLong) {
+-        // RuntimeLong.multiplyFull(x, y).hi()
+-
+-        val multiplyFullCall = ApplyStatic(ApplyFlags.empty, LongImpl.RuntimeLongClass,
++      val multiplyFullResult = if (useRuntimeLong) {
++        // RuntimeLong.multiplyFull(x, y)
++        ApplyStatic(ApplyFlags.empty, LongImpl.RuntimeLongClass,
+             MethodIdent(LongImpl.multiplyFull), List(IntLiteral(x), y))(
+             ClassType(LongImpl.RuntimeLongClass, nullable = true))
+-
+-        /* Use an explicit temp var to make sure the computation of `lo` can
+-         * be dead-code-eliminated. For some reason, directly chaining the call
+-         * to `hi()` leaves a record behind, which depends on `lo`.
+-         */
+-        val tDef = tempVarDef(mulhiTempName, multiplyFullCall)
+-        Block(
+-          tDef,
+-          Apply(ApplyFlags.empty, tDef.ref, MethodIdent(LongImpl.hi), Nil)(IntType)
+-        )
+       } else {
+-        // ((x.toLong * y.toLong) >>> 32).toInt
+-        UnaryOp(
+-          UnaryOp.LongToInt,
+-          BinaryOp(
+-            BinaryOp.Long_>>>,
+-            BinaryOp(
+-              BinaryOp.Long_*,
+-              LongLiteral(x.toLong),
+-              UnaryOp(UnaryOp.IntToLong, y)
+-            ),
+-            IntLiteral(32)
+-          )
++        // x.toLong * y.toLong
++        BinaryOp(
++          BinaryOp.Long_*,
++          LongLiteral(x.toLong),
++          UnaryOp(UnaryOp.IntToLong, y)
+         )
+       }
++
++      // (multiplyFullResult >>> 32).toInt
++      UnaryOp(
++        UnaryOp.LongToInt,
++        BinaryOp(
++          BinaryOp.Long_>>>,
++          multiplyFullResult,
++          IntLiteral(32)
++        )
++      )
+     }
+ 
+     def genMulUnsignedHi(x: Int, y: VarRef)(implicit pos: Position): Tree = {
+diff --git a/linker/shared/src/main/scala/org/scalajs/linker/frontend/optimizer/OptimizerCore.scala b/linker/shared/src/main/scala/org/scalajs/linker/frontend/optimizer/OptimizerCore.scala
+index af1a856524..419ae541a3 100644
+--- a/linker/shared/src/main/scala/org/scalajs/linker/frontend/optimizer/OptimizerCore.scala
++++ b/linker/shared/src/main/scala/org/scalajs/linker/frontend/optimizer/OptimizerCore.scala
+@@ -143,18 +143,6 @@ private[optimizer] abstract class OptimizerCore(
+   private val useRuntimeLong =
+     !config.coreSpec.esFeatures.allowBigIntsForLongs && !isWasm
+ 
+-  /** The record type for inlined `RuntimeLong`. */
+-  private lazy val inlinedRTLongStructure =
+-    tryNewInlineableClass(LongImpl.RuntimeLongClass).get
+-
+-  /** The name of the `lo` field of in the record type of `RuntimeLong`. */
+-  private lazy val inlinedRTLongLoField =
+-    inlinedRTLongStructure.recordType.fields(0).name
+-
+-  /** The name of the `lo` field of in the record type of `RuntimeLong`. */
+-  private lazy val inlinedRTLongHiField =
+-    inlinedRTLongStructure.recordType.fields(1).name
+-
+   private val intrinsics =
+     Intrinsics.buildIntrinsics(config.coreSpec.esFeatures, isWasm)
+ 
+@@ -269,24 +257,7 @@ private[optimizer] abstract class OptimizerCore(
+     assert(lhs != VoidType)
+     assert(rhs != VoidType)
+ 
+-    Types.isSubtype(lhs, rhs)(isSubclassFun) || {
+-      (lhs, rhs) match {
+-        case (LongType, ClassType(LongImpl.RuntimeLongClass, _)) =>
+-          true
+-        case (ClassType(LongImpl.RuntimeLongClass, false), LongType) =>
+-          true
+-        case (ClassType(BoxedLongClass, lhsNullable),
+-            ClassType(LongImpl.RuntimeLongClass, rhsNullable)) =>
+-          rhsNullable || !lhsNullable
+-
+-        case (ClassType(LongImpl.RuntimeLongClass, lhsNullable),
+-            ClassType(BoxedLongClass, rhsNullable)) =>
+-          rhsNullable || !lhsNullable
+-
+-        case _ =>
+-          false
+-      }
+-    }
++    Types.isSubtype(lhs, rhs)(isSubclassFun)
+   }
+ 
+   /** Transforms a statement.
+@@ -708,6 +679,11 @@ private[optimizer] abstract class OptimizerCore(
+       case LoadJSConstructor(className) =>
+         transformJSLoadCommon(ImportTarget.Class(className), tree)
+ 
++      // Transients
++
++      case Transient(PackLong(lo, hi)) =>
++        Transient(PackLong(transformExpr(lo), transformExpr(hi)))
++
+       // Trees that need not be transformed
+ 
+       case _:Skip | _:Debugger | _:StoreModule |
+@@ -1101,6 +1077,19 @@ private[optimizer] abstract class OptimizerCore(
+           }
+         }
+ 
++
++      case Transient(PackLong(lo, hi)) =>
++        pretransformExprs(lo, hi) { (tlo, thi) =>
++          val loBinding = Binding.temp(LocalName("lo"), tlo)
++          val hiBinding = Binding.temp(LocalName("hi"), thi)
++          withNewLocalDefs(List(loBinding, hiBinding)) { (localDefs, cont1) =>
++            val List(loLocalDef, hiLocalDef) = localDefs
++            val pairLocalDef = LocalDef(RefinedType(LongType), mutable = false,
++                LongPairReplacement(loLocalDef, hiLocalDef))
++            cont1(pairLocalDef.toPreTransform)
++          } (cont)
++        }
++
+       case _ =>
+         cont(transformExpr(tree).toPreTransform)
+     }
+@@ -1245,17 +1234,6 @@ private[optimizer] abstract class OptimizerCore(
+         assert(!isLhsOfAssign || fieldLocalDef.mutable, s"assign to immutable field at $pos")
+         cont(fieldLocalDef.toPreTransform)
+ 
+-      // Select the lo or hi "field" of a Long literal
+-      case PreTransLit(LongLiteral(value)) if useRuntimeLong =>
+-        val itemName = field.name
+-        assert(itemName.simpleName == inlinedRTLongLoField ||
+-            itemName.simpleName == inlinedRTLongHiField)
+-        assert(expectedType == IntType)
+-        val resultValue =
+-          if (itemName.simpleName == inlinedRTLongLoField) value.toInt
+-          else (value >>> 32).toInt
+-        cont(PreTransLit(IntLiteral(resultValue)))
+-
+       case _ =>
+         def default: TailRec[Tree] = {
+           resolveLocalDef(preTransQual) match {
+@@ -1376,28 +1354,14 @@ private[optimizer] abstract class OptimizerCore(
+ 
+     resolveLocalDef(tlhs) match {
+       case PreTransRecordTree(lhsTree, lhsStructure, lhsCancelFun) =>
+-        def buildInner(trhs: PreTransform): TailRec[Tree] = {
+-          resolveLocalDef(trhs) match {
+-            case PreTransRecordTree(rhsTree, rhsStructure, rhsCancelFun) =>
+-              if (!lhsStructure.sameClassAs(rhsStructure))
+-                lhsCancelFun()
+-              assert(rhsTree.tpe == lhsTree.tpe)
+-              contAssign(lhsTree, rhsTree)
+-            case _ =>
++        resolveLocalDef(trhs) match {
++          case PreTransRecordTree(rhsTree, rhsStructure, rhsCancelFun) =>
++            if (!lhsStructure.sameClassAs(rhsStructure))
+               lhsCancelFun()
+-          }
+-        }
+-
+-        if (lhsStructure.className == LongImpl.RuntimeLongClass && trhs.tpe.base == LongType) {
+-          /* The lhs is a stack-allocated RuntimeLong, but the rhs is a
+-           * primitive Long. We expand the primitive Long into a new
+-           * stack-allocated RuntimeLong so that we do not need to cancel.
+-           */
+-          expandLongValue(trhs) { expandedRhs =>
+-            buildInner(expandedRhs)
+-          }
+-        } else {
+-          buildInner(trhs)
++            assert(rhsTree.tpe == lhsTree.tpe)
++            contAssign(lhsTree, rhsTree)
++          case _ =>
++            lhsCancelFun()
+         }
+ 
+       case PreTransTree(lhsTree, _) =>
+@@ -1535,32 +1499,6 @@ private[optimizer] abstract class OptimizerCore(
+         BinaryOp(op, finishTransformExpr(lhs), finishTransformExpr(rhs))
+       case PreTransLocalDef(localDef) =>
+         localDef.newReplacement
+-
+-      /* In general, it is not OK to allocate a new instance of an inlined
+-       * class from its record value, because that can break object identity
+-       * (not to mention we have no idea what the primary constructor does).
+-       * However, for RuntimeLong specifically, it is OK. It is useful to do
+-       * so because it allows us not to cancel the original stack allocation
+-       * of the Long value, which means that all previous usages of it can
+-       * stay on stack.
+-       *
+-       * We do something similar in LocalDef.newReplacement.
+-       */
+-      case PreTransRecordTree(tree, structure, _)
+-          if structure.className == LongImpl.RuntimeLongClass =>
+-        tree match {
+-          case RecordValue(_, List(lo, hi)) =>
+-            createNewLong(lo, hi)
+-          case recordVarRef: VarRef =>
+-            createNewLong(recordVarRef)
+-          case _ =>
+-            val varRefIdent = LocalIdent(
+-                freshLocalNameWithoutOriginalName(LocalName("x"), mutable = false))
+-            val recordVarDef =
+-              VarDef(varRefIdent, NoOriginalName, tree.tpe, mutable = false, tree)
+-            Block(recordVarDef, createNewLong(recordVarDef.ref))
+-        }
+-
+       case PreTransRecordTree(_, _, cancelFun) =>
+         cancelFun()
+       case PreTransTree(tree, _) =>
+@@ -2273,11 +2211,7 @@ private[optimizer] abstract class OptimizerCore(
+ 
+   private def boxedClassForType(tpe: Type): ClassName = (tpe: @unchecked) match {
+     case ClassType(className, _) =>
+-      if (className == BoxedLongClass && useRuntimeLong)
+-        LongImpl.RuntimeLongClass
+-      else
+-        className
+-
++      className
+     case AnyType | AnyNotNullType | _:ArrayType =>
+       ObjectClass
+ 
+@@ -2287,14 +2221,10 @@ private[optimizer] abstract class OptimizerCore(
+     case ByteType    => BoxedByteClass
+     case ShortType   => BoxedShortClass
+     case IntType     => BoxedIntegerClass
+-
+-    case LongType =>
+-      if (useRuntimeLong) LongImpl.RuntimeLongClass
+-      else BoxedLongClass
+-
+-    case FloatType  => BoxedFloatClass
+-    case DoubleType => BoxedDoubleClass
+-    case StringType => BoxedStringClass
++    case LongType    => BoxedLongClass
++    case FloatType   => BoxedFloatClass
++    case DoubleType  => BoxedDoubleClass
++    case StringType  => BoxedStringClass
+   }
+ 
+   private def pretransformStaticApply(tree: ApplyStatically, isStat: Boolean,
+@@ -2662,33 +2592,22 @@ private[optimizer] abstract class OptimizerCore(
+         false
+     }
+ 
+-    def isLocalOnlyInlineType(tpe: RefinedType): Boolean = {
+-      /* RuntimeLong is @inline so that *local* box/unbox pairs and instances
+-       * can be eliminated. But we don't want that to force inlining of a
+-       * method only because we pass it an instance of RuntimeLong.
+-       */
+-      tpe.base match {
+-        case ClassType(LongImpl.RuntimeLongClass, _) => true
+-        case _                                       => false
+-      }
+-    }
+-
+     def isLikelyOptimizable(arg: PreTransform): Boolean = arg match {
+       case PreTransBlock(_, result) =>
+         isLikelyOptimizable(result)
+ 
+       case PreTransLocalDef(localDef) =>
+-        (localDef.replacement match {
++        localDef.replacement match {
+           case _: TentativeClosureReplacement            => true
+           case _: ReplaceWithRecordVarRef                => true
+           case _: InlineClassBeingConstructedReplacement => true
+           case _: InlineClassInstanceReplacement         => true
+           case _ =>
+             isTypeLikelyOptimizable(localDef.tpe)
+-        }) && !isLocalOnlyInlineType(localDef.tpe)
++        }
+ 
+       case PreTransRecordTree(_, _, _) =>
+-        !isLocalOnlyInlineType(arg.tpe)
++        true
+ 
+       case _ =>
+         isTypeLikelyOptimizable(arg.tpe)
+@@ -3042,15 +2961,23 @@ private[optimizer] abstract class OptimizerCore(
+         }
+ 
+       case LongToString =>
+-        pretransformApplyStatic(ApplyFlags.empty, LongImpl.RuntimeLongClass,
+-            MethodIdent(LongImpl.toString_), targs, StringClassType,
+-            isStat, usePreTransform)(
+-            cont)
++        val List(targ) = targs
++        withSplitLong(targ) { (targLo, targHi, cont1) =>
++          pretransformApplyStatic(ApplyFlags.empty, LongImpl.RuntimeLongClass,
++              MethodIdent(LongImpl.toString_), List(targLo, targHi), StringClassType,
++              isStat, usePreTransform)(
++              cont1)
++        } (cont)
+       case LongCompare =>
+-        pretransformApplyStatic(ApplyFlags.empty, LongImpl.RuntimeLongClass,
+-            MethodIdent(LongImpl.compare), targs, IntType,
+-            isStat, usePreTransform)(
+-            cont)
++        val List(tlhs, trhs) = targs
++        withSplitLong(tlhs) { (tlhsLo, tlhsHi, cont1) =>
++          withSplitLong(trhs) { (trhsLo, trhsHi, cont2) =>
++            pretransformApplyStatic(ApplyFlags.empty, LongImpl.RuntimeLongClass,
++                MethodIdent(LongImpl.compare), List(tlhsLo, tlhsHi, trhsLo, trhsHi), IntType,
++                isStat, usePreTransform)(
++                cont2)
++          } (cont1)
++        } (cont)
+ 
+       // java.lang.Character
+ 
+@@ -3091,11 +3018,13 @@ private[optimizer] abstract class OptimizerCore(
+       // java.lang.Math
+ 
+       case MathAbsLong =>
+-        pretransformApplyStatic(ApplyFlags.empty, LongImpl.RuntimeLongClass,
+-            MethodIdent(LongImpl.abs), targs,
+-            ClassType(LongImpl.RuntimeLongClass, nullable = true),
+-            isStat, usePreTransform)(
+-            cont)
++        val List(targ) = targs
++        withSplitLong(targ) { (targLo, targHi, cont1) =>
++          pretransformApplyStatic(ApplyFlags.empty, LongImpl.RuntimeLongClass,
++              MethodIdent(LongImpl.abs), List(targLo, targHi), LongType,
++              isStat, usePreTransform)(
++              cont1)
++        } (cont)
+ 
+       case MathAbsFloat =>
+         contTree(wasmUnaryOp(WasmUnaryOp.F32Abs, targs.head))
+@@ -3125,7 +3054,7 @@ private[optimizer] abstract class OptimizerCore(
+               LongImpl.RuntimeLongClass,
+               MethodIdent(LongImpl.multiplyFull),
+               targs,
+-              ClassType(LongImpl.RuntimeLongClass, nullable = true),
++              LongType,
+               isStat, usePreTransform)(
+               cont)
+         }
+@@ -3617,35 +3546,6 @@ private[optimizer] abstract class OptimizerCore(
+     }
+   }
+ 
+-  private def expandLongValue(value: PreTransform)(cont: PreTransCont)(
+-      implicit scope: Scope, pos: Position): TailRec[Tree] = {
+-
+-    assert(useRuntimeLong)
+-
+-    /* To force the expansion, we first store the `value` in a temporary
+-     * variable of type `RuntimeLong!` (not `Long`, otherwise we would go into
+-     * infinite recursion), then we create a `new RuntimeLong` with its lo and
+-     * hi part. Basically, we're doing:
+-     *
+-     * val t: RuntimeLong! = value
+-     * new RuntimeLong(t.lo__I(), t.hi__I())
+-     */
+-    val tName = LocalName("t")
+-    val rtLongClassType = ClassType(LongImpl.RuntimeLongClass, nullable = false)
+-    val rtLongBinding = Binding.temp(tName, rtLongClassType, mutable = false,
+-        value)
+-    withBinding(rtLongBinding) { (scope1, cont1) =>
+-      implicit val scope = scope1
+-      val tRef = VarRef(tName)(rtLongClassType)
+-
+-      val newTree = New(LongImpl.RuntimeLongClass,
+-          MethodIdent(LongImpl.initFromParts),
+-          List(Apply(ApplyFlags.empty, tRef, MethodIdent(LongImpl.lo), Nil)(IntType),
+-              Apply(ApplyFlags.empty, tRef, MethodIdent(LongImpl.hi), Nil)(IntType)))
+-      pretransformExpr(newTree)(cont1)
+-    } (cont)
+-  }
+-
+   /** Expands some unary and binary ops into lowered or optimized subexpressions.
+    *
+    *  - divisions and remainders by constants;
+@@ -3655,13 +3555,37 @@ private[optimizer] abstract class OptimizerCore(
+       implicit scope: Scope): TailRec[Tree] = {
+     implicit val pos = pretrans.pos
+ 
+-    def expandLongOp(methodName: MethodName, targs: PreTransform*): TailRec[Tree] = {
++    def expandLongOp(methodName: MethodName, targs: PreTransform*)(cont: PreTransCont): TailRec[Tree] = {
+       val impl = staticCall(LongImpl.RuntimeLongClass, MemberNamespace.PublicStatic, methodName)
+       pretransformSingleDispatch(ApplyFlags.empty, impl, None, targs.toList,
+           isStat = false, usePreTransform = true)(cont)(
+           throw new AssertionError(s"failed to inline RuntimeLong method $methodName at $pos"))
+     }
+ 
++    def expandLongOpNoSplit(methodName: MethodName, targ: PreTransform): TailRec[Tree] = {
++      expandLongOp(methodName, targ)(cont)
++    }
++
++    def expandLongOpSplit1(methodName: MethodName, targ: PreTransform): TailRec[Tree] = {
++      withSplitLong(targ) { (tlo, thi, cont1) =>
++        expandLongOp(methodName, tlo, thi)(cont1)
++      } (cont)
++    }
++
++    def expandLongOpSplit2(methodName: MethodName, tlhs: PreTransform, trhs: PreTransform): TailRec[Tree] = {
++      withSplitLong(tlhs) { (tlhsLo, tlhsHi, cont1) =>
++        withSplitLong(trhs) { (trhsLo, trhsHi, cont2) =>
++          expandLongOp(methodName, tlhsLo, tlhsHi, trhsLo, trhsHi)(cont2)
++        } (cont1)
++      } (cont)
++    }
++
++    def expandLongOpSplitLeft(methodName: MethodName, tlhs: PreTransform, trhs: PreTransform): TailRec[Tree] = {
++      withSplitLong(tlhs) { (tlhsLo, tlhsHi, cont1) =>
++        expandLongOp(methodName, tlhsLo, tlhsHi, trhs)(cont1)
++      } (cont)
++    }
++
+     def isIntDivOp(op: BinaryOp.Code): Boolean = (op: @switch) match {
+       case BinaryOp.Int_/ | BinaryOp.Int_% | BinaryOp.Int_unsigned_/ | BinaryOp.Int_unsigned_% =>
+         true
+@@ -3692,33 +3616,33 @@ private[optimizer] abstract class OptimizerCore(
+ 
+         (op: @switch) match {
+           case IntToLong =>
+-            expandLongOp(LongImpl.fromInt, arg)
++            expandLongOpNoSplit(LongImpl.fromInt, arg)
+ 
+           case LongToInt =>
+-            expandLongOp(LongImpl.toInt, arg)
++            expandLongOpSplit1(LongImpl.toInt, arg)
+ 
+           case LongToDouble =>
+-            expandLongOp(LongImpl.toDouble, arg)
++            expandLongOpSplit1(LongImpl.toDouble, arg)
+ 
+           case DoubleToLong =>
+-            expandLongOp(LongImpl.fromDouble, arg)
++            expandLongOpNoSplit(LongImpl.fromDouble, arg)
+ 
+           case LongToFloat =>
+-            expandLongOp(LongImpl.toFloat, arg)
++            expandLongOpSplit1(LongImpl.toFloat, arg)
+ 
+           case Double_toBits if config.coreSpec.esFeatures.esVersion >= ESVersion.ES2015 =>
+             expandLongOp(LongImpl.fromDoubleBits,
+-                arg, PreTransTree(Transient(GetFPBitsDataView)))
++                arg, PreTransTree(Transient(GetFPBitsDataView)))(cont)
+ 
+           case Double_fromBits if config.coreSpec.esFeatures.esVersion >= ESVersion.ES2015 =>
+-            expandLongOp(LongImpl.bitsToDouble,
++            expandLongOpSplitLeft(LongImpl.bitsToDouble,
+                 arg, PreTransTree(Transient(GetFPBitsDataView)))
+ 
+           case Long_clz =>
+-            expandLongOp(LongImpl.clz, arg)
++            expandLongOpSplit1(LongImpl.clz, arg)
+ 
+           case UnsignedIntToLong =>
+-            expandLongOp(LongImpl.fromUnsignedInt, arg)
++            expandLongOpNoSplit(LongImpl.fromUnsignedInt, arg)
+ 
+           case _ =>
+             cont(pretrans)
+@@ -3738,34 +3662,34 @@ private[optimizer] abstract class OptimizerCore(
+         import BinaryOp._
+ 
+         (op: @switch) match {
+-          case Long_+ => expandLongOp(LongImpl.add, lhs, rhs)
+-          case Long_- => expandLongOp(LongImpl.sub, lhs, rhs)
+-          case Long_* => expandLongOp(LongImpl.mul, lhs, rhs)
+-          case Long_/ => expandLongOp(LongImpl.divide, lhs, rhs)
+-          case Long_% => expandLongOp(LongImpl.remainder, lhs, rhs)
+-
+-          case Long_& => expandLongOp(LongImpl.and, lhs, rhs)
+-          case Long_| => expandLongOp(LongImpl.or, lhs, rhs)
+-          case Long_^ => expandLongOp(LongImpl.xor, lhs, rhs)
+-
+-          case Long_<<  => expandLongOp(LongImpl.shl, lhs, rhs)
+-          case Long_>>> => expandLongOp(LongImpl.shr, lhs, rhs)
+-          case Long_>>  => expandLongOp(LongImpl.sar, lhs, rhs)
+-
+-          case Long_== => expandLongOp(LongImpl.equals_, lhs, rhs)
+-          case Long_!= => expandLongOp(LongImpl.notEquals, lhs, rhs)
+-          case Long_<  => expandLongOp(LongImpl.lt, lhs, rhs)
+-          case Long_<= => expandLongOp(LongImpl.le, lhs, rhs)
+-          case Long_>  => expandLongOp(LongImpl.gt, lhs, rhs)
+-          case Long_>= => expandLongOp(LongImpl.ge, lhs, rhs)
+-
+-          case Long_unsigned_/ => expandLongOp(LongImpl.divideUnsigned, lhs, rhs)
+-          case Long_unsigned_% => expandLongOp(LongImpl.remainderUnsigned, lhs, rhs)
+-
+-          case Long_unsigned_<  => expandLongOp(LongImpl.ltu, lhs, rhs)
+-          case Long_unsigned_<= => expandLongOp(LongImpl.leu, lhs, rhs)
+-          case Long_unsigned_>  => expandLongOp(LongImpl.gtu, lhs, rhs)
+-          case Long_unsigned_>= => expandLongOp(LongImpl.geu, lhs, rhs)
++          case Long_+ => expandLongOpSplit2(LongImpl.add, lhs, rhs)
++          case Long_- => expandLongOpSplit2(LongImpl.sub, lhs, rhs)
++          case Long_* => expandLongOpSplit2(LongImpl.mul, lhs, rhs)
++          case Long_/ => expandLongOpSplit2(LongImpl.divide, lhs, rhs)
++          case Long_% => expandLongOpSplit2(LongImpl.remainder, lhs, rhs)
++
++          case Long_& => expandLongOpSplit2(LongImpl.and, lhs, rhs)
++          case Long_| => expandLongOpSplit2(LongImpl.or, lhs, rhs)
++          case Long_^ => expandLongOpSplit2(LongImpl.xor, lhs, rhs)
++
++          case Long_<<  => expandLongOpSplitLeft(LongImpl.shl, lhs, rhs)
++          case Long_>>> => expandLongOpSplitLeft(LongImpl.shr, lhs, rhs)
++          case Long_>>  => expandLongOpSplitLeft(LongImpl.sar, lhs, rhs)
++
++          case Long_== => expandLongOpSplit2(LongImpl.equals_, lhs, rhs)
++          case Long_!= => expandLongOpSplit2(LongImpl.notEquals, lhs, rhs)
++          case Long_<  => expandLongOpSplit2(LongImpl.lt, lhs, rhs)
++          case Long_<= => expandLongOpSplit2(LongImpl.le, lhs, rhs)
++          case Long_>  => expandLongOpSplit2(LongImpl.gt, lhs, rhs)
++          case Long_>= => expandLongOpSplit2(LongImpl.ge, lhs, rhs)
++
++          case Long_unsigned_/ => expandLongOpSplit2(LongImpl.divideUnsigned, lhs, rhs)
++          case Long_unsigned_% => expandLongOpSplit2(LongImpl.remainderUnsigned, lhs, rhs)
++
++          case Long_unsigned_<  => expandLongOpSplit2(LongImpl.ltu, lhs, rhs)
++          case Long_unsigned_<= => expandLongOpSplit2(LongImpl.leu, lhs, rhs)
++          case Long_unsigned_>  => expandLongOpSplit2(LongImpl.gtu, lhs, rhs)
++          case Long_unsigned_>= => expandLongOpSplit2(LongImpl.geu, lhs, rhs)
+ 
+           case _ =>
+             cont(pretrans)
+@@ -4057,8 +3981,6 @@ private[optimizer] abstract class OptimizerCore(
+           PreTransTree(Block(finishTransformStat(arg), ClassOf(typeRef)))
+ 
+         arg.tpe match {
+-          case RefinedType(ClassType(LongImpl.RuntimeLongClass, false), true) =>
+-            constant(ClassRef(BoxedLongClass))
+           case RefinedType(ClassType(className, false), true) =>
+             constant(ClassRef(className))
+           case RefinedType(ArrayType(arrayTypeRef, false), true) =>
+@@ -4172,9 +4094,9 @@ private[optimizer] abstract class OptimizerCore(
+    *  compared with `equals()` instead of `==` so that `NaN === NaN` and
+    *  `+0.0 !== -0.0`.
+    *
+-   *  Chars and Longs, however, never compare as `===`, since they are boxed
+-   *  chars and instances of `RuntimeLong`, respectively---unless we are using
+-   *  `BigInt`s for `Long`s, in which case those can be `===`.
++   *  Chars and Longs, however, never compare as `===`, since they are
++   *  boxed---unless we are using `BigInt`s for `Long`s, in which case Longs
++   *  can be `===`.
+    */
+   private def literal_===(lhs: Literal, rhs: Literal): Boolean = {
+     object AnyNumLiteral {
+@@ -5519,7 +5441,11 @@ private[optimizer] abstract class OptimizerCore(
+ 
+       val castTpe = RefinedType(tpe1, isExact = false, arg.tpe.allocationSite)
+ 
+-      val isCastFreeAtRunTime = tpe != CharType
++      val isCastFreeAtRunTime = tpe match {
++        case CharType => false
++        case LongType => !useRuntimeLong
++        case _        => true
++      }
+ 
+       if (isCastFreeAtRunTime) {
+         // Try to push the cast down to usages of LocalDefs, in order to preserve aliases
+@@ -5826,6 +5752,46 @@ private[optimizer] abstract class OptimizerCore(
+     } (cont)
+   }
+ 
++  private def withSplitLong(tlongExpr: PreTransform)(
++      buildInner: (PreTransform, PreTransform, PreTransCont) => TailRec[Tree])(
++      cont: PreTransCont)(
++      implicit scope: Scope, pos: Position): TailRec[Tree] = {
++
++    assert(useRuntimeLong)
++
++    tlongExpr match {
++      case PreTransLit(LongLiteral(longValue)) =>
++        val (loValue, hiValue) = LongImpl.extractParts(longValue)
++        val tlo = PreTransLit(IntLiteral(loValue)(tlongExpr.pos))
++        val thi = PreTransLit(IntLiteral(hiValue)(tlongExpr.pos))
++        buildInner(tlo, thi, cont)
++
++      case _ =>
++        // For other pretransforms, we need to evaluate them in a temporary.
++        withNewTempLocalDef(tlongExpr) { (localDef, cont1) =>
++          val (lo, hi) = localDef.replacement match {
++            case LongPairReplacement(lo, hi) =>
++              // Already split; directly access the underlying LocalDefs
++              (lo, hi)
++            case _ =>
++              val lo = LocalDef(RefinedType(IntType), mutable = false,
++                  LongPartReplacement(localDef, isHiPart = false))
++              val hi = LocalDef(RefinedType(IntType), mutable = false,
++                  LongPartReplacement(localDef, isHiPart = true))
++              (lo, hi)
++          }
++          buildInner(lo.toPreTransform, hi.toPreTransform, cont1)
++        } (cont)
++    }
++  }
++
++  private def withNewTempLocalDef(texpr: PreTransform)(
++      buildInner: (LocalDef, PreTransCont) => TailRec[Tree])(
++      cont: PreTransCont)(
++      implicit scope: Scope): TailRec[Tree] = {
++    withNewLocalDef(Binding.temp(LocalName("x"), texpr))(buildInner)(cont)
++  }
++
+   private def withNewTempLocalDefs(texprs: List[PreTransform])(
+       buildInner: (List[LocalDef], PreTransCont) => TailRec[Tree])(
+       cont: PreTransCont)(
+@@ -5869,47 +5835,24 @@ private[optimizer] abstract class OptimizerCore(
+     implicit val pos = value.pos
+ 
+     def withDedicatedVar(tpe: RefinedType): TailRec[Tree] = {
+-      val rtLongClassType = ClassType(LongImpl.RuntimeLongClass, nullable = false)
+-
+-      if (tpe.base == LongType && declaredType.toNonNullable != rtLongClassType &&
+-          useRuntimeLong) {
+-        /* If the value's type is a primitive Long, and the declared type is
+-         * not RuntimeLong, we want to force the expansion of the primitive
+-         * Long (which we know is in fact a RuntimeLong) into a local variable,
+-         * and then its two components into a Record. This makes sure that all
+-         * Longs are stack-allocated when they are put in a var/val, even if
+-         * they came from a method call or other opaque sources, and also if a
+-         * var is initialized with a literal long.
+-         *
+-         * We only do all that if the library contains a inlineable version of
+-         * RuntimeLong.
+-         */
+-        expandLongValue(value) { expandedValue =>
+-          val expandedBinding = Binding(bindingName, originalName,
+-              rtLongClassType, mutable, expandedValue)
+-          withNewLocalDef(expandedBinding)(buildInner)(cont)
+-        }
+-      } else {
+-        // Otherwise, we effectively declare a new binding
+-        val (newName, newOriginalName) = freshLocalName(bindingName, originalName, mutable)
++      val (newName, newOriginalName) = freshLocalName(bindingName, originalName, mutable)
+ 
+-        val used = newSimpleState[IsUsed](Unused)
++      val used = newSimpleState[IsUsed](Unused)
+ 
+-        val (replacement, refinedType) = resolveRecordStructure(value) match {
+-          case Some((structure, cancelFun)) =>
+-            (ReplaceWithRecordVarRef(newName, structure, used, cancelFun), value.tpe)
++      val (replacement, refinedType) = resolveRecordStructure(value) match {
++        case Some((structure, cancelFun)) =>
++          (ReplaceWithRecordVarRef(newName, structure, used, cancelFun), value.tpe)
+ 
+-          case None =>
+-            (ReplaceWithVarRef(newName, used), tpe)
+-        }
++        case None =>
++          (ReplaceWithVarRef(newName, used), tpe)
++      }
+ 
+-        val localDef = LocalDef(refinedType, mutable, replacement)
+-        val preTransBinding = PreTransBinding(newOriginalName, localDef, value)
++      val localDef = LocalDef(refinedType, mutable, replacement)
++      val preTransBinding = PreTransBinding(newOriginalName, localDef, value)
+ 
+-        buildInner(localDef, { tinner =>
+-          cont(addPreTransBinding(preTransBinding, tinner))
+-        })
+-      }
++      buildInner(localDef, { tinner =>
++        cont(addPreTransBinding(preTransBinding, tinner))
++      })
+     }
+ 
+     if (value.tpe.isNothingType) {
+@@ -6303,15 +6246,6 @@ private[optimizer] object OptimizerCore {
+         used.value = used.value.inc
+         VarRef(name)(tpe.base)
+ 
+-      /* Allocate an instance of RuntimeLong on the fly.
+-       * See the comment in finishTransformExpr about why it is desirable and
+-       * safe to do so.
+-       */
+-      case ReplaceWithRecordVarRef(name, structure, used, _)
+-          if tpe.base == ClassType(LongImpl.RuntimeLongClass, nullable = false) =>
+-        used.value = used.value.inc
+-        createNewLong(VarRef(name)(structure.recordType))
+-
+       case ReplaceWithRecordVarRef(_, _, _, cancelFun) =>
+         cancelFun()
+ 
+@@ -6335,23 +6269,22 @@ private[optimizer] object OptimizerCore {
+       case ReplaceWithConstant(value) =>
+         value
+ 
++      case LongPairReplacement(lo, hi) =>
++        Transient(PackLong(lo.newReplacement, hi.newReplacement))
++
++      case LongPartReplacement(longLocalDef, isHiPart) =>
++        val longTree = longLocalDef.newReplacement
++        if (isHiPart)
++          Transient(ExtractLongHi(longTree))
++        else
++          UnaryOp(UnaryOp.LongToInt, longTree)
++
+       case TentativeClosureReplacement(_, _, _, _, _, _, _, cancelFun) =>
+         cancelFun()
+ 
+       case InlineClassBeingConstructedReplacement(_, _, cancelFun) =>
+         cancelFun()
+ 
+-      /* Allocate an instance of RuntimeLong on the fly.
+-       * See the comment in finishTransformExpr about why it is desirable and
+-       * safe to do so.
+-       */
+-      case InlineClassInstanceReplacement(structure, fieldLocalDefs, _)
+-          if tpe.base == ClassType(LongImpl.RuntimeLongClass, nullable = false) =>
+-        val List(loField, hiField) = structure.fieldNames
+-        val lo = fieldLocalDefs(loField).newReplacement
+-        val hi = fieldLocalDefs(hiField).newReplacement
+-        createNewLong(lo, hi)
+-
+       case InlineClassInstanceReplacement(_, _, cancelFun) =>
+         cancelFun()
+ 
+@@ -6366,6 +6299,10 @@ private[optimizer] object OptimizerCore {
+       (this eq that) || (replacement match {
+         case ReplaceWithOtherLocalDef(localDef) =>
+           localDef.contains(that)
++        case LongPairReplacement(lo, hi) =>
++          lo.contains(that) || hi.contains(that)
++        case LongPartReplacement(longLocalDef, _) =>
++          longLocalDef.contains(that)
+         case TentativeClosureReplacement(_, _, _, _, _, captureLocalDefs, _, _) =>
+           captureLocalDefs.exists(_.contains(that))
+         case InlineClassBeingConstructedReplacement(_, fieldLocalDefs, _) =>
+@@ -6422,6 +6359,14 @@ private[optimizer] object OptimizerCore {
+   private final case class ReplaceWithConstant(
+       value: Tree) extends LocalDefReplacement
+ 
++  private final case class LongPairReplacement(
++      lo: LocalDef, hi: LocalDef)
++      extends LocalDefReplacement
++
++  private final case class LongPartReplacement(
++      longLocalDef: LocalDef, isHiPart: Boolean)
++      extends LocalDefReplacement
++
+   private final case class TentativeClosureReplacement(
+       flags: ClosureFlags, captureParams: List[ParamDef],
+       params: List[ParamDef], resultType: Type, body: Tree,
+@@ -6894,26 +6839,6 @@ private[optimizer] object OptimizerCore {
+     Transient(Cast(innerExpr, tpe))
+   }
+ 
+-  /** Creates a new instance of `RuntimeLong` from a record of its `lo` and
+-   *  `hi` parts.
+-   */
+-  private def createNewLong(recordVarRef: VarRef)(
+-      implicit pos: Position): Tree = {
+-
+-    val RecordType(List(loField, hiField)) = recordVarRef.tpe
+-    createNewLong(
+-        RecordSelect(recordVarRef, SimpleFieldIdent(loField.name))(IntType),
+-        RecordSelect(recordVarRef, SimpleFieldIdent(hiField.name))(IntType))
+-  }
+-
+-  /** Creates a new instance of `RuntimeLong` from its `lo` and `hi` parts. */
+-  private def createNewLong(lo: Tree, hi: Tree)(
+-      implicit pos: Position): Tree = {
+-
+-    New(LongImpl.RuntimeLongClass, MethodIdent(LongImpl.initFromParts),
+-        List(lo, hi))
+-  }
+-
+   /** Tests whether `x + y` is valid without falling out of range. */
+   private def canAddLongs(x: Long, y: Long): Boolean =
+     if (y >= 0) x+y >= x
+diff --git a/linker/shared/src/test/scala/org/scalajs/linker/EmitterTest.scala b/linker/shared/src/test/scala/org/scalajs/linker/EmitterTest.scala
+index 2a473807ec..93f8cc115f 100644
+--- a/linker/shared/src/test/scala/org/scalajs/linker/EmitterTest.scala
++++ b/linker/shared/src/test/scala/org/scalajs/linker/EmitterTest.scala
+@@ -178,7 +178,7 @@ class EmitterTest {
+       val Seq(classCacheReused2, classCacheInvalidated2) =
+         lines2.assertContainsMatch(EmitterClassTreeCacheStatsMessage).map(_.toInt)
+ 
+-      // At the time of writing this test, classCacheInvalidated1 reports 47
++      // As of the latest update to this test, classCacheInvalidated1 reports 46
+       assertTrue(
+           s"Not enough invalidated class caches (got $classCacheInvalidated1); extraction must have gone wrong",
+           classCacheInvalidated1 > 40)
+@@ -196,10 +196,10 @@ class EmitterTest {
+       val Seq(methodCacheReused2, methodCacheInvalidated2) =
+         lines2.assertContainsMatch(EmitterMethodTreeCacheStatsMessage).map(_.toInt)
+ 
+-      // At the time of writing this test, methodCacheInvalidated1 reports 107
++      // As of the latest update to this test, methodCacheInvalidated1 reports 100
+       assertTrue(
+           s"Not enough invalidated method caches (got $methodCacheInvalidated1); extraction must have gone wrong",
+-          methodCacheInvalidated1 > 100)
++          methodCacheInvalidated1 > 95)
+ 
+       assertEquals("First run must not reuse any method cache", 0, methodCacheReused1)
+ 
+@@ -214,10 +214,10 @@ class EmitterTest {
+       val Seq(prePrints2) =
+         lines2.assertContainsMatch(EmitterPrePrintsStatsMessage).map(_.toInt)
+ 
+-      // At the time of writing this test, prePrints1 reports 188
++      // As of the latest update to this test, prePrints1 reports 176
+       assertTrue(
+           s"Not enough pre prints (got $prePrints1); extraction must have gone wrong",
+-          prePrints1 > 180)
++          prePrints1 > 170)
+ 
+       assertEquals("Second run may not have pre prints", 0, prePrints2)
+     }
+diff --git a/linker/shared/src/test/scala/org/scalajs/linker/LibrarySizeTest.scala b/linker/shared/src/test/scala/org/scalajs/linker/LibrarySizeTest.scala
+index f2fa780e3a..2783b163c8 100644
+--- a/linker/shared/src/test/scala/org/scalajs/linker/LibrarySizeTest.scala
++++ b/linker/shared/src/test/scala/org/scalajs/linker/LibrarySizeTest.scala
+@@ -70,9 +70,9 @@ class LibrarySizeTest {
+     )
+ 
+     testLinkedSizes(
+-      expectedFastLinkSize = 149938,
+-      expectedFullLinkSizeWithoutClosure = 89601,
+-      expectedFullLinkSizeWithClosure = 20709,
++      expectedFastLinkSize = 144074,
++      expectedFullLinkSizeWithoutClosure = 88141,
++      expectedFullLinkSizeWithClosure = 19946,
+       classDefs,
+       moduleInitializers = MainTestModuleInitializers
+     )
+diff --git a/project/Build.scala b/project/Build.scala
+index 94b5d907d6..dc8bd1144f 100644
+--- a/project/Build.scala
++++ b/project/Build.scala
+@@ -1341,7 +1341,8 @@ object Build {
+         val privateLibProducts = (linkerPrivateLibrary / Compile / products).value
+ 
+         // Copy all *.sjsir files to resourceDir.
+-        val mappings = (privateLibProducts ** "*.sjsir").pair(Path.flat(resourceDir))
++        val mappings = (privateLibProducts ** "*.sjsir")
++          .pair(file => Some(new File(resourceDir, file.getName + "p"))) // "p" for "private"
+         Sync.sync(s.cacheStoreFactory.make("linker-library"))(mappings)
+ 
+         mappings.unzip._2
+@@ -2062,14 +2063,14 @@ object Build {
+           case `default212Version` =>
+             if (!useMinifySizes) {
+               Some(ExpectedSizes(
+-                  fastLink = 626000 to 627000,
++                  fastLink = 620000 to 621000,
+                   fullLink = 94000 to 95000,
+                   fastLinkGz = 75000 to 79000,
+                   fullLinkGz = 24000 to 25000,
+               ))
+             } else {
+               Some(ExpectedSizes(
+-                  fastLink = 427000 to 428000,
++                  fastLink = 426000 to 427000,
+                   fullLink = 284000 to 285000,
+                   fastLinkGz = 61000 to 62000,
+                   fullLinkGz = 43000 to 44000,
+@@ -2079,7 +2080,7 @@ object Build {
+           case `default213Version` =>
+             if (!useMinifySizes) {
+               Some(ExpectedSizes(
+-                  fastLink = 445000 to 446000,
++                  fastLink = 440000 to 441000,
+                   fullLink = 90000 to 91000,
+                   fastLinkGz = 57000 to 58000,
+                   fullLinkGz = 24000 to 25000,
+diff --git a/test-suite/shared/src/test/scala/org/scalajs/testsuite/compiler/LongTest.scala b/test-suite/shared/src/test/scala/org/scalajs/testsuite/compiler/LongTest.scala
+index 604a27307c..a1519227c6 100644
+--- a/test-suite/shared/src/test/scala/org/scalajs/testsuite/compiler/LongTest.scala
++++ b/test-suite/shared/src/test/scala/org/scalajs/testsuite/compiler/LongTest.scala
+@@ -33,6 +33,8 @@ class LongTest {
+ 
+   // Common values
+ 
++  private final val SignBit = Long.MinValue
++
+   def MaxVal: Long = 0x7fffffffffffffffL
+   def MinVal: Long = 0x8000000000000000L
+   def IntMaxVal: Long = 0x000000007fffffffL
+@@ -867,6 +869,49 @@ class LongTest {
+     test(-723222763675766024L, -8452156148778795797L, 1)
+   }
+ 
++  @Test def unsignedComparisons(): Unit = {
++    @inline def testInner(x: Long, y: Long, expected: Int): Unit = {
++      /* Do not factor out (xy ^ SignBit). Otherwise, the compiler
++       * transformation won't apply.
++       */
++      assertEquals(expected == 0, x == y)
++      assertEquals(expected != 0, x != y)
++      assertEquals(expected < 0, (x ^ SignBit) < (y ^ SignBit))
++      assertEquals(expected <= 0, (x ^ SignBit) <= (y ^ SignBit))
++      assertEquals(expected > 0, (x ^ SignBit) > (y ^ SignBit))
++      assertEquals(expected >= 0, (x ^ SignBit) >= (y ^ SignBit))
++      assertEquals(expected, java.lang.Long.compareUnsigned(x, y).signum)
++    }
++
++    @inline def test(x: Long, y: Long, expected: Int): Unit = {
++      testInner(x, y, expected)
++      testInner(hideFromOptimizer(x), y, expected)
++      testInner(x, hideFromOptimizer(y), expected)
++      testInner(hideFromOptimizer(x), hideFromOptimizer(y), expected)
++    }
++
++    test(0L, 0L, 0)
++    test(0L, 1L, -1)
++    test(1L, 0L, 1)
++    test(0L, -1L, -1)
++    test(MaxVal, MinVal, -1)
++    test(MinVal + 2L, MaxVal - 5L, 1)
++    test(MaxVal, MinVal, -1)
++    test(MinVal, MaxVal, 1)
++    test(-1L, MaxVal, 1)
++    test(MinVal, -1L, -1)
++
++    // Numbers requiring lo to be compared via unsigned
++    test(0x654789ab87654321L, 0x654789ab87654321L, 0)
++    test(0x654789ab87654321L, 0x654789ab12345678L, 1)
++    test(0x89abcdef87654321L, 0x89abcdef12345678L, 1)
++
++    // Numbers requiring hi to be compared via unsigned
++    test(0x87654321abcdef00L, 0x87654321abcdef00L, 0)
++    test(0x87654321abcdef00L, 0x12345678abcdef00L, 1)
++    test(0x87654321654789abL, 0x12345678654789abL, 1)
++  }
++
+   @Test def bitwiseNot(): Unit = {
+     @inline def test(expected: Long, x: Long): Unit = {
+       assertEquals(expected, ~x)

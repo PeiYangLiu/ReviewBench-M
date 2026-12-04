@@ -1,0 +1,14 @@
+{
+  "id": "github__kubewarden__audit-scanner__pull_51__comment_1232230872__api_design",
+  "repo": "kubewarden/audit-scanner",
+  "start_sha": "e975d0114dcb4e63b319bc1e3fb744194b09b581",
+  "locality": {
+    "diff_hunk": "@@ -89,23 +89,62 @@ func (s *PolicyReportStore) AddClusterPolicyReport(report *ClusterPolicyReport)\n \treturn nil\n }\n \n+func (s *PolicyReportStore) lookForNamespacedReport(namespace string) (PolicyReport, bool) {\n+\ts.namespacedPolicyReportsMutex.Lock()\n+\tdefer s.namespacedPolicyReportsMutex.Unlock()\n+\tif report, ok := s.namespacedPolicyReports[namespace]; ok {\n+\t\treturn report, true\n+\t}\n+\treturn PolicyReport{}, false\n+}\n+\n // Get PolicyReport by namespace\n func (s *PolicyReportStore) GetPolicyReport(namespace string) (PolicyReport, error) {\n-\ts.namespacedPolicyReportsMutex.RLock()\n-\tdefer s.namespacedPolicyReportsMutex.RUnlock()\n-\treport, present := s.namespacedPolicyReports[namespace]\n-\tif present {\n+\t// check if we already have a report to the given namespace in the cache\n+\tif report, ok := s.lookForNamespacedReport(namespace); ok {\n \t\treturn report, nil\n \t}\n-\treturn PolicyReport{}, errors.New(\"report not found\")\n+\t// nothing in the cache. Let's request it in the cluster",
+    "line": 107,
+    "path": "internal/report/store.go",
+    "start_line": 107
+  },
+  "category": "api_design",
+  "task_instruction": "The Kubernetes Go client already keeps its own cache, and uses watches to keep it up to date. Do we need to have our own cache for the PolicyReports? I would always try to get the PolicyReport by querying the client. In some cases this is going to use its own cache, when needed it will will hit the API server.",
+  "inferred_language": "Go"
+}

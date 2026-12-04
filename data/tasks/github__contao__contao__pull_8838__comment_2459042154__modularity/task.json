@@ -1,0 +1,13 @@
+{
+  "id": "github__contao__contao__pull_8838__comment_2459042154__modularity",
+  "repo": "contao/contao",
+  "start_sha": "1224f5309119b04e4ec3491ede22111b24ec9cbf",
+  "locality": {
+    "line": 291,
+    "path": "core-bundle/contao/library/Contao/Model.php",
+    "start_line": 291
+  },
+  "category": "modularity",
+  "task_instruction": "Didn't we discuss this information should be indexed in the `DcaExtractor` so we don't need to parse the DCA all the time?",
+  "inferred_language": "PHP"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "github__PrivateBin__PrivateBin__pull_1014__comment_1018461878__modularity",
+  "repo": "PrivateBin/PrivateBin",
+  "start_sha": "0288d94a68c23b940a057f60b073017aa45babb8",
+  "locality": {
+    "line": 437,
+    "path": "lib/Data/Filesystem.php",
+    "start_line": 437
+  },
+  "category": "modularity",
+  "task_instruction": "Is that an inline function, uff? Can we at least give that a name and make it a non-anonymous function? It seems some filename splitting? That could be a helper and also, does it assume a file extension always consists of 4 characters? (If so, that is obviously wrong, we have `.doc` and `.docx` e.g. Also I **hope** PHP has some library or so for doing that…) So actionable again: * Split that into own file/class/helper even. It's basic FS functionality. Clean-code wise. * Maybe we can find a better library that does this task for us? * A short search also showed a better way using `explode` (looks better for me without knowing the details here) https://stackoverflow.com/a/37856144/5008962 * We can then add a proper parametrized test only for that small unit of splitting file names…",
+  "inferred_language": "PHP"
+}

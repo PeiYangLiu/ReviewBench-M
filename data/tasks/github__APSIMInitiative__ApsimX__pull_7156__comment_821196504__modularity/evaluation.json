@@ -1,0 +1,17 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "Tests/UnitTests/Report/ReportTests.cs",
+    "Tests/UnitTests/Report/ReportDataTests.cs"
+  ],
+  "test_command": "cd /workspace && dotnet test Tests/UnitTests/UnitTests.csproj --no-restore --filter 'FullyQualifiedName~UnitTests.Report' --logger 'console;verbosity=normal' -m:2 -p:UseSharedCompilation=false",
+  "test_timeout_seconds": 1800,
+  "min_executed_tests": 29,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C# repository at /workspace (base image: mcr.microsoft.com/dotnet/sdk:3.1.426-buster); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

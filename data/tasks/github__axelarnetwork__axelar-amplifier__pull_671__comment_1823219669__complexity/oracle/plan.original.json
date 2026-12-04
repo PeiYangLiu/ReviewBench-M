@@ -1,0 +1,26 @@
+{
+  "environment_file_replacements": [
+    {
+      "allow_missing": false,
+      "path": "Cargo.lock",
+      "reason": "Use the exact PR target lockfile, which records the added itertools dependency while preserving the commit-era graph.",
+      "source": "session/027/Cargo.lock",
+      "source_sha256": "cfadaf72e4914773d220e1103c4e476735da3225c4378963783a6567eb4cf61c"
+    }
+  ],
+  "session_files": [
+    {
+      "content": "use std::collections::HashMap;\n\nuse cosmwasm_std::testing::{mock_dependencies, mock_env, mock_info};\nuse cosmwasm_std::from_json;\nuse interchain_token_service::{\n    contract,\n    msg::{InstantiateMsg, QueryMsg},\n};\nuse router_api::{Address, ChainNameRaw};\n\n#[test]\nfn instantiate_persists_and_queries_its_contracts() {\n    let mut deps = mock_dependencies();\n    let ethereum: ChainNameRaw = \"ethereum\".parse().unwrap();\n    let avalanche: ChainNameRaw = \"avalanche\".parse().unwrap();\n    let ethereum_address: Address = \"0x1234567890abcdef\".parse().unwrap();\n    let avalanche_address: Address = \"0xabcdef1234567890\".parse().unwrap();\n    let contracts = HashMap::from([\n        (ethereum.clone(), ethereum_address.clone()),\n        (avalanche.clone(), avalanche_address.clone()),\n    ]);\n\n    let response = contract::instantiate(\n        deps.as_mut(),\n        mock_env(),\n        mock_info(\"creator\", &[]),\n        InstantiateMsg {\n            governance_address: \"governance\".to_string(),\n            admin_address: \"admin\".to_string(),\n            axelarnet_gateway_address: \"gateway\".to_string(),\n            its_contracts: contracts.clone(),\n        },\n    )\n    .unwrap();\n    assert_eq!(response.events.len(), 2);\n\n    let one = contract::query(\n        deps.as_ref(),\n        mock_env(),\n        QueryMsg::ItsContract { chain: ethereum.clone() },\n    )\n    .unwrap();\n    assert_eq!(from_json::<Option<Address>>(one).unwrap(), Some(ethereum_address));\n\n    let all = contract::query(deps.as_ref(), mock_env(), QueryMsg::AllItsContracts).unwrap();\n    assert_eq!(from_json::<HashMap<ChainNameRaw, Address>>(all).unwrap(), contracts);\n}\n",
+      "path": "contracts/interchain-token-service/tests/oracle_state.rs",
+      "purpose": "Instantiate the real ITS Hub contract with two edge contracts and query the persisted addresses through public CosmWasm entrypoints."
+    }
+  ],
+  "environment_replacements": [
+    {
+      "new": "hex = { workspace = true }\nitertools = \"0.11.0\"\nmsgs-derive = { workspace = true }\n",
+      "old": "hex = { workspace = true }\nmsgs-derive = { workspace = true }\n",
+      "path": "contracts/interchain-token-service/Cargo.toml",
+      "reason": "Expose the target implementation dependency already pinned in the commit-era workspace lockfile."
+    }
+  ]
+}

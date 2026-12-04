@@ -1,0 +1,16 @@
+{
+  "id": "github__dotnet__extensions__pull_6078__comment_1989916623__architecture",
+  "repo": "dotnet/extensions",
+  "start_sha": "94dfa96fc90dba441d534c0c01cd51b9eba41bf9",
+  "locality": {
+    "diff_hunk": "@@ -12,6 +15,38 @@ namespace Microsoft.Extensions.AI.Evaluation.Reporting.JsonSerialization;\n [JsonSerializable(typeof(Dataset))]\n [JsonSerializable(typeof(CacheEntry))]\n [JsonSerializable(typeof(CacheOptions))]\n+// Sync with types in AIJsonUtilities.JsonContext",
+    "line": 18,
+    "path": "src/Libraries/Microsoft.Extensions.AI.Evaluation.Reporting/CSharp/JsonSerialization/SerializerContext.cs",
+    "start_line": 18,
+    "comment_scope": "line",
+    "comment_side": "RIGHT"
+  },
+  "category": "duplication",
+  "task_instruction": "Is there a way to avoid duplicating all of these, @eiriktsarpalis? e.g. some way that the JSO used in this lib can automatically inherit anything from AIJsonUtilities.JsonContext?",
+  "inferred_language": "C#"
+}

@@ -1,0 +1,154 @@
+// ReviewBench legacy JVM oracle Gradle init script.
+//
+// Deterministic reconstruction of the historical
+// strict_screen_20260726/oracle_recovery/java/cache/oracle.init.gradle that
+// the published 20260728-reserve JVM Oracles invoke through
+// "-I /oracle-cache/oracle.init.gradle". The original file was not retained
+// with the session artifacts; every behavior below is derived from the frozen
+// evidence in strict_screen_20260726/oracle_recovery/java:
+//
+//   * execute.py attaches the JaCoCo agent to every Gradle Oracle through this
+//     init script (only the Maven/plain-javac recipes pass -javaagent or
+//     -DargLine explicitly), and the retained task directories for the pure
+//     Gradle recipes (17-SkriptLang__Skript-pr7136,
+//     41-reposense__RepoSense-pr2078, 35-hibernate__hibernate-orm-pr4938)
+//     nevertheless contain a populated /task/start.exec plus a coverage.xml
+//     rendered from it. The agent therefore has to be injected here.
+//   * 17-SkriptLang__Skript-pr7136/golden-run1.log shows a
+//     "> Task :oracleSessionTest" that does not exist in the repository's own
+//     build.gradle at the start commit (whose "test" task is
+//     "test { exclude '**/*' }"), and the injected session behavior test lives
+//     in the "oracle" package (session-tests/src/test/java/oracle/
+//     ExprShooterBehaviorOracleTest.java). The task therefore has to be
+//     registered here, bound to the test source set and filtered to oracle.*.
+//   * hard_oracle_20260804/jvm/cache/tools/oracle-gradle.init.gradle (the
+//     directly retained successor of this file, used by the modern lane)
+//     disables project-configured JaCoCo so the oracle agent stays
+//     authoritative; the same rule is kept here.
+//
+// The reconstruction is validated, not assumed: scripts/
+// run_legacy_reserve_correctness.py's "verify-contracts" command replays each
+// Oracle command at its exact unpatched start commit and requires the frozen
+// pass_to_pass_tests/oracle_result evidence to be reproduced before the task
+// is allowed to become runner_ready.
+
+def oracleAgentJar = new File('/oracle-cache/jacocoagent.jar')
+def oracleExecFile = new File('/task/start.exec')
+
+// Retired-repository recovery. The historical cache/home had already absorbed
+// the commit-era JCenter-only build/plugin classpath artifacts that several of
+// these 2021/2022-era builds declare (hibernate-orm's
+// org.codehaus.groovy.modules.http-builder:http-builder:0.7.2 and
+// nu.studer:java-ordered-properties:1.0.2, web3signer's
+// org.ajoberstar.grgit:grgit-core:4.1.0); JCenter itself is gone and none of
+// them are on Maven Central any more, so a cold cache cannot reproduce the
+// frozen evidence. The very same recovery mechanism the historical harness
+// used for the other JCenter-era tasks (execute.py rewrites those builds to
+// resolve through maven.aliyun.com) is declared here instead, as a *fallback*
+// appended after every repository the project itself declares, so it can only
+// ever serve coordinates that are otherwise unresolvable and can never shadow
+// a live repository. ORACLE_JCENTER_MIRROR is set only while warming the
+// pinned Gradle cache; scored replays run with the warmed cache and no network
+// at all, so this list is empty and resolution is served entirely from the
+// pinned durable cache.
+def oracleFallbackRepositories = []
+def oracleLocalMirror = null
+def oracleMirrorDir = new File('/oracle-cache/m2-mirror')
+if (oracleMirrorDir.isDirectory()) {
+    oracleLocalMirror = oracleMirrorDir.toURI().toString()
+}
+def oracleMirrorUrl = System.getenv('ORACLE_JCENTER_MIRROR')
+if (oracleMirrorUrl) {
+    oracleFallbackRepositories << oracleMirrorUrl
+}
+
+def addOracleFallbackRepositories = { handler ->
+    // The pinned local mirror is declared *first*. It is a byte-identical
+    // snapshot of exactly what these builds themselves resolved while the
+    // pinned cache was warmed, so serving from it cannot change any resolved
+    // coordinate -- and it has to come first because Gradle downloads a
+    // module's artifacts from the same repository that supplied its metadata,
+    // so a mirror declared last would supply neither once a remote repository
+    // had already answered for the metadata (and a scored replay has no
+    // network at all). The remote JCenter mirror, in contrast, stays last: it
+    // can only ever serve coordinates nothing else can.
+    if (oracleLocalMirror != null) {
+        def local = handler.maven { repository ->
+            repository.name = 'oracleLocalMirror'
+            repository.url = oracleLocalMirror
+        }
+        handler.remove(local)
+        handler.addFirst(local)
+    }
+    oracleFallbackRepositories.each { repositoryUrl ->
+        handler.maven { repository ->
+            repository.url = repositoryUrl
+        }
+    }
+}
+
+def oracleHasExtraRepositories =
+    oracleLocalMirror != null || !oracleFallbackRepositories.isEmpty()
+
+if (oracleHasExtraRepositories) {
+    settingsEvaluated { settings ->
+        // An empty pluginManagement repository list means Gradle implicitly
+        // uses the Gradle Plugin Portal; adding a repository to it would
+        // silently drop that implicit default, so it is made explicit first.
+        if (settings.pluginManagement.repositories.isEmpty()) {
+            settings.pluginManagement.repositories.gradlePluginPortal()
+        }
+        addOracleFallbackRepositories(settings.pluginManagement.repositories)
+        addOracleFallbackRepositories(settings.buildscript.repositories)
+    }
+}
+
+allprojects { project ->
+    if (oracleHasExtraRepositories) {
+        addOracleFallbackRepositories(project.buildscript.repositories)
+        addOracleFallbackRepositories(project.repositories)
+    }
+
+    project.pluginManager.withPlugin('jacoco') {
+        project.tasks.configureEach { task ->
+            def jacocoExtension = task.extensions.findByName('jacoco')
+            if (jacocoExtension != null && jacocoExtension.hasProperty('enabled')) {
+                jacocoExtension.enabled = false
+            }
+        }
+    }
+
+    project.tasks.withType(Test).configureEach { task ->
+        // Never double-instrument: the Oracle commands that already export
+        // JAVA_TOOL_OPTIONS with the agent themselves (web3signer) would
+        // otherwise load jacocoagent.jar twice and abort every test JVM with
+        // "attempted duplicate class definition for java.lang.$JaCoCo"
+        // (LinkageError), which is exactly the kind of infrastructure fault
+        // that must never be scored as a model failure. The remaining Gradle
+        // Oracles (Skript, RepoSense, hibernate-orm) carry no such export and
+        // nevertheless produced a populated /task/start.exec, so the agent has
+        // to be attached here for them.
+        def toolOptions = System.getenv('JAVA_TOOL_OPTIONS') ?: ''
+        def alreadyInstrumented = toolOptions.contains('jacocoagent.jar')
+        if (!alreadyInstrumented && oracleAgentJar.isFile()
+                && oracleExecFile.parentFile.isDirectory()) {
+            task.jvmArgs("-javaagent:${oracleAgentJar}=destfile=${oracleExecFile}," +
+                "append=true,dumponexit=true")
+        }
+    }
+
+    project.pluginManager.withPlugin('java') {
+        if (project.tasks.findByName('oracleSessionTest') == null) {
+            project.tasks.register('oracleSessionTest', Test) { task ->
+                task.group = 'verification'
+                task.description = 'Runs the session behavior oracle tests (package oracle).'
+                task.testClassesDirs = project.sourceSets.test.output.classesDirs
+                task.classpath = project.sourceSets.test.runtimeClasspath
+                task.filter {
+                    it.includeTestsMatching 'oracle.*'
+                }
+                task.outputs.upToDateWhen { false }
+            }
+        }
+    }
+}

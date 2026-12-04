@@ -1,0 +1,1906 @@
+diff --git a/Source/DafnyCore/AST/Attributes.cs b/Source/DafnyCore/AST/Attributes.cs
+index e063f267ec7..8879db1cd0c 100644
+--- a/Source/DafnyCore/AST/Attributes.cs
++++ b/Source/DafnyCore/AST/Attributes.cs
+@@ -88,7 +88,7 @@ public static bool ContainsBool(Attributes attrs, string nm, ref bool value) {
+   /// the enclosing class, or any enclosing module.  Settings closer to the declaration
+   /// override those further away.
+   /// </summary>
+-  public static bool ContainsBoolAtAnyLevel(MemberDecl decl, string attribName) {
++  public static bool ContainsBoolAtAnyLevel(MemberDecl decl, string attribName, bool defaultVal = false) {
+     bool setting = true;
+     if (Attributes.ContainsBool(decl.Attributes, attribName, ref setting)) {
+       return setting;
+@@ -107,7 +107,7 @@ public static bool ContainsBoolAtAnyLevel(MemberDecl decl, string attribName) {
+       mod = mod.EnclosingModule;
+     }
+ 
+-    return false;
++    return defaultVal;
+   }
+ 
+   /// <summary>
+diff --git a/Source/DafnyCore/AST/CompilationData.cs b/Source/DafnyCore/AST/CompilationData.cs
+index 99639a2c6f7..71418b94c45 100644
+--- a/Source/DafnyCore/AST/CompilationData.cs
++++ b/Source/DafnyCore/AST/CompilationData.cs
+@@ -75,6 +75,10 @@ private IList<IRewriter> GetRewriters() {
+     result.Add(new LocalLinter(reporter));
+     result.Add(new PrecedenceLinter(reporter, this));
+ 
++    if (Options.Get(CommonOptionBag.DefaultFunctionOpacity) == CommonOptionBag.DefaultFunctionOpacityOptions.AutoRevealDependencies) {
++      result.Add(new AutoRevealFunctionDependencies(reporter));
++    }
++
+     foreach (var plugin in Options.Plugins) {
+       result.AddRange(plugin.GetRewriters(reporter));
+     }
+diff --git a/Source/DafnyCore/AST/Members/ConstantField.cs b/Source/DafnyCore/AST/Members/ConstantField.cs
+index c58b5eae4a2..0f686a68f46 100644
+--- a/Source/DafnyCore/AST/Members/ConstantField.cs
++++ b/Source/DafnyCore/AST/Members/ConstantField.cs
+@@ -6,7 +6,7 @@ namespace Microsoft.Dafny;
+ 
+ public class ConstantField : SpecialField, ICallable, ICanVerify {
+   public override string WhatKind => "const field";
+-  public readonly Expression Rhs;
++  public Expression Rhs;
+ 
+   public override bool IsOpaque { get; }
+ 
+diff --git a/Source/DafnyCore/AST/Members/Function.cs b/Source/DafnyCore/AST/Members/Function.cs
+index fb494916527..e87e0099289 100644
+--- a/Source/DafnyCore/AST/Members/Function.cs
++++ b/Source/DafnyCore/AST/Members/Function.cs
+@@ -33,6 +33,18 @@ public string GetFunctionDeclarationKeywords(DafnyOptions options) {
+ 
+   public override bool IsOpaque { get; }
+ 
++  public bool IsMadeImplicitlyOpaque(DafnyOptions options) {
++    return
++       !IsOpaque &&
++       !Attributes.Contains(Attributes, "opaque") &&
++       (options.Get(CommonOptionBag.DefaultFunctionOpacity) == CommonOptionBag.DefaultFunctionOpacityOptions.Opaque ||
++        options.Get(CommonOptionBag.DefaultFunctionOpacity) == CommonOptionBag.DefaultFunctionOpacityOptions.AutoRevealDependencies)
++       && this is not ExtremePredicate
++       && this is not PrefixPredicate
++       && Name != "reads" && Name != "requires"
++       && !Attributes.Contains(this.Attributes, "transparent");
++  }
++
+   public override bool CanBeRevealed() {
+     return true;
+   }
+diff --git a/Source/DafnyCore/AST/Modules/ModuleDefinition.cs b/Source/DafnyCore/AST/Modules/ModuleDefinition.cs
+index 41ecbf14b2a..4044cd354a3 100644
+--- a/Source/DafnyCore/AST/Modules/ModuleDefinition.cs
++++ b/Source/DafnyCore/AST/Modules/ModuleDefinition.cs
+@@ -72,9 +72,35 @@ protected IEnumerable<TopLevelDecl> DefaultClasses {
+ 
+   [FilledInDuringResolution]
+   public readonly Graph<ICallable> CallGraph = new();
++
++  [FilledInDuringResolution]
++  public readonly Graph<ICallable> InterModuleCallGraph = new();
++
+   [FilledInDuringResolution]
+   public int Height;  // height in the topological sorting of modules;
+ 
++  public class AccessibleMember {
++    public List<NameSegment> AccessPath;
++    public bool IsRevealed;
++
++    public AccessibleMember(List<NameSegment> accessPath, bool isRevealed = true) {
++      AccessPath = accessPath;
++      IsRevealed = isRevealed;
++    }
++
++    public AccessibleMember(bool isRevealed = true) {
++      AccessPath = new List<NameSegment>();
++      IsRevealed = isRevealed;
++    }
++
++    public AccessibleMember Clone() {
++      return new AccessibleMember(AccessPath.ToList(), IsRevealed);
++    }
++  }
++
++  [FilledInDuringResolution]
++  public Dictionary<Declaration, AccessibleMember> AccessibleMembers = new();
++
+   [ContractInvariantMethod]
+   void ObjectInvariant() {
+     Contract.Invariant(cce.NonNullElements(TopLevelDecls));
+@@ -430,9 +456,112 @@ public bool Resolve(ModuleSignature sig, ModuleResolver resolver, bool isAnExpor
+ 
+     Type.PopScope(resolver.moduleInfo.VisibilityScope);
+     resolver.moduleInfo = oldModuleInfo;
++
++
++    // Build the AccessibleMembers dictionary
++    foreach (var d in TopLevelDecls) {
++      if (d is AliasModuleDecl || d is AbstractModuleDecl) {
++        ModuleSignature importSig;
++        if (d is AliasModuleDecl alias) {
++          if (alias.TargetQId.Decl is not null) {
++            importSig = alias.TargetQId.Decl.Signature;
++          } else if (alias.TargetQId.Root is not null) {
++            importSig = alias.TargetQId.Root.Signature;
++          } else {
++            importSig = alias.Signature;
++          }
++        } else {
++          importSig = ((AbstractModuleDecl)d).OriginalSignature;
++        }
++
++        var origMod = importSig.ModuleDef;
++
++        var exports = d is AliasModuleDecl ? ((AliasModuleDecl)d).Exports : ((AbstractModuleDecl)d).Exports;
++        var exportSet = exports.Any() ? exports.First().val : null;
++
++        foreach (var kvp in origMod.AccessibleMembers) {
++          if (isDeclExported(origMod, exportSet, kvp.Key, out var isDeclRevealed)) {
++            var newVal = kvp.Value.Clone();
++
++            newVal.AccessPath.Insert(0, TopLevelDeclToNameSegment(d, d.Tok));
++            newVal.IsRevealed = newVal.IsRevealed && isDeclRevealed;
++            AddAccessibleMember(kvp.Key, newVal);
++          }
++        }
++
++        var newAccessibleMember = new AccessibleMember();
++        AddAccessibleMember(d, newAccessibleMember);
++
++      } else if (d is LiteralModuleDecl) {
++        var nested = (LiteralModuleDecl)d;
++
++        foreach (var kvp in nested.ModuleDef.AccessibleMembers) {
++          if (isDeclExported(nested.ModuleDef, null, kvp.Key, out var isDeclRevealed)) {
++            var newVal = kvp.Value.Clone();
++
++            newVal.AccessPath.Insert(0, TopLevelDeclToNameSegment(d, d.Tok));
++            newVal.IsRevealed = newVal.IsRevealed && isDeclRevealed;
++
++            AddAccessibleMember(kvp.Key, newVal);
++          }
++        }
++
++        var newAccessibleMember = new AccessibleMember();
++        AddAccessibleMember(d, newAccessibleMember);
++
++      } else if (d is TopLevelDeclWithMembers tld) {
++        var memberList = tld.Members;
++
++        foreach (var mem in memberList) {
++          var accessPath = new List<NameSegment> { TopLevelDeclToNameSegment(d, d.Tok) };
++          var newAccessibleMember = new AccessibleMember(accessPath);
++          AddAccessibleMember(mem, newAccessibleMember);
++        }
++      }
++    }
++
++    return true;
++  }
++
++  private static NameSegment TopLevelDeclToNameSegment(TopLevelDecl decl, IToken tok) {
++    var typeArgs = new List<Type>();
++
++    foreach (var arg in decl.TypeArgs) {
++      typeArgs.Add(new IntType());
++    }
++
++    return new NameSegment(tok, decl.Name, typeArgs);
++  }
++
++  private bool isDeclExported(ModuleDefinition moduleDefinition, string exportSetName, Declaration decl, out bool isItRevealed) {
++    isItRevealed = true;
++
++    exportSetName ??= moduleDefinition.Name;
++
++    var moduleExports = moduleDefinition.TopLevelDecls.Where(decl => decl is ModuleExportDecl && decl.Name == exportSetName);
++
++    if (!moduleExports.Any()) {
++      return true;
++    }
++
++    var exportSignatures = ((ModuleExportDecl)moduleExports.First()).Exports.Where(export => export.Decl == decl);
++
++    if (!exportSignatures.Any()) {
++      return false;
++    }
++
++    isItRevealed = !exportSignatures.First().Opaque;
+     return true;
+   }
+ 
++  private void AddAccessibleMember(Declaration accessibleDecl, AccessibleMember newVal) {
++    if (AccessibleMembers.TryGetValue(accessibleDecl, out var oldVal)) {
++      newVal = !oldVal.IsRevealed && newVal.IsRevealed ? newVal : oldVal;
++    }
++
++    AccessibleMembers[accessibleDecl] = newVal;
++  }
++
+   public void ProcessPrefixNamedModules() {
+     // moduleDecl.PrefixNamedModules is a list of pairs like:
+     //     A.B.C  ,  module D { ... }
+diff --git a/Source/DafnyCore/AST/Modules/ModuleQualifiedId.cs b/Source/DafnyCore/AST/Modules/ModuleQualifiedId.cs
+index 0fe70257351..dd31c967a5a 100644
+--- a/Source/DafnyCore/AST/Modules/ModuleQualifiedId.cs
++++ b/Source/DafnyCore/AST/Modules/ModuleQualifiedId.cs
+@@ -28,6 +28,7 @@ public ModuleQualifiedId(List<Name> path) {
+ 
+   public ModuleQualifiedId(Cloner cloner, ModuleQualifiedId original) {
+     Path = original.Path.Select(n => n.Clone(cloner)).ToList();
++    Root = original.Root;
+   }
+ 
+   public string RootName() {
+diff --git a/Source/DafnyCore/AST/TypeDeclarations/SubsetTypeDecl.cs b/Source/DafnyCore/AST/TypeDeclarations/SubsetTypeDecl.cs
+index 6208a13770f..68f71196afd 100644
+--- a/Source/DafnyCore/AST/TypeDeclarations/SubsetTypeDecl.cs
++++ b/Source/DafnyCore/AST/TypeDeclarations/SubsetTypeDecl.cs
+@@ -10,7 +10,7 @@ public class SubsetTypeDecl : TypeSynonymDecl, RedirectingTypeDecl, ICanVerify {
+   public readonly Expression Constraint;
+   public enum WKind { CompiledZero, Compiled, Ghost, OptOut, Special }
+   public readonly WKind WitnessKind;
+-  public readonly Expression/*?*/ Witness;  // non-null iff WitnessKind is Compiled or Ghost
++  public Expression/*?*/ Witness;  // non-null iff WitnessKind is Compiled or Ghost
+   [FilledInDuringResolution] public bool ConstraintIsCompilable;
+   [FilledInDuringResolution] public bool CheckedIfConstraintIsCompilable = false; // Set to true lazily by the Resolver when the Resolver fills in "ConstraintIsCompilable".
+   public SubsetTypeDecl(RangeToken rangeToken, Name name, TypeParameter.TypeParameterCharacteristics characteristics, List<TypeParameter> typeArgs, ModuleDefinition module,
+diff --git a/Source/DafnyCore/DafnyOptions.cs b/Source/DafnyCore/DafnyOptions.cs
+index 5e859b45a87..be5a99f33fc 100644
+--- a/Source/DafnyCore/DafnyOptions.cs
++++ b/Source/DafnyCore/DafnyOptions.cs
+@@ -106,6 +106,8 @@ statements in implementation methods. It also disables anything
+         argumentName: "Everything|DllEmbed|NoIncludes|NoGhost",
+         defaultValue: PrintModes.Everything);
+ 
++      RegisterLegacyUi(CommonOptionBag.DefaultFunctionOpacity, ParseDefaultFunctionOpacity, "Language feature selection", "defaultFunctionOpacity", null);
++
+       void ParsePrintMode(Option<PrintModes> option, Bpl.CommandLineParseState ps, DafnyOptions options) {
+         if (ps.ConfirmArgumentCount(1)) {
+           if (ps.args[ps.i].Equals("Everything")) {
+@@ -127,6 +129,20 @@ void ParsePrintMode(Option<PrintModes> option, Bpl.CommandLineParseState ps, Daf
+       RegisterLegacyUi(CommonOptionBag.AddCompileSuffix, ParseBoolean, "Compilation options", "compileSuffix");
+     }
+ 
++    private static void ParseDefaultFunctionOpacity(Option<CommonOptionBag.DefaultFunctionOpacityOptions> option, Bpl.CommandLineParseState ps, DafnyOptions options) {
++      if (ps.ConfirmArgumentCount(1)) {
++        if (ps.args[ps.i].Equals("Transparent")) {
++          options.Set(option, CommonOptionBag.DefaultFunctionOpacityOptions.Transparent);
++        } else if (ps.args[ps.i].Equals("AutoRevealDependencies")) {
++          options.Set(option, CommonOptionBag.DefaultFunctionOpacityOptions.AutoRevealDependencies);
++        } else if (ps.args[ps.i].Equals("Opaque")) {
++          options.Set(option, CommonOptionBag.DefaultFunctionOpacityOptions.Opaque);
++        } else {
++          InvalidArgumentError(option.Name, ps);
++        }
++      }
++    }
++
+     public void ApplyBinding(Option option) {
+       if (legacyBindings.ContainsKey(option)) {
+         legacyBindings[option](this, Get(option));
+diff --git a/Source/DafnyCore/Options/CommonOptionBag.cs b/Source/DafnyCore/Options/CommonOptionBag.cs
+index 228ed28284a..b7ea76a779b 100644
+--- a/Source/DafnyCore/Options/CommonOptionBag.cs
++++ b/Source/DafnyCore/Options/CommonOptionBag.cs
+@@ -204,6 +204,20 @@ public enum TestAssumptionsMode {
+ 
+ Functionality is still being expanded. Currently only checks contracts on every call to a function or method marked with the {:extern} attribute.".TrimStart());
+ 
++  public enum DefaultFunctionOpacityOptions {
++    Transparent,
++    AutoRevealDependencies,
++    Opaque
++  }
++
++  public static readonly Option<DefaultFunctionOpacityOptions> DefaultFunctionOpacity = new("--default-function-opacity", () => DefaultFunctionOpacityOptions.Transparent,
++    @"
++Change the default opacity of functions. 
++`Transparent` (default) means functions are transparent, can be manually made opaque and then revealed. 
++`AutoRevealDependencies` makes all functions non explicitly labelled as opaque to be opaque but reveals them automatically in scopes which do not have `{:autoRevealDependencies false}`. 
++`Opaque` means functions are always opaque so the opaque keyword is not needed, function must be revealed everywhere needed for a proof.".TrimStart()) {
++  };
++
+   static CommonOptionBag() {
+     QuantifierSyntax = QuantifierSyntax.FromAmong("3", "4");
+     DafnyOptions.RegisterLegacyBinding(JsonDiagnostics, (options, value) => {
+@@ -328,7 +342,8 @@ static CommonOptionBag() {
+       UseBaseFileName,
+       WarnMissingConstructorParenthesis,
+       UseJavadocLikeDocstringRewriterOption,
+-      IncludeRuntimeOption
++      IncludeRuntimeOption,
++      DefaultFunctionOpacity
+     );
+   }
+ 
+diff --git a/Source/DafnyCore/Options/ICommandSpec.cs b/Source/DafnyCore/Options/ICommandSpec.cs
+index 097bb23bdbc..36541f10847 100644
+--- a/Source/DafnyCore/Options/ICommandSpec.cs
++++ b/Source/DafnyCore/Options/ICommandSpec.cs
+@@ -42,6 +42,7 @@ static ICommandSpec() {
+     BoogieOptionBag.SolverLog,
+     CommonOptionBag.JsonDiagnostics,
+     BoogieOptionBag.VerificationErrorLimit,
++    CommonOptionBag.DefaultFunctionOpacity
+   }.ToList();
+ 
+   public static IReadOnlyList<Option> TranslationOptions = new Option[] {
+diff --git a/Source/DafnyCore/Resolver/CallGraphBuilder.cs b/Source/DafnyCore/Resolver/CallGraphBuilder.cs
+index d6377bfb229..a133fbf3bcc 100644
+--- a/Source/DafnyCore/Resolver/CallGraphBuilder.cs
++++ b/Source/DafnyCore/Resolver/CallGraphBuilder.cs
+@@ -266,7 +266,16 @@ private void AddCallGraphEdge(CallStmt s, CallGraphBuilderContext context) {
+         ModuleDefinition callerModule = context.CodeContext.EnclosingModule;
+         ModuleDefinition calleeModule = ((IASTVisitorContext)callee).EnclosingModule;
+         if (callerModule != calleeModule) {
+-          // inter-module call; don't record in call graph
++          // inter-module call; add edge in module's inter-module call graph
++          if (context.CodeContext is ICallable caller0) {
++            if (caller0 is IteratorDecl iteratorDecl) {
++              // use the MoveNext() method as the caller
++              callerModule.InterModuleCallGraph.AddEdge(iteratorDecl.Member_MoveNext, callee);
++            } else {
++              callerModule.InterModuleCallGraph.AddEdge(caller0, callee);
++            }
++          }
++
+           return;
+         }
+ 
+@@ -294,10 +303,19 @@ public static void AddCallGraphEdge(IASTVisitorContext callingContext, ICallable
+         ModuleDefinition callerModule = callingContext.EnclosingModule;
+         ModuleDefinition calleeModule = callable is SpecialFunction ? null : callable.EnclosingModule;
+         if (callerModule != calleeModule) {
+-          // inter-module call; don't record in call graph
++          // inter-module call; add edge in module's inter-module call graph
+           if (callingContext is ICallable context && callable is Function { EnclosingClass: TraitDecl }) {
+             callerModule.CallGraph.AddEdge(context, callable);
+           }
++          if (callingContext is ICallable caller0) {
++            callerModule.InterModuleCallGraph.AddEdge(caller0, callable);
++            if (caller0 is Function f) {
++              if (e is FunctionCallExpr ee) {
++                // f.AllCalls.Add(ee);
++              }
++            }
++          }
++
+           return;
+         }
+ 
+diff --git a/Source/DafnyCore/Rewriters/AutoRevealFunctionDependencies.cs b/Source/DafnyCore/Rewriters/AutoRevealFunctionDependencies.cs
+new file mode 100644
+index 00000000000..d6898f2f0ad
+--- /dev/null
++++ b/Source/DafnyCore/Rewriters/AutoRevealFunctionDependencies.cs
+@@ -0,0 +1,515 @@
++using System;
++using System.Collections.Generic;
++using System.Diagnostics.Contracts;
++using System.Linq;
++using System.Numerics;
++
++namespace Microsoft.Dafny;
++
++/// <summary>
++/// When Dafny is called with `--default-function-opacity autoRevealDependencies`, this rewriter computes
++/// all transitive functional dependencies for each callable, and inserts (in-memory, on the AST) reveal stmts for each such dependency
++/// at the top of the callable body, and also in a precondition.
++///
++/// For example:
++///   function f()
++///     ensures true
++///   { g(h()) }
++///
++/// would get transformed to:
++///   function f()
++///     requires reveal g(); reveal h(); true
++///     ensures true
++///   {
++///     reveal g(); reveal h();
++///     g(h())
++///   }
++///
++/// assuming that g() and h() don't have the `{:transparent}` attribute.
++/// </summary>
++public class AutoRevealFunctionDependencies : IRewriter {
++  public AutoRevealFunctionDependencies(ErrorReporter reporter) : base(reporter) {
++  }
++
++  internal override void PostResolveIntermediate(ModuleDefinition moduleDefinition) {
++    Contract.Requires(moduleDefinition != null);
++
++    foreach (var decl in moduleDefinition.TopLevelDecls) {
++      if (decl is TopLevelDeclWithMembers cl) {
++        foreach (var member in cl.Members) {
++          if (member is ICallable and not ConstantField) {
++            var mem = (ICallable)member;
++            if (member is Function { ByMethodDecl: not null } f) {
++              mem = f.ByMethodDecl;
++            }
++
++            if (mem is Method { Body: not null } method) {
++              AddMethodReveals(method, Reporter);
++            } else if (mem is Function { Body: not null } func) {
++              AddFunctionReveals(func, Reporter);
++            }
++          } else if (member is ConstantField { Rhs: not null } cf) {
++            var subExpressions = cf.Rhs.SubExpressions;
++
++            foreach (var expression in subExpressions) {
++              if (expression is FunctionCallExpr funcExpr) {
++                var func = funcExpr.Function;
++
++                if (IsRevealable(moduleDefinition.AccessibleMembers, func)) {
++                  if (func.IsMadeImplicitlyOpaque(Options)) {
++                    var expr = cf.Rhs;
++
++                    var revealStmt0 = BuildRevealStmt(func,
++                      expr.Tok, moduleDefinition);
++
++                    if (revealStmt0 is not null) {
++                      var newExpr = new StmtExpr(expr.Tok, revealStmt0, expr) {
++                        Type = expr.Type
++                      };
++                      cf.Rhs = newExpr;
++                    }
++                  }
++
++                  foreach (var newFunc in GetEnumerator(func, func.EnclosingClass, new List<Expression> { cf.Rhs },
++                             moduleDefinition)) {
++                    var origExpr = cf.Rhs;
++                    var revealStmt = BuildRevealStmt(newFunc.Function, cf.Rhs.Tok, moduleDefinition);
++
++                    if (revealStmt is not null) {
++                      var newExpr = new StmtExpr(cf.Rhs.Tok, revealStmt, origExpr) {
++                        Type = origExpr.Type
++                      };
++                      cf.Rhs = newExpr;
++                    }
++                  }
++                }
++              }
++            }
++          }
++        }
++      } else if (decl is SubsetTypeDecl { Witness: not null } expr) {
++        var expressions = expr.Constraint.SubExpressions.ToList().Concat(expr.Witness.SubExpressions.ToList());
++        foreach (var expression in expressions) {
++          if (expression is FunctionCallExpr funcExpr) {
++            var func = funcExpr.Function;
++
++            if (IsRevealable(moduleDefinition.AccessibleMembers, func)) {
++              if (func.IsMadeImplicitlyOpaque(Options)) {
++                var revealStmt0 = BuildRevealStmt(func, expr.Witness.Tok, moduleDefinition);
++
++                if (revealStmt0 is not null) {
++                  var newExpr = new StmtExpr(expr.Witness.Tok, revealStmt0, expr.Witness) {
++                    Type = expr.Witness.Type
++                  };
++                  expr.Witness = newExpr;
++                }
++              }
++
++              foreach (var newFunc in GetEnumerator(func, func.EnclosingClass, new List<Expression>(),
++                         moduleDefinition)) {
++                var origExpr = expr.Witness;
++                var revealStmt = BuildRevealStmt(newFunc.Function, expr.Witness.Tok, moduleDefinition);
++
++                if (revealStmt is not null) {
++                  var newExpr = new StmtExpr(expr.Witness.Tok, revealStmt, origExpr) {
++                    Type = origExpr.Type
++                  };
++                  expr.Witness = newExpr;
++                }
++              }
++            }
++          }
++        }
++      }
++    }
++  }
++
++  /// <summary>
++  /// Wrapper class created for traversing call graphs of modules. It stores the actual call graph vertex and
++  /// a boolean flag `local` indicating whether the callable is in the same module as its predecessor in the traversal.
++  /// </summary>
++  private class GraphTraversalVertex {
++    public readonly Graph<ICallable>.Vertex Vertex;
++    public readonly bool Local;
++    public readonly int Depth;
++
++    public GraphTraversalVertex(Graph<ICallable>.Vertex vertex, bool local, int depth) {
++      Vertex = vertex;
++      Local = local;
++      Depth = depth;
++    }
++
++    public override bool Equals(object obj) {
++      var other = obj as GraphTraversalVertex;
++      return other?.Vertex.N.FullSanitizedName == Vertex.N.FullSanitizedName;
++    }
++
++    public override int GetHashCode() {
++      return HashCode.Combine(Vertex.N.FullSanitizedName);
++    }
++  }
++
++  private void AddMethodReveals(Method m, ErrorReporter reporter) {
++    Contract.Requires(m != null);
++
++    object autoRevealDepsVal = null;
++    bool autoRevealDeps = Attributes.ContainsMatchingValue(m.Attributes, "autoRevealDependencies",
++      ref autoRevealDepsVal, new List<Attributes.MatchingValueOption> {
++        Attributes.MatchingValueOption.Bool,
++        Attributes.MatchingValueOption.Int
++      }, s => Reporter.Error(MessageSource.Rewriter, ErrorLevel.Error, m.Tok, s));
++
++    // Default behavior is reveal all dependencies
++    int autoRevealDepth = int.MaxValue;
++
++    if (autoRevealDeps) {
++      if (autoRevealDepsVal is false) {
++        autoRevealDepth = 0;
++      } else if (autoRevealDepsVal is BigInteger i) {
++        autoRevealDepth = (int)i;
++      }
++    }
++
++    var currentClass = m.EnclosingClass;
++    List<RevealStmtWithDepth> addedReveals = new();
++
++    foreach (var func in GetEnumerator(m, currentClass, m.SubExpressions)) {
++      var revealStmt = BuildRevealStmt(func.Function, m.Tok, m.EnclosingClass.EnclosingModuleDefinition);
++
++      if (revealStmt is not null) {
++        addedReveals.Add(new RevealStmtWithDepth(revealStmt, func.Depth));
++      }
++    }
++
++    if (autoRevealDepth > 0) {
++      Expression reqExpr = new LiteralExpr(m.Tok, true) {
++        Type = Type.Bool
++      };
++
++      foreach (var revealStmt in addedReveals) {
++        if (revealStmt.Depth <= autoRevealDepth) {
++          if (m is Constructor c) {
++            c.BodyInit.Insert(0, revealStmt.RevealStmt);
++          } else {
++            m.Body.Body.Insert(0, revealStmt.RevealStmt);
++          }
++
++          reqExpr = new StmtExpr(reqExpr.tok, revealStmt.RevealStmt, reqExpr) {
++            Type = Type.Bool
++          };
++        } else {
++          break;
++        }
++      }
++
++      if (m.Req.Any() || m.Ens.Any()) {
++        m.Req.Insert(0, new AttributedExpression(reqExpr));
++      }
++    }
++
++    if (addedReveals.Any()) {
++      reporter.Message(MessageSource.Rewriter, ErrorLevel.Info, null, m.tok,
++        GenerateMessage(addedReveals, autoRevealDepth));
++    }
++  }
++
++  private void AddFunctionReveals(Function f, ErrorReporter reporter) {
++    Contract.Requires(f != null);
++
++    object autoRevealDepsVal = null;
++    bool autoRevealDeps = Attributes.ContainsMatchingValue(f.Attributes, "autoRevealDependencies",
++      ref autoRevealDepsVal, new List<Attributes.MatchingValueOption> {
++        Attributes.MatchingValueOption.Bool,
++        Attributes.MatchingValueOption.Int
++      }, s => Reporter.Error(MessageSource.Rewriter, ErrorLevel.Error, f.Tok, s));
++
++    // Default behavior is reveal all dependencies
++    int autoRevealDepth = int.MaxValue;
++
++    if (autoRevealDeps) {
++      if (autoRevealDepsVal is false) {
++        autoRevealDepth = 0;
++      } else if (autoRevealDepsVal is BigInteger i) {
++        autoRevealDepth = (int)i;
++      }
++    }
++
++    var currentClass = f.EnclosingClass;
++    List<RevealStmtWithDepth> addedReveals = new();
++
++    foreach (var func in GetEnumerator(f, currentClass, f.SubExpressions)) {
++      var revealStmt = BuildRevealStmt(func.Function, f.Tok, f.EnclosingClass.EnclosingModuleDefinition);
++
++      if (revealStmt is not null) {
++        addedReveals.Add(new RevealStmtWithDepth(revealStmt, func.Depth));
++      }
++    }
++
++    if (autoRevealDepth > 0) {
++      Expression reqExpr = new LiteralExpr(f.Tok, true);
++      reqExpr.Type = Type.Bool;
++
++      var bodyExpr = f.Body;
++
++      foreach (var revealStmt in addedReveals) {
++        if (revealStmt.Depth <= autoRevealDepth) {
++          bodyExpr = new StmtExpr(f.Tok, revealStmt.RevealStmt, bodyExpr) {
++            Type = bodyExpr.Type
++          };
++
++          reqExpr = new StmtExpr(reqExpr.tok, revealStmt.RevealStmt, reqExpr) {
++            Type = Type.Bool
++          };
++        } else {
++          break;
++        }
++      }
++
++      f.Body = bodyExpr;
++
++      if (f.Req.Any() || f.Ens.Any()) {
++        f.Req.Insert(0, new AttributedExpression(reqExpr));
++      }
++    }
++
++    if (addedReveals.Any()) {
++      reporter.Message(MessageSource.Rewriter, ErrorLevel.Info, null, f.tok,
++        GenerateMessage(addedReveals, autoRevealDepth));
++    }
++  }
++
++  private static string RenderRevealStmts(List<RevealStmtWithDepth> addedRevealStmtList, int depth = 1) {
++    Contract.Requires(addedRevealStmtList.Any());
++
++    var currentDepth = depth - 1;
++
++    string result = "";
++
++    foreach (var revealStmt in addedRevealStmtList.Where(stmt => stmt.Depth >= depth)) {
++      if (revealStmt.Depth > currentDepth) {
++        currentDepth = revealStmt.Depth;
++        var stmtCount = addedRevealStmtList.Count(stmt => stmt.Depth == currentDepth);
++        result += $"\n\n// depth {currentDepth}: {stmtCount} {(stmtCount == 1 ? "stmt" : "stmts")}\n";
++      }
++
++      result += $"{revealStmt.RevealStmt} ";
++
++
++    }
++    // Removing the initial `\n\n`
++    return result[2..];
++  }
++
++  private string GenerateMessage(List<RevealStmtWithDepth> addedReveals, int autoRevealDepth) {
++    var numInsertedReveals = addedReveals.Count(stmt => stmt.Depth <= autoRevealDepth);
++    var message = "";
++
++    message +=
++      $"Total {addedReveals.Count} function {(addedReveals.Count == 1 ? "dependency" : "dependencies")} found.";
++
++    message +=
++      $" {numInsertedReveals} reveal {(numInsertedReveals == 1 ? "statement" : "statements")} inserted implicitly.";
++
++    // if (numInsertedReveals < addedReveals.Count) {
++    //   message += $" Remaining:\n{RenderRevealStmts(addedReveals, 1 + autoRevealDepth)}";
++    // } else {
++    message += $" Total stmts:\n{RenderRevealStmts(addedReveals)}";
++    // }
++
++    return message;
++  }
++
++  private record RevealStmtWithDepth(RevealStmt RevealStmt, int Depth);
++
++  private record FunctionWithDepth(Function Function, int Depth);
++
++  private IEnumerable<FunctionWithDepth> GetEnumerator(ICallable m, TopLevelDecl currentClass, IEnumerable<Expression> subexpressions, ModuleDefinition rootModule = null) {
++    var origVertex = currentClass.EnclosingModuleDefinition.CallGraph.FindVertex(m);
++    var interModuleVertex = currentClass.EnclosingModuleDefinition.InterModuleCallGraph.FindVertex(m);
++
++    if (origVertex is null) {
++      yield break;
++    }  //vertex can be null if m is a Test method.
++
++    var visited = new HashSet<GraphTraversalVertex>();
++    var queue = new Queue<GraphTraversalVertex>();
++
++    var defaultRootModule = rootModule is null ? currentClass.EnclosingModuleDefinition : rootModule;
++
++    // The rootModule parameter is used in the case when GetEnumerator is called, not on a function from a class, but on subset type expressions.
++    // Here this function may be called with a callable that is in a different module than the original one.
++
++    foreach (var callable in origVertex.Successors) {
++      queue.Enqueue(new GraphTraversalVertex(callable, true, 1));
++    }
++
++    var typeList = ExprListToTypeList(subexpressions.ToList()).ToList();
++
++    if (m is Function f) {
++      typeList.Add(f.ResultType);
++    }
++
++    typeList.ForEach(newType => {
++      if (newType is Type { AsSubsetType: not null }) {
++        foreach (var subexpression in newType.AsSubsetType.Constraint.SubExpressions) {
++          if (subexpression is FunctionCallExpr funcExpr) {
++            var func = funcExpr.Function;
++
++            if (IsRevealable(defaultRootModule.AccessibleMembers, func)) {
++              var newVertex = func.EnclosingClass.EnclosingModuleDefinition.CallGraph.FindVertex(func);
++
++              if (newVertex is not null) {
++                queue.Enqueue(new GraphTraversalVertex(newVertex, false, 1));
++              }
++            }
++          }
++        }
++      }
++    });
++
++    if (interModuleVertex is not null) {
++      foreach (var callable in interModuleVertex.Successors) {
++
++        if (IsRevealable(defaultRootModule.AccessibleMembers, (Declaration)callable.N)) {
++
++          queue.Enqueue(new GraphTraversalVertex(callable, false, 1));
++        }
++      }
++    }
++
++    while (queue.Any()) {
++      var vertex = queue.Dequeue();
++      if (!visited.Contains(vertex)) {
++        visited.Add(vertex);
++
++        Graph<ICallable>.Vertex graphVertex;
++        Graph<ICallable>.Vertex interModuleGraphVertex;
++
++        if (vertex.Local) {
++          graphVertex = vertex.Vertex;
++
++        } else {
++          graphVertex = vertex.Vertex.N.EnclosingModule.CallGraph.FindVertex(vertex.Vertex.N);
++
++          if (graphVertex is null) {
++            continue;
++          }
++        }
++
++        interModuleGraphVertex = graphVertex.N.EnclosingModule.InterModuleCallGraph.FindVertex(graphVertex.N);
++
++        foreach (var vertex0 in graphVertex.Successors) {
++          if (IsRevealable(defaultRootModule.AccessibleMembers, (Declaration)vertex0.N)) {
++            var newGraphTraversalVertex =
++              new GraphTraversalVertex(vertex0, true, 1 + vertex.Depth);
++
++            if (!visited.Contains(newGraphTraversalVertex)) {
++              queue.Enqueue(newGraphTraversalVertex);
++            }
++          }
++        }
++
++        if (interModuleGraphVertex is not null) {
++          foreach (var vertex0 in interModuleGraphVertex.Successors) {
++            if (IsRevealable(defaultRootModule.AccessibleMembers, (Declaration)vertex0.N)) {
++              queue.Enqueue(new GraphTraversalVertex(vertex0, false, 1 + vertex.Depth));
++            }
++          }
++        }
++
++        var callable = graphVertex.N;
++
++        if (callable is Function func && func.IsMadeImplicitlyOpaque(Options)) {
++          yield return new FunctionWithDepth(func, vertex.Depth);
++        }
++      }
++    }
++  }
++
++  private static IEnumerable<Type> ExprListToTypeList(IEnumerable<Expression> exprList) {
++    if (exprList is null || !exprList.Any()) {
++      return new List<Type>();
++    }
++
++    var subExprTypeList = exprList.Select(expr => ExprListToTypeList(expr.SubExpressions));
++
++    var typeList = exprList.Select(expr => expr.Type);
++    var subExprTypeListConcat = subExprTypeList.SelectMany(x => x);
++
++    return typeList.Concat(subExprTypeListConcat);
++  }
++
++  private static RevealStmt BuildRevealStmt(Function func, IToken tok, ModuleDefinition rootModule) {
++    List<Type> args = new List<Type>();
++    foreach (var _ in func.EnclosingClass.TypeArgs) {
++      args.Add(new IntType());
++    }
++
++    ModuleDefinition.AccessibleMember accessibleMember = rootModule.AccessibleMembers[func];
++
++    var resolveExpr = ConstructExpressionFromPath(func, accessibleMember);
++
++    var callableClass = ((TopLevelDeclWithMembers)func.EnclosingClass);
++
++    var callableName = "reveal_" + func.Name;
++    var member = callableClass.Members.Find(decl => decl.Name == callableName);
++
++    Type.PushScope(callableClass.EnclosingModuleDefinition.VisibilityScope);
++    var receiver = new StaticReceiverExpr(tok, new UserDefinedType(tok, callableName, callableClass, callableClass.TypeArgs.ConvertAll(obj => (Type)Type.Int)), callableClass, true);
++    Type.PopScope(callableClass.EnclosingModuleDefinition.VisibilityScope);
++
++    if (member is null) {
++      return null;
++    }
++
++    callableName = ((ICallable)member).NameRelativeToModule;
++    var rr = new MemberSelectExpr(func.Tok, receiver, callableName);
++    rr.Type = new InferredTypeProxy();
++    rr.Member = member;
++    rr.TypeApplication_JustMember = new List<Type>();
++    rr.TypeApplication_AtEnclosingClass = args;
++
++    var call = new CallStmt(func.RangeToken, new List<Expression>(), rr, new List<ActualBinding>(),
++      func.Tok);
++    call.IsGhost = true;
++    call.Bindings.AcceptArgumentExpressionsAsExactParameterList(new List<Expression>());
++
++    resolveExpr.Type = new InferredTypeProxy();
++    ((ConcreteSyntaxExpression)resolveExpr).ResolvedExpression = rr;
++
++    List<Expression> expressionList = new List<Expression> {
++      new ApplySuffix(tok, null,
++        resolveExpr,
++        new List<ActualBinding>(), tok)
++    };
++
++    var revealStmt = new RevealStmt(func.RangeToken, expressionList);
++    revealStmt.ResolvedStatements.Add(call);
++    revealStmt.IsGhost = true;
++
++    return revealStmt;
++  }
++
++  private static Expression ConstructExpressionFromPath(Function func, ModuleDefinition.AccessibleMember accessibleMember) {
++
++    var topLevelDeclsList = accessibleMember.AccessPath;
++    var nameList = topLevelDeclsList.Where(decl => decl.Name != "_default").ToList();
++
++    nameList.Add(new NameSegment(func.tok, func.Name, new List<Type>()));
++
++    Expression nameSeed = nameList[0];
++    var resolveExpr = nameList.Skip(1)
++    .Aggregate(nameSeed, (acc, name) => new ExprDotName(func.tok, acc, name.Name, name.OptTypeArguments));
++
++    return resolveExpr;
++  }
++
++  private static bool IsRevealable(Dictionary<Declaration, ModuleDefinition.AccessibleMember> accessibleMembers,
++    Declaration decl) {
++    if (accessibleMembers.TryGetValue(decl, out var member)) {
++      return member.IsRevealed;
++    }
++
++    return false;
++  }
++}
+\ No newline at end of file
+diff --git a/Source/DafnyCore/Rewriters/OpaqueMemberRewriter.cs b/Source/DafnyCore/Rewriters/OpaqueMemberRewriter.cs
+index d1e65b20f36..aa4784ede10 100644
+--- a/Source/DafnyCore/Rewriters/OpaqueMemberRewriter.cs
++++ b/Source/DafnyCore/Rewriters/OpaqueMemberRewriter.cs
+@@ -80,7 +80,8 @@ protected void ProcessOpaqueClassMembers(TopLevelDeclWithMembers c) {
+     Contract.Requires(c != null);
+     var newDecls = new List<MemberDecl>();
+     foreach (var member in c.Members.Where(member => member is Function or ConstantField)) {
+-      if (!Attributes.Contains(member.Attributes, "opaque") && !member.IsOpaque) {
++      if (!Attributes.Contains(member.Attributes, "opaque") && !member.IsOpaque &&
++          (member is not Function || (member is Function func && !func.IsMadeImplicitlyOpaque(Options)))) {
+         // Nothing to do
+       } else if (member is Function { Body: null }) {
+         // Nothing to do
+diff --git a/Source/DafnyCore/Verifier/Translator.ClassMembers.cs b/Source/DafnyCore/Verifier/Translator.ClassMembers.cs
+index 81f200b828b..6fc67b3ea84 100644
+--- a/Source/DafnyCore/Verifier/Translator.ClassMembers.cs
++++ b/Source/DafnyCore/Verifier/Translator.ClassMembers.cs
+@@ -1073,13 +1073,13 @@ private Boogie.Axiom FunctionOverrideAxiom(Function f, Function overridingFuncti
+         layer = new Boogie.IdentifierExpr(f.tok, "$LZ", predef.LayerType); // $LZ
+       }
+ 
+-      if (f.IsOpaque) {
+-        Contract.Assert(overridingFunction.IsOpaque);
++      if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
++        Contract.Assert(overridingFunction.IsOpaque || options.Get(CommonOptionBag.DefaultFunctionOpacity) == CommonOptionBag.DefaultFunctionOpacityOptions.Opaque || options.Get(CommonOptionBag.DefaultFunctionOpacity) == CommonOptionBag.DefaultFunctionOpacityOptions.AutoRevealDependencies);
+         var revealVar = new Boogie.BoundVariable(f.tok, new Boogie.TypedIdent(f.tok, "reveal", Boogie.Type.Bool));
+         forallFormals.Add(revealVar);
+         reveal = new Boogie.IdentifierExpr(f.tok, revealVar);
+         argsJF.Add(reveal);
+-      } else if (overridingFunction.IsOpaque) {
++      } else if (overridingFunction.IsOpaque || overridingFunction.IsMadeImplicitlyOpaque(options)) {
+         // We can't use a bound variable $fuel, because then one of the triggers won't be mentioning this $fuel.
+         // Instead, we do the next best thing: use the literal false.
+         reveal = new Boogie.LiteralExpr(f.tok, false);
+diff --git a/Source/DafnyCore/Verifier/Translator.ExpressionTranslator.cs b/Source/DafnyCore/Verifier/Translator.ExpressionTranslator.cs
+index bff021ebe47..453eadd36a6 100644
+--- a/Source/DafnyCore/Verifier/Translator.ExpressionTranslator.cs
++++ b/Source/DafnyCore/Verifier/Translator.ExpressionTranslator.cs
+@@ -478,7 +478,7 @@ public Boogie.Expr TrExpr(Expression expr) {
+                   if (fn.IsFuelAware()) {
+                     args.Add(this.layerInterCluster.GetFunctionFuel(fn));
+                   }
+-                  if (fn.IsOpaque) {
++                  if (fn.IsOpaque || fn.IsMadeImplicitlyOpaque(options)) {
+                     args.Add(translator.GetRevealConstant(fn));
+                   }
+                   if (fn is TwoStateFunction) {
+@@ -656,7 +656,7 @@ public Boogie.Expr TrExpr(Expression expr) {
+                   layerArgument = null;
+                 }
+ 
+-                if (e.Function.IsOpaque) {
++                if (e.Function.IsOpaque || e.Function.IsMadeImplicitlyOpaque(options)) {
+                   revealArgument = translator.GetRevealConstant(e.Function);
+                 } else {
+                   revealArgument = null;
+@@ -670,7 +670,7 @@ public Boogie.Expr TrExpr(Expression expr) {
+                 result = translator.CondApplyUnbox(GetToken(e), result, e.Function.ResultType, e.Type);
+ 
+                 bool callIsLit = argsAreLit
+-                                 && Translator.FunctionBodyIsAvailable(e.Function, translator.currentModule, translator.currentScope, true)
++                                 && translator.FunctionBodyIsAvailable(e.Function, translator.currentModule, translator.currentScope, true)
+                                  && !e.Function.Reads.Any(); // Function could depend on external values
+                 if (callIsLit) {
+                   result = MaybeLit(result, ty);
+diff --git a/Source/DafnyCore/Verifier/Translator.cs b/Source/DafnyCore/Verifier/Translator.cs
+index 86edcc4ed16..c86c444987d 100644
+--- a/Source/DafnyCore/Verifier/Translator.cs
++++ b/Source/DafnyCore/Verifier/Translator.cs
+@@ -1075,7 +1075,7 @@ private void ComputeFunctionFuel() {
+                   this.functionFuel.Add(new FuelConstant(f, baseFuel_expr, startFuel_expr, startFuelAssert_expr));
+                 }
+ 
+-                if (f.IsOpaque) {
++                if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+                   CreateRevealableConstant(f);
+                 }
+               }
+@@ -1568,14 +1568,18 @@ public Bpl.Expr GetArrayIndexFieldName(IToken tok, List<Bpl.Expr> indices) {
+     ///   - "f" has a body
+     ///   - "f" is not opaque
+     /// </summary>
+-    static bool FunctionBodyIsAvailable(Function f, ModuleDefinition context, VisibilityScope scope, bool revealProtectedBody) {
++    bool FunctionBodyIsAvailable(Function f, ModuleDefinition context, VisibilityScope scope, bool revealProtectedBody) {
+       Contract.Requires(f != null);
+       Contract.Requires(context != null);
+       return f.Body != null && !IsOpaque(f) && f.IsRevealedInScope(scope);
+     }
+-    static bool IsOpaque(MemberDecl f) {
++    bool IsOpaque(MemberDecl f) {
+       Contract.Requires(f != null);
+-      return Attributes.Contains(f.Attributes, "opaque") || f.IsOpaque;
++      if (f is Function f1) {
++        return Attributes.Contains(f.Attributes, "opaque") || f.IsOpaque || f1.IsMadeImplicitlyOpaque(options);
++      } else {
++        return Attributes.Contains(f.Attributes, "opaque") || f.IsOpaque;
++      }
+     }
+     static bool IsOpaqueRevealLemma(Method m) {
+       Contract.Requires(m != null);
+@@ -2111,7 +2115,7 @@ void AddFunctionConsequenceAxiom(Boogie.Function boogieFunction, Function f, Lis
+       }
+ 
+       Bpl.BoundVariable reveal;
+-      if (f.IsOpaque) {
++      if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+         reveal = new Bpl.BoundVariable(f.tok, new Bpl.TypedIdent(f.tok, "$reveal", Boogie.Type.Bool));
+         formals.Add(reveal);
+       } else {
+@@ -2428,7 +2432,7 @@ private Axiom GetFunctionAxiom(Function f, Expression body, List<Formal> lits) {
+         layer = null;
+       }
+ 
+-      if (f.IsOpaque) {
++      if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+         reveal = new Bpl.BoundVariable(f.tok, new Bpl.TypedIdent(f.tok, "$reveal", Boogie.Type.Bool));
+         //funcFormals.Add(reveal);
+         //reqFuncArguments.Add(new Bpl.IdentifierExpr(f.tok, reveal));
+@@ -2881,7 +2885,7 @@ void AddFuelSuccSynonymAxiom(Function f, bool forHandle = false) {
+       var s = new Bpl.IdentifierExpr(f.tok, bv);
+       args1.Add(FunctionCall(f.tok, BuiltinFunction.LayerSucc, null, s));
+       args0.Add(s);
+-      if (f.IsOpaque) {
++      if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+         var bvReveal = new Bpl.BoundVariable(f.tok, new Bpl.TypedIdent(f.tok, "$reveal", Boogie.Type.Bool));
+         formals.Add(bvReveal);
+         var sReveal = new Bpl.IdentifierExpr(f.tok, bvReveal);
+@@ -2952,7 +2956,7 @@ void AddFuelZeroSynonymAxiom(Function f) {
+       args2.Add(FunctionCall(f.tok, BuiltinFunction.AsFuelBottom, null, s));
+       args1.Add(s);
+       args0.Add(new Bpl.IdentifierExpr(f.tok, "$LZ", predef.LayerType)); // $LZ
+-      if (f.IsOpaque) {
++      if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+         var bvReveal = new Bpl.BoundVariable(f.tok, new Bpl.TypedIdent(f.tok, "$reveal", Boogie.Type.Bool));
+         formals.Add(bvReveal);
+         var sReveal = new Bpl.IdentifierExpr(f.tok, bvReveal);
+@@ -3622,7 +3626,7 @@ private void AddFunctionOverrideEnsChk(Function f, BoogieStmtListBuilder builder
+           argsC.Add(etran.layerInterCluster.GetFunctionFuel(f));
+         }
+ 
+-        if (f.IsOpaque) {
++        if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+           argsC.Add(GetRevealConstant(f));
+         }
+ 
+@@ -4030,7 +4034,7 @@ void AddFrameAxiom(Function f) {
+       Bpl.BoundVariable prevHVar = null;
+       Bpl.Expr reveal = null;
+       Bpl.BoundVariable revealVar = null;
+-      if (f.IsOpaque) {
++      if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+         revealVar = BplBoundVar("$reveal", Bpl.Type.Bool, out reveal);
+       }
+       if (f is TwoStateFunction) {
+@@ -4410,7 +4414,7 @@ void AddWellformednessCheck(Function f) {
+           args.Add(etran.layerInterCluster.GetFunctionFuel(f));
+         }
+ 
+-        if (f.IsOpaque) {
++        if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+           args.Add(GetRevealConstant(f));
+         }
+         if (f is TwoStateFunction) {
+@@ -4453,7 +4457,7 @@ void AddWellformednessCheck(Function f) {
+           args.Add(etran.layerInterCluster.GetFunctionFuel(f));
+         }
+ 
+-        if (f.IsOpaque) {
++        if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+           args.Add(GetRevealConstant(f));
+         }
+         if (f is TwoStateFunction) {
+@@ -5798,7 +5802,7 @@ public string FunctionHandle(Function f) {
+           formals.Add(BplFormalVar("$fuel", predef.LayerType, true));
+           AddFuelSuccSynonymAxiom(f, true);
+         }
+-        if (f.IsOpaque) {
++        if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+           vars.Add(BplBoundVar("$reveal", Boogie.Type.Bool, out var reveal));
+           args.Add(reveal);
+           formals.Add(BplFormalVar("$reveal", Boogie.Type.Bool, true));
+@@ -6792,7 +6796,7 @@ Bpl.Function GetOrCreateFunction(Function f) {
+           formals.Add(new Bpl.Formal(f.tok, new Bpl.TypedIdent(f.tok, "$ly", predef.LayerType), true));
+         }
+ 
+-        if (f.IsOpaque) {
++        if (f.IsOpaque || f.IsMadeImplicitlyOpaque(options)) {
+           formals.Add(new Bpl.Formal(f.tok, new Bpl.TypedIdent(f.tok, "$reveal", Boogie.Type.Bool), true));
+         }
+         if (f is TwoStateFunction) {
+diff --git a/Test/autoRevealDependencies/ast.dfy b/Test/autoRevealDependencies/ast.dfy
+new file mode 100644
+index 00000000000..f292426935e
+--- /dev/null
++++ b/Test/autoRevealDependencies/ast.dfy
+@@ -0,0 +1,129 @@
++// RUN: %baredafny verify %args --default-function-opacity autoRevealDependencies "%s" > "%t"
++// RUN: %diff "%s.expect" "%t"
++
++module Utils {
++  function Max(x: int, y: int): int
++  {
++    if x > y then x else y
++  }
++
++  function {:opaque} MaxF<T(!new)>(f: T ~> int, ts: seq<T>, default: int) : (m: int)
++    reads f.reads
++    requires forall t | t in ts :: f.requires(t)
++    requires forall t | t in ts :: default <= f(t)
++    ensures if ts == [] then m == default else exists t | t in ts :: f(t) == m
++    ensures forall t | t in ts :: f(t) <= m
++    ensures default <= m
++  {
++    if ts == [] then default
++    else
++      Max(f(ts[0]), MaxF(f, ts[1..], default))
++  }
++
++  datatype Result<T> = | Success(value: T) | Failure
++  {
++    predicate IsFailure() {
++      Failure?
++    }
++
++    function PropagateFailure<U>(): Result<U>
++      requires Failure?
++    {
++      Failure
++    }
++
++    function Extract(): T
++      requires Success?
++    {
++      value
++    }
++  }
++
++  datatype Option<T> = Some(value: T) | None
++}
++
++module AST {
++  import opened Utils
++
++  datatype BinOp =
++    | Add
++    | Sub
++    | Mul
++  
++  datatype Expr_Raw =
++    | Var(name: string)
++    | Literal(n: int)
++    | Bind(bvars: seq<string>, bvals: seq<Expr_Raw>, body: Expr_Raw)
++    | Assign(avars: seq<string>, avals: seq<Expr_Raw>)
++    | If(cond: Expr_Raw, thn: Expr_Raw, els: Expr_Raw)
++    | Op(op: BinOp, oe1: Expr_Raw, oe2: Expr_Raw)
++    | Seq(es: seq<Expr_Raw>)
++  {
++    function Depth() : nat
++    {
++      1 + match this {
++        case Var(_) =>
++          0
++        case Literal(lit) =>
++          0
++        case Bind(bvars, bvals, body) =>
++          var m := MaxF(var f := (e: Expr_Raw) requires e in bvals => e.Depth(); f, bvals, 0);
++          Max(m, body.Depth())
++        case Assign(avars, avals) =>
++          MaxF(var f := (e: Expr_Raw) requires e in avals => e.Depth(); f, avals, 0)
++        case If(cond, thn, els) =>
++          Max(cond.Depth(), Max(thn.Depth(), els.Depth()))
++        case Op(op, e1, e2) =>
++          Max(e1.Depth(), e2.Depth())
++        case Seq(es: seq<Expr_Raw>) =>
++          MaxF(var f := (e: Expr_Raw) requires e in es => e.Depth(); f, es, 0)
++      }
++    }
++
++    static predicate All(e: Expr_Raw, p: (Expr_Raw) -> bool)
++    {
++      p(e) &&
++      (match e
++         case Var(name) => true
++         case Literal(n) => true
++         case Bind(bvars, bvals, body) =>
++          && (forall e | e in bvals :: e.All(e, p))
++          && All(body, p)
++         case Assign(avars, avals) =>
++          && forall e | e in avals :: e.All(e, p)
++         case If(cond, thn, els) =>
++          All(cond, p) && All(thn, p) && All(els, p)
++         case Op(op, oe1, oe2) =>
++          All(oe1, p) && All(oe2, p)
++         case Seq(es) =>
++          && forall e | e in es :: e.All(e, p)
++      )
++    }
++
++    static predicate All_Es(es: seq<Expr_Raw>, p: (Expr_Raw) -> bool)
++      // Rem.: we pay attention of not making ``All_Es`` and ``All`` mutually
++      // recursive, otherwise it causes problems in the proofs.
++    {
++      forall e | e in es :: e.All(e, p)
++    }
++
++    static ghost predicate WellFormed_Single(e: Expr_Raw)
++    {
++      match e
++        case Var(name) => true
++        case Literal(n) => true
++        case Bind(bvars, bvals, body) => |bvars| == |bvals|
++        case Assign(avars, avals) => |avars| == |avals|
++        case If(cond, thn, els) => true
++        case Op(op, oe1, oe2) => true
++        case Seq(es) => true
++    }
++
++    ghost predicate WellFormed()
++    {
++      All(this, WellFormed_Single)
++    }
++  }
++
++  type Expr = e:Expr_Raw | e.WellFormed() witness Var("x")
++}
+diff --git a/Test/autoRevealDependencies/ast.dfy.expect b/Test/autoRevealDependencies/ast.dfy.expect
+new file mode 100644
+index 00000000000..851aaf58286
+--- /dev/null
++++ b/Test/autoRevealDependencies/ast.dfy.expect
+@@ -0,0 +1,2 @@
++
++Dafny program verifier finished with 7 verified, 0 errors
+diff --git a/Test/autoRevealDependencies/complicated.dfy b/Test/autoRevealDependencies/complicated.dfy
+new file mode 100644
+index 00000000000..fd0c784cc0c
+--- /dev/null
++++ b/Test/autoRevealDependencies/complicated.dfy
+@@ -0,0 +1,71 @@
++// RUN: %baredafny verify %args --default-function-opacity autoRevealDependencies "%s" > "%t"
++// RUN: %diff "%s.expect" "%t"
++
++predicate P(z: int, i: int, j: int, k: int) 
++
++ghost predicate ComplexPredicate3(offset: int, j: int, i: int)
++{
++  && (forall k :: P(1+offset, i, j, k) || P(0, i, j, k))
++  && (forall k :: P(2+offset, i, j, k) || P(1, i, j, k))
++  && (forall k :: P(3+offset, i, j, k) || P(2, i, j, k))
++  && (forall k :: P(4+offset, i, j, k) || P(3, i, j, k))
++  && (forall k :: P(5+offset, i, j, k) || P(4, i, j, k))
++  && (forall k :: P(6+offset, i, j, k) || P(5, i, j, k))
++  && (forall k :: P(7+offset, i, j, k) || P(6, i, j, k))
++  && (forall k :: P(8+offset, i, j, k) || P(7, i, j, k))
++  && (forall k :: P(9+offset, i, j, k) || P(8, i, j, k))
++  && (forall k :: P(0+offset, i, j, k) || P(9, i, j, k))
++}
++
++ghost predicate ComplexPredicate2(offset: int, i: int)
++{
++  && ComplexPredicate3(offset, i, 0)
++  && ComplexPredicate3(offset, i, 1)
++  && ComplexPredicate3(offset, i, 2)
++  && ComplexPredicate3(offset, i, 3)
++  && ComplexPredicate3(offset, i, 4)
++  && ComplexPredicate3(offset, i, 5)
++  && ComplexPredicate3(offset, i, 6)
++  && ComplexPredicate3(offset, i, 7)
++  && ComplexPredicate3(offset, i, 8)
++  && ComplexPredicate3(offset, i, 9)
++}
++
++ghost predicate ComplexPredicate1(offset: int)
++{
++  && ComplexPredicate2(offset, 0)
++  && ComplexPredicate2(offset, 1)
++  && ComplexPredicate2(offset, 2)
++  && ComplexPredicate2(offset, 3)
++  && ComplexPredicate2(offset, 4)
++  && ComplexPredicate2(offset, 5)
++  && ComplexPredicate2(offset, 6)
++  && ComplexPredicate2(offset, 7)
++  && ComplexPredicate2(offset, 8)
++  && ComplexPredicate2(offset, 9)
++}
++
++ghost predicate ComplexPredicate0()
++{
++  && ComplexPredicate1(0)
++  && ComplexPredicate1(1)
++  && ComplexPredicate1(2)
++  && ComplexPredicate1(3)
++  && ComplexPredicate1(4)
++  && ComplexPredicate1(5)
++  && ComplexPredicate1(6)
++  && ComplexPredicate1(7)
++  && ComplexPredicate1(8)
++  && ComplexPredicate1(9)
++}
++
++lemma {:autoRevealDependencies 1} StressForDafny()
++  requires ComplexPredicate0()
++  ensures ComplexPredicate1(0) 
++  && ComplexPredicate1(1)
++  && ComplexPredicate1(2)
++  && ComplexPredicate1(3)
++  && ComplexPredicate1(4)
++  && ComplexPredicate1(5)
++{
++}
+\ No newline at end of file
+diff --git a/Test/autoRevealDependencies/complicated.dfy.expect b/Test/autoRevealDependencies/complicated.dfy.expect
+new file mode 100644
+index 00000000000..e4e323ccb56
+--- /dev/null
++++ b/Test/autoRevealDependencies/complicated.dfy.expect
+@@ -0,0 +1,2 @@
++
++Dafny program verifier finished with 5 verified, 0 errors
+diff --git a/Test/autoRevealDependencies/dfyconfig.toml b/Test/autoRevealDependencies/dfyconfig.toml
+new file mode 100644
+index 00000000000..8d1447890b0
+--- /dev/null
++++ b/Test/autoRevealDependencies/dfyconfig.toml
+@@ -0,0 +1,2 @@
++[options]
++default-function-opacity = autoRevealDependencies
+\ No newline at end of file
+diff --git a/Test/autoRevealDependencies/func-depth-fail.dfy b/Test/autoRevealDependencies/func-depth-fail.dfy
+new file mode 100644
+index 00000000000..0e0cd426a4c
+--- /dev/null
++++ b/Test/autoRevealDependencies/func-depth-fail.dfy
+@@ -0,0 +1,13 @@
++// RUN: %exits-with 4 %baredafny verify %args --default-function-opacity autoRevealDependencies "%s" > "%t"
++// RUN: %diff "%s.expect" "%t"
++
++function f() : bool { true }
++function g() : bool { f() }
++function h() : bool { g() }
++function i() : bool { h() }
++
++function {:autoRevealDependencies 3} p() : (r: bool)
++  ensures r
++{ 
++  i() 
++}
+diff --git a/Test/autoRevealDependencies/func-depth-fail.dfy.expect b/Test/autoRevealDependencies/func-depth-fail.dfy.expect
+new file mode 100644
+index 00000000000..49a66e17ae7
+--- /dev/null
++++ b/Test/autoRevealDependencies/func-depth-fail.dfy.expect
+@@ -0,0 +1,4 @@
++func-depth-fail.dfy(9,37): Error: a postcondition could not be proved on this return path
++func-depth-fail.dfy(10,10): Related location: this is the postcondition that could not be proved
++
++Dafny program verifier finished with 3 verified, 1 error
+diff --git a/Test/autoRevealDependencies/func-depth-succ.dfy b/Test/autoRevealDependencies/func-depth-succ.dfy
+new file mode 100644
+index 00000000000..af8049d38d5
+--- /dev/null
++++ b/Test/autoRevealDependencies/func-depth-succ.dfy
+@@ -0,0 +1,13 @@
++// RUN: %baredafny verify %args --default-function-opacity autoRevealDependencies "%s" > "%t"
++// RUN: %diff "%s.expect" "%t"
++
++function f() : bool { true }
++function g() : bool { f() }
++function h() : bool { g() }
++function i() : bool { h() }
++
++function {:autoRevealDependencies 4} p() : (r: bool)
++  ensures r
++{ 
++  i() 
++}
+diff --git a/Test/autoRevealDependencies/func-depth-succ.dfy.expect b/Test/autoRevealDependencies/func-depth-succ.dfy.expect
+new file mode 100644
+index 00000000000..ba00363fc08
+--- /dev/null
++++ b/Test/autoRevealDependencies/func-depth-succ.dfy.expect
+@@ -0,0 +1,2 @@
++
++Dafny program verifier finished with 4 verified, 0 errors
+diff --git a/Test/autoRevealDependencies/power.dfy b/Test/autoRevealDependencies/power.dfy
+new file mode 100644
+index 00000000000..6d64eefa5e4
+--- /dev/null
++++ b/Test/autoRevealDependencies/power.dfy
+@@ -0,0 +1,13 @@
++// RUN: %exits-with 4 %baredafny verify %args --default-function-opacity autoRevealDependencies "%s" > "%t"
++// RUN: %diff "%s.expect" "%t"
++
++function power(b: int, n: nat): int
++{
++  if (n==0) then 1 else b*power(b, n-1)
++}
++
++method test_power()
++  ensures power(power(2, 2), 2)==16
++{
++  //assert power(8, 5) == 32768;
++} 
+\ No newline at end of file
+diff --git a/Test/autoRevealDependencies/power.dfy.expect b/Test/autoRevealDependencies/power.dfy.expect
+new file mode 100644
+index 00000000000..12cf54363a8
+--- /dev/null
++++ b/Test/autoRevealDependencies/power.dfy.expect
+@@ -0,0 +1,4 @@
++power.dfy(11,0): Error: a postcondition could not be proved on this return path
++power.dfy(10,31): Related location: this is the postcondition that could not be proved
++
++Dafny program verifier finished with 2 verified, 1 error
+diff --git a/Test/autoRevealDependencies/subset-types.dfy b/Test/autoRevealDependencies/subset-types.dfy
+new file mode 100644
+index 00000000000..f04273432fc
+--- /dev/null
++++ b/Test/autoRevealDependencies/subset-types.dfy
+@@ -0,0 +1,29 @@
++// RUN: %baredafny verify %args --default-function-opacity autoRevealDependencies "%s" > "%t"
++// RUN: %diff "%s.expect" "%t"
++
++module M {
++  function one() : (r:int) {
++  
++    1
++  }
++
++  datatype Test = | Int(i:int)
++  {
++    predicate Nat() {
++      match this
++        case Int(i) => i >= 0
++    }
++  }
++
++  type Test_Nat = e:Test | e.Nat() witness Int(0)
++}
++
++module N {
++  import opened M
++
++  function two() : (r: Test_Nat)
++    ensures r.i == 2 
++  {
++    Int( Int(one() + one()).i )
++  }
++}
+\ No newline at end of file
+diff --git a/Test/autoRevealDependencies/subset-types.dfy.expect b/Test/autoRevealDependencies/subset-types.dfy.expect
+new file mode 100644
+index 00000000000..ebe2328e072
+--- /dev/null
++++ b/Test/autoRevealDependencies/subset-types.dfy.expect
+@@ -0,0 +1,2 @@
++
++Dafny program verifier finished with 2 verified, 0 errors
+diff --git a/Test/autoRevealDependencies/tree-map-simple.dfy b/Test/autoRevealDependencies/tree-map-simple.dfy
+new file mode 100644
+index 00000000000..0773bb5a7cc
+--- /dev/null
++++ b/Test/autoRevealDependencies/tree-map-simple.dfy
+@@ -0,0 +1,94 @@
++// RUN: %baredafny verify %args --default-function-opacity autoRevealDependencies "%s" > "%t"
++// RUN: %diff "%s.expect" "%t"
++
++method Main() {
++  TestY();
++  TestZ();
++}
++
++datatype List<A> = Nil | Cons(head: A, tail: List<A>)
++
++datatype Tree<A> = Branch(val: A, trees: List<Tree<A>>)
++
++ghost function ListData(xs: List): set
++  ensures forall x :: x in ListData(xs) ==> x < xs
++{
++  match xs
++  case Nil => {}
++  case Cons(x,xs) => {x} + ListData(xs)
++}
++
++ghost function {:transparent} TreeData(t0: Tree): set
++  ensures forall t :: t in TreeData(t0) ==> t < t0
++{
++  var Branch(x, ts) := t0;
++  {x} + set t, y | t in ListData(ts) && y in TreeData(t) :: y
++}
++
++// ---------- Partial functions ----------
++
++ghost predicate {:transparent} PreY<A,B>(f: A --> B, s: set<A>) {
++  forall x :: x in s ==> f.requires(x)
++}
++
++function MapY<A,B>(xs: List<A>, f: A --> B): List<B>
++  requires PreY(f, ListData(xs))
++  decreases xs
++{
++  match xs
++  case Nil => Nil
++  case Cons(x, xs) => Cons(f(x), MapY(xs, f))
++}
++
++function TreeMapY<A,B>(t0: Tree<A>, f: A --> B): Tree<B>
++  requires PreY(f, TreeData(t0))
++  decreases t0
++{
++  var Branch(x, ts) := t0;
++  Branch(f(x), MapY(ts, t requires t in ListData(ts) && PreY(f, TreeData(t)) => TreeMapY(t, f)))
++}
++
++method TestY() {
++  var f := x requires x != 0 => 100 / x;
++  var t := TreeMapY(Branch(1, Cons(Branch(2, Nil), Nil)), f);
++  assert t == Branch(100, Cons(Branch(50, Nil), Nil));  // proved via Lit axioms
++  print t, "\n";
++}
++
++// ---------- Read-effect functions ----------
++
++ghost predicate PreZ<A,B>(f: A ~> B, s: set<A>)
++  reads set x, y | x in s && y in f.reads(x) :: y
++{
++  forall x :: x in s ==> f.requires(x)
++}
++
++function MapZ<A,B>(xs: List<A>, f: A ~> B): List<B>
++  requires PreZ(f, ListData(xs))
++  reads PreZ.reads(f, ListData(xs))
++  decreases xs
++{
++  match xs
++  case Nil => Nil
++  case Cons(x, xs) => Cons(f(x), MapZ(xs, f))
++}
++
++function TreeMapZ<A,B>(t0: Tree<A>, f: A ~> B): Tree<B>
++  requires PreZ(f, TreeData(t0))
++  reads PreZ.reads(f, TreeData(t0))
++  decreases t0
++{
++  var Branch(x, ts) := t0;
++  var g := t requires t in ListData(ts) && PreZ(f, TreeData(t))
++            reads set x, y | x in TreeData(t) && y in f.reads(x) :: y
++           => TreeMapZ(t, f);
++  Branch(f(x), MapZ(ts, g))
++}
++
++method TestZ() {
++  var f := x requires x != 0 => 100 / x;
++  var t := TreeMapZ(Branch(1, Cons(Branch(2, Nil), Nil)), f);
++  // Functions with reads clauses don't get Lit axioms, so we can't prove the same
++  // assertion as we did in TestY.
++  print t, "\n";
++}
+diff --git a/Test/autoRevealDependencies/tree-map-simple.dfy.expect b/Test/autoRevealDependencies/tree-map-simple.dfy.expect
+new file mode 100644
+index 00000000000..ccc01c35f48
+--- /dev/null
++++ b/Test/autoRevealDependencies/tree-map-simple.dfy.expect
+@@ -0,0 +1,2 @@
++
++Dafny program verifier finished with 11 verified, 0 errors
+diff --git a/Test/autoRevealDependencies/typecasting.dfy b/Test/autoRevealDependencies/typecasting.dfy
+new file mode 100644
+index 00000000000..f04273432fc
+--- /dev/null
++++ b/Test/autoRevealDependencies/typecasting.dfy
+@@ -0,0 +1,29 @@
++// RUN: %baredafny verify %args --default-function-opacity autoRevealDependencies "%s" > "%t"
++// RUN: %diff "%s.expect" "%t"
++
++module M {
++  function one() : (r:int) {
++  
++    1
++  }
++
++  datatype Test = | Int(i:int)
++  {
++    predicate Nat() {
++      match this
++        case Int(i) => i >= 0
++    }
++  }
++
++  type Test_Nat = e:Test | e.Nat() witness Int(0)
++}
++
++module N {
++  import opened M
++
++  function two() : (r: Test_Nat)
++    ensures r.i == 2 
++  {
++    Int( Int(one() + one()).i )
++  }
++}
+\ No newline at end of file
+diff --git a/Test/autoRevealDependencies/typecasting.dfy.expect b/Test/autoRevealDependencies/typecasting.dfy.expect
+new file mode 100644
+index 00000000000..ebe2328e072
+--- /dev/null
++++ b/Test/autoRevealDependencies/typecasting.dfy.expect
+@@ -0,0 +1,2 @@
++
++Dafny program verifier finished with 2 verified, 0 errors
+diff --git a/docs/DafnyRef/Attributes.md b/docs/DafnyRef/Attributes.md
+index fdf61f14462..5868636208e 100644
+--- a/docs/DafnyRef/Attributes.md
++++ b/docs/DafnyRef/Attributes.md
+@@ -176,7 +176,6 @@ For more detail on the use of `{:extern}`, see the corresponding [section](#sec-
+ ## 11.2. Attributes on functions and methods
+ 
+ ### 11.2.1. `{:abstemious}`
+-
+ The `{:abstemious}` attribute is appropriate for functions on codatatypes.
+ If appropriate to a function, the attribute can aid in proofs that the function is _productive_.
+ See [the section on abstemious functions](#sec-abstemious) for more description.
+@@ -218,7 +217,10 @@ function g(y:int, b:bool) : bool
+ }
+ ```
+ 
+-### 11.2.3. `{:axiom}` {#sec-axiom}
++### 11.2.3. `{:autoRevealDependencies k}` {#sec-autorevealdependencies}
++When setting `--default-function-opacity` to `autoRevealDependencies`, the `{:autoRevealDependencies k}` attribute can be set on methods and functions to make sure that only function dependencies of depth `k` in the call-graph or less are revealed automatically. In particular, `{:autoRevealDependencies 0}` makes sure that no dependencies are inserted automatically.
++
++### 11.2.4. `{:axiom}` {#sec-axiom}
+ The `{:axiom}` attribute may be placed on a function or method.
+ It means that the post-condition may be assumed to be true
+ without proof. In that case also the body of the function or
+@@ -230,7 +232,7 @@ To prevent Dafny from running all these checks, one would use [`{:verify false}`
+ 
+ The compiler will still emit code for an [`{:axiom}`](#sec-axiom), if it is a [`function`, a `method` or a `function by method`](#sec-function-declarations) with a body.
+ 
+-### 11.2.4. `{:compile}`
++### 11.2.5. `{:compile}`
+ The `{:compile}` attribute takes a boolean argument. It may be applied to
+ any top-level declaration. If that argument is false, then that declaration
+ will not be compiled at all.
+@@ -238,10 +240,10 @@ The difference with [`{:extern}`](#sec-extern) is that [`{:extern}`](#sec-extern
+ will still emit declaration code if necessary,
+ whereas `{:compile false}` will just ignore the declaration for compilation purposes.
+ 
+-### 11.2.5. `{:extern <name>}` {#sec-extern-method}
++### 11.2.6. `{:extern <name>}` {#sec-extern-method}
+ See [`{:extern <name>}`](#sec-extern).
+ 
+-### 11.2.6. `{:fuel X}` {#sec-fuel}
++### 11.2.7. `{:fuel X}` {#sec-fuel}
+ The fuel attribute is used to specify how much "fuel" a function should have,
+ i.e., how many times the verifier is permitted to unfold its definition.  The
+ `{:fuel}` annotation can be added to the function itself, in which
+@@ -264,11 +266,11 @@ fewer assert statements), but it may also increase verification time,
+ so use it with care.  Setting the fuel to 0,0 is similar to making the
+ definition opaque, except when used with all literal arguments.
+ 
+-### 11.2.7. `{:id <string>}`
++### 11.2.8. `{:id <string>}`
+ Assign a custom unique ID to a function or a method to be used for verification
+ result caching.
+ 
+-### 11.2.8. `{:induction}` {#sec-induction}
++### 11.2.9. `{:induction}` {#sec-induction}
+ The `{:induction}` attribute controls the application of
+ proof by induction to two contexts. Given a list of
+ variables on which induction might be applied, the
+@@ -318,7 +320,7 @@ lemma Correspondence()
+ }
+ ```
+ 
+-### 11.2.9. `{:only}` {#sec-only-functions-methods}
++### 11.2.10. `{:only}` {#sec-only-functions-methods}
+ 
+ `method {:only} X() {}` or `function {:only} X() {}`  temporarily disables the verification of all other non-`{:only}` members, e.g. other functions and methods, in the same file, even if they contain [assertions with `{:only}`](#sec-only).
+ 
+@@ -343,16 +345,6 @@ method TestUnverified() {
+ 
+ `{:only}` can help focusing on a particular member, for example a lemma or a function, as it simply disables the verification of all other lemmas, methods and functions in the same file. It's equivalent to adding [`{:verify false}`](#sec-verify) to all other declarations simulatenously on the same file. Since it's meant to be a temporary construct, it always emits a warning.
+ 
+-### 11.2.10. `{:opaque}` {#sec-opaque}
+-
+-_This attribute is replaced by the keyword `opaque`; the attribute is deprecated._
+-
+-Ordinarily, the body of a function is transparent to its users, but
+-sometimes it is useful to hide it. If a function `foo` or `bar` is given the
+-`{:opaque}` attribute, then Dafny hides the body of the function,
+-so that it can only be seen within its recursive clique (if any),
+-or if the programmer specifically asks to see it via the statement `reveal foo(), bar();`.
+-
+ More information about the Boogie implementation of `{:opaque}` is [here](https://github.com/dafny-lang/dafny/blob/master/docs/Compilation/Boogie.md).
+ 
+ ### 11.2.11. `{:print}` {#sec-print}
+@@ -487,7 +479,11 @@ where `Y` is `X` times either the default verification time limit
+ for a function or method, or times the value specified by the
+ Boogie `-timeLimit` command-line option.
+ 
+-### 11.2.19. `{:verify false}` {#sec-verify}
++### 11.2.19. `{:transparent}` {#sec-transparent}
++
++By default, the body of a function is transparent to its users. This can be overridden using the `--default-function-opacity` command line flag. If default function opacity is set to `opaque` or `autoRevealDependencies`, then this attribute can be used on functions to make certain functions transparent.
++
++### 11.2.20. `{:verify false}` {#sec-verify}
+      
+ Skip verification of a function or a method altogether,
+ not even trying to verify the well-formedness of postconditions and preconditions.
+@@ -496,7 +492,7 @@ which performs these minimal checks while not checking that the body satisfies t
+ 
+ If you simply want to temporarily disable all verification except on a single function or method, use the [`{:only}`](#sec-only-functions-methods) attribute on that function or method.
+ 
+-### 11.2.20. `{:vcs_max_cost N}` {#sec-vcs_max_cost}
++### 11.2.21. `{:vcs_max_cost N}` {#sec-vcs_max_cost}
+ Per-method version of the command-line option `/vcsMaxCost`.
+ 
+ The [assertion batch](#sec-assertion-batches) of a method
+@@ -505,7 +501,7 @@ number, defaults to 2000.0. In
+ [keep-going mode](#sec-vcs_max_keep_going_splits), only applies to the first round.
+ If [`{:vcs_split_on_every_assert}`](#sec-vcs_split_on_every_assert) is set, then this parameter is useless.
+ 
+-### 11.2.21. `{:vcs_max_keep_going_splits N}` {#sec-vcs_max_keep_going_splits}
++### 11.2.22. `{:vcs_max_keep_going_splits N}` {#sec-vcs_max_keep_going_splits}
+ 
+ Per-method version of the command-line option `/vcsMaxKeepGoingSplits`.
+ If set to more than 1, activates the _keep going mode_ where, after the first round of splitting,
+@@ -516,7 +512,7 @@ case an error is reported for that assertion).
+ Defaults to 1.
+ If [`{:vcs_split_on_every_assert}`](#sec-vcs_split_on_every_assert) is set, then this parameter is useless.
+ 
+-### 11.2.22. `{:vcs_max_splits N}` {#sec-vcs_max_splits}
++### 11.2.23. `{:vcs_max_splits N}` {#sec-vcs_max_splits}
+ 
+ Per-method version of the command-line option `/vcsMaxSplits`.
+ Maximal number of [assertion batches](#sec-assertion-batches) generated for this method.
+@@ -524,14 +520,14 @@ In [keep-going mode](#sec-vcs_max_keep_going_splits), only applies to the first
+ Defaults to 1.
+ If [`{:vcs_split_on_every_assert}`](#sec-vcs_split_on_every_assert) is set, then this parameter is useless.
+ 
+-### 11.2.23. `{:vcs_split_on_every_assert}` {#sec-vcs_split_on_every_assert}
++### 11.2.24. `{:vcs_split_on_every_assert}` {#sec-vcs_split_on_every_assert}
+ Per-method version of the command-line option `/vcsSplitOnEveryAssert`.
+ 
+ In the first and only verification round, this option will split the original [assertion batch](#sec-assertion-batches)
+ into one assertion batch per assertion.
+ This is mostly helpful for debugging which assertion is taking the most time to prove, e.g. to profile them.
+ 
+-### 11.2.24. `{:synthesize}` {#sec-synthesize-attr}
++### 11.2.25. `{:synthesize}` {#sec-synthesize-attr}
+ 
+ The `{:synthesize}` attribute must be used on methods that have no body and
+ return one or more fresh objects. During compilation, 
+@@ -565,7 +561,7 @@ BOUNDVARS = ID : ID
+           | BOUNDVARS, BOUNDVARS
+ ```
+ 
+-### 11.2.25. `{:options OPT0, OPT1, ... }` {#sec-attr-options}
++### 11.2.26. `{:options OPT0, OPT1, ... }` {#sec-attr-options}
+ 
+ This attribute applies only to modules. It configures Dafny as if
+ `OPT0`, `OPT1`, … had been passed on the command line.  Outside of the module,
+@@ -809,6 +805,9 @@ Removed:
+ - :dllimport
+ - :handle
+ 
++Deprecated:
++- :opaque : This attribute has been promoted to a first-class modifier for functions. Find more information [here](#sec-opaque).
++
+ ## 11.7. Other undocumented verification attributes
+ 
+ A scan of Dafny's sources shows it checks for the
+diff --git a/docs/DafnyRef/CommandLineOptions.md b/docs/DafnyRef/CommandLineOptions.md
+index b2ca7aa8a46..3bf424319b8 100644
+--- a/docs/DafnyRef/CommandLineOptions.md
++++ b/docs/DafnyRef/CommandLineOptions.md
+@@ -1,3 +1,3 @@
+ # 16. Full list of legacy command-line options {#sec-full-command-line-options} <!-- PDFOMIT -->
+-For the on-line version only, the output of `dafny -?` follows. Note that with the advent of [dafny commands](#sec-dafny-commands), many options are only applicable to some (if any) commandsi, some are renamed, and some are obsolete and will eventually be removed. <!--PDFOMIT-->
++For the on-line version only, the output of `dafny -?` follows. Note that with the advent of [dafny commands](#sec-dafny-commands), many options are only applicable to some (if any) commands, some are renamed, and some are obsolete and will eventually be removed. <!--PDFOMIT-->
+ {% include_relative Options.txt %} <!-- PDFOMIT -->
+diff --git a/docs/DafnyRef/Options.txt b/docs/DafnyRef/Options.txt
+index 027681972ac..9f2b3f18eda 100644
+--- a/docs/DafnyRef/Options.txt
++++ b/docs/DafnyRef/Options.txt
+@@ -99,6 +99,12 @@ Usage: dafny [ option ... ] [ filename ... ]
+   
+   ---- Language feature selection --------------------------------------------
+   
++  /defaultFunctionOpacity:<value>
++      Change the default opacity of functions. 
++      `Transparent` (default) means functions are transparent, can be manually made opaque and then revealed. 
++      `AutoRevealDependencies` makes all functions non explicitly labelled as opaque to be opaque but reveals them automatically in scopes which do not have `{:autoRevealDependencies false}`. 
++      `Opaque` means functions are always opaque so the opaque keyword is not needed, function must be revealed everywhere needed for a proof.
++
+   /generalTraits:<value>
+       0 (default) - Every trait implicitly extends 'object', and thus is a reference type. Only traits and classes can extend traits.
+       1 - A trait is a reference type iff it or one of its ancestor traits is 'object'. Any type with members can extend traits.
+diff --git a/docs/DafnyRef/Statements.md b/docs/DafnyRef/Statements.md
+index 2e8c8b7bc0d..3f363c2ec37 100644
+--- a/docs/DafnyRef/Statements.md
++++ b/docs/DafnyRef/Statements.md
+@@ -2104,8 +2104,8 @@ an extended illustration of this technique to make all the dependencies of an `a
+ 
+ ### 8.20.3. Revealing function bodies
+ 
+-Normally function bodies are transparent and available for constructing proofs of assertions that use those functions.
+-However, sometimes it is helpful to mark a function [`{:opaque}`](#sec-opaque) and treat it as an uninterpreted function, whose properties are
++By default, function bodies are transparent and available for constructing proofs of assertions that use those functions. 
++This can be changed using the `--defaul-function-opacity` commandline flag, or by using the [`:{opaque}`](#sec-opaque) attribute and treat it as an uninterpreted function, whose properties are
+ just its specifications.  This action limits the information available to the logical reasoning engine and may make a proof 
+ possible where there might be information overload otherwise.
+ 
+diff --git a/docs/DafnyRef/Types.md b/docs/DafnyRef/Types.md
+index 1bc5d6c6414..b0d4e30c187 100644
+--- a/docs/DafnyRef/Types.md
++++ b/docs/DafnyRef/Types.md
+@@ -4169,8 +4169,13 @@ default. To make it ghost, replace the keyword `function` with the two keywords
+ (See the [--function-syntax option](#sec-function-syntax) for a description 
+ of the migration path for this change in behavior.}
+ 
+-Functions (including predicates, function-by-methods, two-state functions, and extreme predicates) may be 
+-declared `opaque`. In that case, only the signature and specification of the method
++By default, the body of a function is transparent to its users, but
++sometimes it is useful to hide it. Functions (including predicates, function-by-methods, two-state functions, and extreme predicates) may be
++declared opaque using either the `opaque` keyword, or using the `--default-function-opacity` argument. If a function `foo` or `bar` is opaque, then Dafny hides the body of the function,
++so that it can only be seen within its recursive clique (if any),
++or if the programmer specifically asks to see it via the statement `reveal foo(), bar();`.
++
++In that case, only the signature and specification of the method
+ is known at its points of use, not its body. The body can be _revealed_ for reasoning
+ purposes using the [reveal statment](#sec-reveal-statement).
+ 
+@@ -4251,7 +4256,7 @@ This means that the run-time evaluation of an expression may have print effects.
+ If `--track-print-effects` is enabled, this use of print in a function context
+ will be disallowed.
+ 
+-### 6.4.4. Function Transparency
++### 6.4.4. Function Transparency {#sec-opaque}
+ A function is said to be _transparent_ in a location if the
+ body of the function is visible at that point.
+ A function is said to be _opaque_ at a location if it is not
+@@ -4262,23 +4267,35 @@ A function is usually transparent up to some unrolling level (up to
+ 1, or maybe 2 or 3). If its arguments are all literals it is
+ transparent all the way.
+ 
+-But the transparency of a function is affected by
+-whether the function was declared with an [`opaque` modifier]((#sec-opaque),
++The default transparency of a function can be set with the `--default-function-opacity` commandline flag. By default, the `--default-function-opacity` is transparent.
++The transparency of a function is also affected by
++whether the function was declared with an `opaque` modifier or [`transparent` attribute](#sec-transparenct),
+ the ([reveal statement](#sec-reveal-statement)),
+ and whether it was `reveal`ed in an export set.
+ 
+-- Inside the module where the function is declared:
+-   - if there is no `opaque` modifier, the function is transparent
+-   - if there is an `opaque` modifier, then the function is opaque,
+-   except if the function is mentioned in a `reveal` statement, then
+-   it is transparent between that `reveal` statement and the end of
+-   the block containing the `reveal` statement.
+-- Outside the module where the function is declared, the function is 
+-visible only if it was listed in the export set by which the contents
+-of its module was imported. In that case, if the function was exported
+-with `reveals`, the rules are the same within the importing module as when the function is used inside
+-its declaring module. If the function is exported only with `provides` it is
+-always opaque and is not permitted to be used in a reveal statement.
++Inside the module where the function is declared:
++  - If `--default-function-opacity` is set to `transparent` (default), then:
++     - if there is no `opaque` modifier, the function is transparent.
++     - if there is an `opaque` modifier, then the function is opaque. If the function is mentioned in a `reveal` statement, then
++     it's body is available in the callable where the `reveal` statement occurs.
++
++  - If `--default-function-opacity` is set to `opaque`, then:
++    - if there is no [`{:transparent}` attribute](#sec-transparent), the function is opaque. If the function is mentioned in a `reveal` statement, then the body of the function is available in the callable where the `reveal` statement occurs.
++    - if there is a [`{:transparent}` attribute](#sec-transparent), then the function is transparent.
++
++  - If `--default-function-opacity` is set to `autoRevealDependencies`, then:
++    - if there is no [`{:transparent}` attribute](#sec-transparent), the function is opaque. However, the body of the function is available inside any callable that depends on this function via an implicitly inserted `reveal` statement, unless the callable has the [`{autoRevealDependencies k}` attribute](#sec-autorevealdependencies) for some natural number `k` which is too low.
++    - if there is a [`{:transparent}` attribute](#sec-transparent), then the function is transparent.
++
++
++Outside the module where the function is declared, the function is
++  visible only if it was listed in the export set by which the contents
++  of its module was imported. In that case, if the function was exported
++  with `reveals`, the rules are the same within the importing module as when the function is used inside
++  its declaring module. If the function is exported only with `provides` it is
++  always opaque and is not permitted to be used in a reveal statement.
++
++More information about the Boogie implementation of opaquenes is [here](https://github.com/dafny-lang/dafny/blob/master/docs/Compilation/Boogie.md).
+ 
+ ### 6.4.5. Extreme (Least or Greatest) Predicates and Lemmas
+ See [Section 12.5.3](#sec-friendliness) for descriptions
+diff --git a/docs/DafnyRef/UserGuide.md b/docs/DafnyRef/UserGuide.md
+index a00266f5900..d8f6fac97d4 100644
+--- a/docs/DafnyRef/UserGuide.md
++++ b/docs/DafnyRef/UserGuide.md
+@@ -1977,6 +1977,11 @@ These options allow some Dafny language features to be enabled or
+ disabled. Some of these options exist for backward compatibility with
+ older versions of Dafny.
+ 
++* `--default-function-opacity:<Transparent|AutoRevealDependencies|Opaque>` - Change the default opacity of functions.
++  * `Transparent` (default) means functions are transparent, can be manually made opaque and then revealed.
++  * `AutoRevealDependencies` makes all functions non explicitly labelled as opaque to be opaque but reveals them automatically in scopes which do not have `{:autoRevealDependencies false}`.
++  * `Opaque` means functions are always opaque so the opaque keyword is not needed, function must be revealed everywhere needed for a proof.
++
+ * `--function-syntax` (value '3' or '4') - permits a choice of using the Dafny 3 syntax (`function` and `function method`)
+ or the Dafny 4 syntax (`ghost function` and `function`)
+ 

@@ -1,0 +1,14 @@
+{
+  "id": "github__scala-js__scala-js__pull_5205__comment_2573493434__duplication",
+  "repo": "scala-js/scala-js",
+  "start_sha": "b6476b3041066f879fe19c70f557ec598b62ac13",
+  "locality": {
+    "diff_hunk": "@@ -1444,6 +1535,92 @@ private[emitter] class FunctionEmitter(sjsGen: SJSGen) {\n     def isPureExpression(tree: Tree)(implicit env: Env): Boolean =\n       isExpressionInternal(tree, allowUnpure = false, allowSideEffects = false)\n \n+    /** Test whether the given tree is an expression, or an RTLong computation\n+     *  whose arguments are real expressions.\n+     *\n+     *  These can be directly assigned to an `Lhs`, but cannot otherwise be\n+     *  used as expressions.\n+     */\n+    def isExpressionOrLongOpOfExpressions(tree: Tree)(implicit env: Env): Boolean = {\n+      if (!isRTLongType(tree.tpe)) {\n+        isExpression(tree)\n+      } else {\n+        // Unfortunately, there is significant duplication wrt. isExpressionInternal",
+    "line": 1548,
+    "path": "linker/shared/src/main/scala/org/scalajs/linker/backend/emitter/FunctionEmitter.scala",
+    "start_line": 1548
+  },
+  "category": "duplication",
+  "task_instruction": "Suggestion: Give `isExpressionInternal` another flag (`allowBoxedLong`) to remove the duplication (you can redefine `def test(tree: Tree, allowBoxedLong: Boolean = false)` so the `test` body stays manageable).",
+  "inferred_language": "Scala"
+}

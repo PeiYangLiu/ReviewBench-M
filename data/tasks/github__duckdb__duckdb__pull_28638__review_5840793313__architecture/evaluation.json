@@ -1,0 +1,36 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "test/sql/copy/parquet/union_by_name_statistics_lookup.test",
+    "test/sql/copy/parquet/parquet_union_by_name.test",
+    "test/sql/copy/parquet/parquet_22147_union_by_name_nonnested.test",
+    "test/sql/copy/parquet/parquet_6630_union_by_name.test",
+    "test/sql/copy/parquet/recursive_parquet_union_by_name.test",
+    "test/sql/copy/parquet/union_by_name_hive_partitioning.test",
+    "test/sql/copy/parquet/union_by_name_null_nested.test",
+    "test/sql/copy/parquet/union_by_name_pushdown.test",
+    "test/sql/copy/parquet/union_by_name_struct_extract_stats.test",
+    "test/sql/copy/parquet/union_by_name_struct_filter.test",
+    "test/sql/copy/parquet/union_by_name_struct_projection.test",
+    "test/sql/copy/parquet/union_by_name_varchar_blob.test",
+    "test/parquet/union_by_name_nested_struct_extract.test",
+    "test/sql/copy/parquet/read_single_parquet_file.test",
+    "test/sql/copy/csv/recursive_csv_union_by_name.test",
+    "test/sql/copy/csv/test_union_by_name.test",
+    "test/sql/copy/csv/csv_dtypes_union_by_name.test",
+    "test/sql/copy/csv/test_union_by_name_types.test",
+    "test/sql/copy/csv/parallel/parallel_csv_union_by_name.test",
+    "test/sql/storage/read_duckdb/read_duckdb_union_by_name.test",
+    "test/sql/setops/test_union_by_name.test",
+    "test/sql/subquery/exists/test_exists_union_by_name.test"
+  ],
+  "test_command": "cmake --build build/release --target unittest -- -j2 && build/release/test/unittest \"$(printf '%s,' test/sql/copy/parquet/*union_by_name*.test test/parquet/*union_by_name*.test test/sql/copy/csv/*union_by_name*.test test/sql/copy/csv/parallel/*union_by_name*.test test/sql/storage/read_duckdb/*union_by_name*.test test/sql/setops/*union_by_name*.test test/sql/subquery/exists/*union_by_name*.test test/sql/copy/parquet/read_single_parquet_file.test)\"",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C++ repository at /workspace (base image: gcc:14.3.0-bookworm); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

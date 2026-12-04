@@ -1,0 +1,14 @@
+{
+  "id": "github__fwcd__kotlin-language-server__pull_337__comment_1166141162__testability",
+  "repo": "fwcd/kotlin-language-server",
+  "start_sha": "0fb98aa532583ce5e4fd2853ee7a990eb54387a7",
+  "locality": {
+    "diff_hunk": "@@ -89,6 +90,11 @@ class KotlinLanguageServer : LanguageServer, LanguageClientAware, Closeable {\n         serverCapabilities.executeCommandProvider = ExecuteCommandOptions(ALL_COMMANDS)\n         serverCapabilities.documentHighlightProvider = Either.forLeft(true)\n \n+        val db = setupServerDatabase(params)",
+    "line": 93,
+    "path": "server/src/main/kotlin/org/javacs/kt/KotlinLanguageServer.kt",
+    "start_line": 93
+  },
+  "category": "testability",
+  "task_instruction": "Hm, we need the database initialization to happen after the `initialize`, since the client supplies the `storagePath`, right? It would be neat if we wouldn't need to wire up the database lazily and could pass it using the usual constructor injection pattern, but I don't really see a better way to do this either...",
+  "inferred_language": "Kotlin"
+}

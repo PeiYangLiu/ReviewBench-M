@@ -1,0 +1,37 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "server/src/main/kotlin/*.java",
+    "server/src/main/kotlin/*.kt"
+  ],
+  "test_files": [
+    "**/*Spec.scala",
+    "**/*Suite.scala",
+    "**/*Test.java",
+    "**/*Test.kt",
+    "**/*Test.scala",
+    "**/*Tests.java",
+    "**/fixtures/**",
+    "**/src/androidTest/**",
+    "**/src/integrationTest/**",
+    "**/src/test/**",
+    "**/src/testFixtures/**",
+    "**/test/**",
+    "**/testdata/**",
+    "**/tests/**",
+    "server/src/test/kotlin/org/javacs/kt/HoverTest.kt",
+    "server/src/test/kotlin/org/javacs/kt/LintTest.kt",
+    "server/src/test/kotlin/org/javacs/kt/ScriptTest.kt",
+    "test/**",
+    "tests/**"
+  ],
+  "allow_test_callsite_sync_files": [
+    "server/src/test/kotlin/org/javacs/kt/CompiledFileTest.kt"
+  ],
+  "test_command": "rm -f server/src/test/kotlin/org/javacs/kt/CompiledFileTest.kt && bash gradlew --no-daemon --no-build-cache --console=plain --stacktrace --init-script /opt/oracle/oracle-gradle.init.gradle :server:test --tests '*org.javacs.kt.LintTest*' --tests '*org.javacs.kt.HoverTest*' --tests '*org.javacs.kt.ScriptTest*'",
+  "test_timeout_seconds": 7200,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "JDK 11; gradle; fresh git 0fb98aa532583ce5e4fd2853ee7a990eb54387a7 at /workspace. Oracle fixtures are grader-only at /opt/oracle.",
+  "apply_oracle_repairs": true
+}

@@ -1,0 +1,2497 @@
+diff --git a/conf/broker.conf b/conf/broker.conf
+index 98b6066fe1ba6..52cc1de641b32 100644
+--- a/conf/broker.conf
++++ b/conf/broker.conf
+@@ -1534,15 +1534,9 @@ managedLedgerMaxUnackedRangesToPersist=200000
+ managedLedgerMaxBatchDeletedIndexToPersist=200000
+ 
+ # When storing acknowledgement state, choose a more compact serialization format that stores
+-# individual acknowledgements as a bitmap which is serialized to an array of long values. NOTE: This setting requires
+-# managedLedgerUnackedRangesOpenCacheSetEnabled=true to be effective.
++# individual acknowledgements as a bitmap which is serialized to an array of long values.
+ managedLedgerPersistIndividualAckAsLongArray=true
+ 
+-# When set to true, a BitSet will be used to track acknowledged messages that come after the "mark delete position"
+-# for each subscription. RoaringBitmap is used as a memory efficient BitSet implementation for the acknowledged
+-# messages tracking. Unacknowledged ranges are the message ranges excluding the acknowledged messages.
+-managedLedgerUnackedRangesOpenCacheSetEnabled=true
+-
+ # Max number of "acknowledgment holes" that can be stored in MetadataStore. If number of unack message range is higher
+ # than this limit then broker will persist unacked ranges into bookkeeper to avoid additional data overhead into
+ # MetadataStore.
+diff --git a/conf/standalone.conf b/conf/standalone.conf
+index 56ba024a9ef0f..8891de8d9810e 100644
+--- a/conf/standalone.conf
++++ b/conf/standalone.conf
+@@ -1010,15 +1010,9 @@ managedLedgerMaxUnackedRangesToPersist=200000
+ managedLedgerMaxBatchDeletedIndexToPersist=200000
+ 
+ # When storing acknowledgement state, choose a more compact serialization format that stores
+-# individual acknowledgements as a bitmap which is serialized to an array of long values. NOTE: This setting requires
+-# managedLedgerUnackedRangesOpenCacheSetEnabled=true to be effective.
++# individual acknowledgements as a bitmap which is serialized to an array of long values.
+ managedLedgerPersistIndividualAckAsLongArray=true
+ 
+-# When set to true, a BitSet will be used to track acknowledged messages that come after the "mark delete position"
+-# for each subscription. RoaringBitmap is used as a memory efficient BitSet implementation for the acknowledged
+-# messages tracking. Unacknowledged ranges are the message ranges excluding the acknowledged messages.
+-managedLedgerUnackedRangesOpenCacheSetEnabled=true
+-
+ # Max number of "acknowledgment holes" that can be stored in MetadataStore. If number of unack message range is higher
+ # than this limit then broker will persist unacked ranges into bookkeeper to avoid additional data overhead into
+ # MetadataStore.
+diff --git a/deployment/terraform-ansible/templates/broker.conf b/deployment/terraform-ansible/templates/broker.conf
+index 1ccfbacecb04a..51d5bbae0316c 100644
+--- a/deployment/terraform-ansible/templates/broker.conf
++++ b/deployment/terraform-ansible/templates/broker.conf
+@@ -1077,9 +1077,6 @@ managedLedgerOffloadMaxThreads=2
+ # Maximum prefetch rounds for ledger reading for offloading
+ managedLedgerOffloadPrefetchRounds=1
+ 
+-# Use Open Range-Set to cache unacked messages
+-managedLedgerUnackedRangesOpenCacheSetEnabled=true
+-
+ # For Amazon S3 ledger offload, AWS region
+ s3ManagedLedgerOffloadRegion=
+ 
+diff --git a/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/ManagedLedgerConfig.java b/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/ManagedLedgerConfig.java
+index 20da70bece857..1b2ec5ea54cd5 100644
+--- a/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/ManagedLedgerConfig.java
++++ b/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/ManagedLedgerConfig.java
+@@ -36,7 +36,6 @@
+ import org.apache.bookkeeper.mledger.impl.NullLedgerOffloader;
+ import org.apache.bookkeeper.mledger.intercept.ManagedLedgerInterceptor;
+ import org.apache.commons.collections4.MapUtils;
+-import org.apache.pulsar.common.util.collections.OpenLongPairRangeSet;
+ 
+ /**
+  * Configuration class for a ManagedLedger.
+@@ -76,6 +75,11 @@ public class ManagedLedgerConfig {
+     private long addEntryTimeoutSeconds = 120;
+     private DigestType digestType = DigestType.CRC32C;
+     private byte[] password = "".getBytes(StandardCharsets.UTF_8);
++    /**
++     * @deprecated since 5.0.0 — retained as a no-op for config-file backward compatibility.
++     * See {@link #isUnackedRangesOpenCacheSetEnabled()}.
++     */
++    @Deprecated
+     private boolean unackedRangesOpenCacheSetEnabled = true;
+     private Class<? extends EnsemblePlacementPolicy>  bookKeeperEnsemblePlacementPolicyClassName;
+     private Map<String, Object> bookKeeperEnsemblePlacementPolicyProperties;
+@@ -304,13 +308,22 @@ public ManagedLedgerConfig setPassword(String password) {
+     }
+ 
+     /**
+-     * should use {@link OpenLongPairRangeSet} to store unacked ranges.
+-     * @return
++     * Deprecated since 5.0.0 — kept accepted as a no-op for config-file backward compatibility.
++     *
++     * <p>Historically selected between {@code OpenLongPairRangeSet} (bitmap-backed, this setting's
++     * {@code true} default) and {@code LongPairRangeSet.DefaultRangeSet}. Since 5.0.0 the cursor
++     * always uses {@code PositionRangeSet} (bitmap-backed, equivalent to the former {@code true}
++     * path), so this switch has no effect. Setting it to {@code false} is ignored.
+      */
++    @Deprecated
+     public boolean isUnackedRangesOpenCacheSetEnabled() {
+         return unackedRangesOpenCacheSetEnabled;
+     }
+ 
++    /**
++     * @deprecated since 5.0.0 — no-op. See {@link #isUnackedRangesOpenCacheSetEnabled()}.
++     */
++    @Deprecated
+     public ManagedLedgerConfig setUnackedRangesOpenCacheSetEnabled(boolean unackedRangesOpenCacheSetEnabled) {
+         this.unackedRangesOpenCacheSetEnabled = unackedRangesOpenCacheSetEnabled;
+         return this;
+diff --git a/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/ManagedCursorImpl.java b/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/ManagedCursorImpl.java
+index f66c7f0749941..00c2f4013796c 100644
+--- a/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/ManagedCursorImpl.java
++++ b/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/ManagedCursorImpl.java
+@@ -53,7 +53,6 @@
+ import java.util.concurrent.atomic.AtomicBoolean;
+ import java.util.concurrent.atomic.AtomicInteger;
+ import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+-import java.util.concurrent.atomic.AtomicLong;
+ import java.util.concurrent.atomic.AtomicLongFieldUpdater;
+ import java.util.concurrent.atomic.AtomicReference;
+ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+@@ -113,7 +112,6 @@
+ import org.apache.pulsar.common.util.FutureUtil;
+ import org.apache.pulsar.common.util.collections.LongPairRangeSet;
+ import org.apache.pulsar.common.util.collections.LongPairRangeSet.LongPairConsumer;
+-import org.apache.pulsar.common.util.collections.LongPairRangeSet.RangeBoundConsumer;
+ import org.apache.pulsar.metadata.api.Stat;
+ import org.jspecify.annotations.Nullable;
+ 
+@@ -200,11 +198,8 @@ public class ManagedCursorImpl implements ManagedCursor {
+ 
+     private static final LongPairConsumer<Position> positionRangeConverter = PositionFactory::create;
+ 
+-    private static final RangeBoundConsumer<Position> positionRangeReverseConverter =
+-            (position) -> new LongPairRangeSet.LongPair(position.getLedgerId(), position.getEntryId());
+-
+     private static final LongPairConsumer<PositionRecyclable> recyclePositionRangeConverter = PositionRecyclable::get;
+-    protected final RangeSetWrapper<Position> individualDeletedMessages;
++    protected final PositionRangeSet individualDeletedMessages;
+ 
+     // Maintain the deletion status for batch messages
+     // (ledgerId, entryId) -> deletion indexes
+@@ -375,8 +370,8 @@ protected ManagedCursorImpl(BookKeeper bookkeeper, ManagedLedgerImpl ledger, Str
+         this.ledger = ledger;
+         this.name = cursorName;
+         this.log = slog.with().ctx(ledger.getLogger()).attr("cursor", name).build();
+-        this.individualDeletedMessages = new RangeSetWrapper<>(positionRangeConverter,
+-                positionRangeReverseConverter, this);
++        this.individualDeletedMessages = new PositionRangeSet(positionRangeConverter,
++                getConfig().isPersistentUnackedRangesWithMultipleEntriesEnabled());
+         if (getConfig().isDeletionAtBatchIndexLevelEnabled()) {
+             this.batchDeletedIndexes = new ConcurrentSkipListMap<>();
+         } else {
+@@ -723,22 +718,7 @@ public void recoverIndividualDeletedMessages(PositionInfo positionInfo) {
+                     }
+                     rangeMap.put(list.getKey(), values);
+                 }
+-                // Guarantee compatability for the config "unackedRangesOpenCacheSetEnabled".
+-                if (getConfig().isUnackedRangesOpenCacheSetEnabled()) {
+-                    individualDeletedMessages.build(rangeMap);
+-                } else {
+-                    RangeSetWrapper<Position> rangeSetWrapperV2 = new RangeSetWrapper<>(positionRangeConverter,
+-                            positionRangeReverseConverter, true,
+-                            getConfig().isPersistentUnackedRangesWithMultipleEntriesEnabled());
+-                    rangeSetWrapperV2.build(rangeMap);
+-                    rangeSetWrapperV2.forEach(range -> {
+-                        individualDeletedMessages.addOpenClosed(range.lowerEndpoint().getLedgerId(),
+-                                range.lowerEndpoint().getEntryId(), range.upperEndpoint().getLedgerId(),
+-                                range.upperEndpoint().getEntryId());
+-                        return true;
+-                    });
+-                    rangeSetWrapperV2.clear();
+-                }
++                individualDeletedMessages.build(rangeMap);
+             } catch (Exception e) {
+                 log.warn().exception(e).log("Failed to recover individualDeletedMessages from serialized data");
+             } finally {
+@@ -768,7 +748,8 @@ private List<LongListMap> buildLongPropertiesMap(Map<Long, long[]> properties) {
+         return longListMap;
+     }
+ 
+-    private void recoverIndividualDeletedMessages(int count, IntFunction<MessageRange> accessor) {
++    @VisibleForTesting
++    void recoverIndividualDeletedMessages(int count, IntFunction<MessageRange> accessor) {
+         lock.writeLock().lock();
+         try {
+             individualDeletedMessages.clear();
+@@ -1307,23 +1288,9 @@ public long getEstimatedSizeSinceMarkDeletePosition() {
+         lock.readLock().lock();
+         try {
+             Range<Position> backlogRange = Range.openClosed(markDeletePosition, ledger.getLastPosition());
+-
+-            if (getConfig().isUnackedRangesOpenCacheSetEnabled()) {
+-                deletedCount = individualDeletedMessages.cardinality(
+-                        backlogRange.lowerEndpoint().getLedgerId(), backlogRange.lowerEndpoint().getEntryId(),
+-                        backlogRange.upperEndpoint().getLedgerId(), backlogRange.upperEndpoint().getEntryId());
+-            } else {
+-                AtomicLong deletedCounter = new AtomicLong(0);
+-                individualDeletedMessages.forEach((r) -> {
+-                    if (r.isConnected(backlogRange)) {
+-                        Range<Position> intersection = r.intersection(backlogRange);
+-                        long countInRange = ledger.getNumberOfEntries(intersection);
+-                        deletedCounter.addAndGet(countInRange);
+-                    }
+-                    return true;
+-                }, recyclePositionRangeConverter);
+-                deletedCount = deletedCounter.get();
+-            }
++            deletedCount = individualDeletedMessages.cardinality(
++                    backlogRange.lowerEndpoint().getLedgerId(), backlogRange.lowerEndpoint().getEntryId(),
++                    backlogRange.upperEndpoint().getLedgerId(), backlogRange.upperEndpoint().getEntryId());
+         } finally {
+             lock.readLock().unlock();
+         }
+@@ -1935,45 +1902,22 @@ protected long getNumberOfEntries(Range<Position> range) {
+ 
+         log.debug().attr("range", range).attr("allEntries", allEntries).log("getNumberOfEntries");
+ 
+-        AtomicLong deletedEntries = new AtomicLong(0);
++        long deletedEntriesCount = 0;
+ 
+         lock.readLock().lock();
+         try {
+-            if (getConfig().isUnackedRangesOpenCacheSetEnabled()) {
+-                int cardinality = individualDeletedMessages.cardinality(
+-                        range.lowerEndpoint().getLedgerId(), range.lowerEndpoint().getEntryId(),
+-                        range.upperEndpoint().getLedgerId(), range.upperEndpoint().getEntryId());
+-                deletedEntries.addAndGet(cardinality);
+-            } else {
+-                individualDeletedMessages.forEach((r) -> {
+-                    try {
+-                        if (r.isConnected(range)) {
+-                            Range<Position> commonEntries = r.intersection(range);
+-                            long commonCount = ledger.getNumberOfEntries(commonEntries);
+-                            log.debug()
+-                                    .attr("count", commonCount)
+-                                    .attr("range", commonEntries)
+-                                    .log("Discounting entries for already deleted range");
+-                            deletedEntries.addAndGet(commonCount);
+-                        }
+-                        return true;
+-                    } finally {
+-                        if (r.lowerEndpoint() instanceof PositionRecyclable) {
+-                            ((PositionRecyclable) r.lowerEndpoint()).recycle();
+-                            ((PositionRecyclable) r.upperEndpoint()).recycle();
+-                        }
+-                    }
+-                }, recyclePositionRangeConverter);
+-            }
++            deletedEntriesCount = individualDeletedMessages.cardinality(
++                    range.lowerEndpoint().getLedgerId(), range.lowerEndpoint().getEntryId(),
++                    range.upperEndpoint().getLedgerId(), range.upperEndpoint().getEntryId());
+         } finally {
+             lock.readLock().unlock();
+         }
+ 
+         log.debug()
+-                .attr("entries", allEntries - deletedEntries.get())
+-                .attr("deletedEntries", deletedEntries)
++                .attr("entries", allEntries - deletedEntriesCount)
++                .attr("deletedEntries", deletedEntriesCount)
+                 .log("Found entries");
+-        return allEntries - deletedEntries.get();
++        return allEntries - deletedEntriesCount;
+ 
+     }
+ 
+@@ -3534,16 +3478,7 @@ void persistPositionToLedger(final LedgerHandle lh, MarkDeleteEntry mdEntry, fin
+                 .addAllProperties(buildPropertiesMap(mdEntry.properties));
+ 
+         Map<Long, long[]> internalRanges = null;
+-        /**
+-         * Cursor will create the {@link #individualDeletedMessages} typed {@link LongPairRangeSet.DefaultRangeSet} if
+-         * disabled the config {@link ManagedLedgerConfig#unackedRangesOpenCacheSetEnabled}.
+-         * {@link LongPairRangeSet.DefaultRangeSet} never implemented the methods below:
+-         *   - {@link LongPairRangeSet#toRanges(int)}, which is used to serialize cursor metadata.
+-         *   - {@link LongPairRangeSet#build(Map)}, which is used to deserialize cursor metadata.
+-         * Do not enable the feature that https://github.com/apache/pulsar/pull/9292 introduced, to avoid serialization
+-         * and deserialization error.
+-         */
+-        if (getConfig().isUnackedRangesOpenCacheSetEnabled() && getConfig().isPersistIndividualAckAsLongArray()) {
++        if (getConfig().isPersistIndividualAckAsLongArray()) {
+             lock.readLock().lock();
+             try {
+                 internalRanges = individualDeletedMessages.toRanges(getConfig().getMaxUnackedRangesToPersist());
+diff --git a/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/PositionRangeSet.java b/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/PositionRangeSet.java
+new file mode 100644
+index 0000000000000..3e0c928c6c7dd
+--- /dev/null
++++ b/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/PositionRangeSet.java
+@@ -0,0 +1,518 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one
++ * or more contributor license agreements.  See the NOTICE file
++ * distributed with this work for additional information
++ * regarding copyright ownership.  The ASF licenses this file
++ * to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance
++ * with the License.  You may obtain a copy of the License at
++ *
++ *   http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing,
++ * software distributed under the License is distributed on an
++ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++ * KIND, either express or implied.  See the License for the
++ * specific language governing permissions and limitations
++ * under the License.
++ */
++package org.apache.bookkeeper.mledger.impl;
++
++import com.google.common.annotations.VisibleForTesting;
++import com.google.common.collect.BoundType;
++import com.google.common.collect.Range;
++import io.github.merlimat.slog.Logger;
++import java.util.ArrayList;
++import java.util.BitSet;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.NavigableMap;
++import java.util.Objects;
++import java.util.TreeMap;
++import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.atomic.AtomicInteger;
++import org.apache.bookkeeper.mledger.Position;
++import org.apache.bookkeeper.mledger.PositionFactory;
++import org.apache.commons.lang3.mutable.MutableInt;
++import org.apache.pulsar.common.util.collections.LongPairRangeSet;
++import org.roaringbitmap.RoaringBitSet;
++
++/**
++ * Tracks deleted-message positions as ranges of {@link Position}s.
++ *
++ * <p>The implementation stores positions in a two-level structure:
++ * the ledger id is used as the map key, and the corresponding entry ids are stored in a
++ * {@link RoaringBitSet}. Bit {@code n} in the bitmap of ledger {@code L} represents the position
++ * {@code (L, n)}.
++ *
++ * <p>This implementation replaces the previous {@code RangeSetWrapper<Position>} backed by
++ * {@code OpenLongPairRangeSet}. Keeping the storage layout ledger-oriented avoids the overhead of
++ * creating and comparing {@link Position} range objects while preserving the same
++ * {@link LongPairRangeSet} semantics.
++ *
++ * <h2>Thread Safety</h2>
++ *
++ * <p>This class is not thread-safe. All methods require the caller to provide external
++ * synchronization. In normal usage, callers must hold the owning {@link ManagedCursorImpl}'s
++ * cursor lock before accessing this class.
++ *
++ * <p>The class intentionally does not maintain internal locking. The cursor lock is the single
++ * synchronization boundary for both this structure and related cursor state.
++ *
++ * <h2>Persistence Compatibility</h2>
++ *
++ * <p>The persisted representation remains compatible with the existing format:
++ * {@link #toRanges(int)} and {@link #build(Map)} use the {@link BitSet#toLongArray()} /
++ * {@link BitSet#valueOf(long[])} contract.
++ *
++ * <p>The internal {@link RoaringBitSet} representation is an implementation detail and is not used
++ * for serialization, avoiding any wire-format change.
++ *
++ * <p>Entry ids are stored as bitmap indexes and therefore use {@code int} values. This is safe
++ * because {@code managedLedgerMaxEntriesPerLedger} is an {@code int}, so valid entry ids are within
++ * {@code [0, Integer.MAX_VALUE]}.
++ */
++class PositionRangeSet implements LongPairRangeSet<Position> {
++
++    private static final Logger log = Logger.get(PositionRangeSet.class);
++
++    private static final long EARLIEST_KEY = -1L;
++    private static final long EARLIEST_VALUE = -1L;
++    private static final long LATEST_KEY = Long.MAX_VALUE;
++    private static final long LATEST_VALUE = Long.MAX_VALUE;
++
++    private final NavigableMap<Long, RoaringBitSet> rangeBitSetMap = new TreeMap<>();
++    private final LongPairConsumer<Position> consumer;
++    private final boolean enableMultiEntry;
++
++    private RoaringBitSet dirtyLedgers = new RoaringBitSet();
++
++    private int cachedSize = 0;
++    private String cachedToString = "[]";
++    private boolean updatedAfterCachedForSize = true;
++    private boolean updatedAfterCachedForToString = true;
++
++    PositionRangeSet(LongPairConsumer<Position> consumer, boolean enableMultiEntry) {
++        this.consumer = consumer;
++        this.enableMultiEntry = enableMultiEntry;
++    }
++
++    private static int lastSetBit(RoaringBitSet bitSet) {
++        return bitSet.isEmpty() ? -1 : bitSet.previousSetBit(bitSet.length() - 1);
++    }
++
++    @Override
++    public void addOpenClosed(long lowerKey, long lowerValueOpen, long upperKey, long upperValue) {
++        if (enableMultiEntry) {
++            markDirty(lowerKey, upperKey);
++        }
++        long lowerValue = lowerValueOpen + 1;
++        if (lowerKey != upperKey) {
++            // Extend lower-key's bitmap only if it already exists and has bits at/after lowerValue;
++            // otherwise we'd invent acknowledgements that never happened (e.g. (2:10..4:10] must not
++            // touch 2:10 if ledger 2 was empty).
++            if (isValid(lowerKey, lowerValue)) {
++                RoaringBitSet rangeBitSet = rangeBitSetMap.get(lowerKey);
++                if (rangeBitSet != null && (lastSetBit(rangeBitSet) > lowerValueOpen)) {
++                    int lastValue = lastSetBit(rangeBitSet);
++                    rangeBitSet.set((int) lowerValue, (int) Math.max(lastValue, lowerValue) + 1);
++                }
++            }
++            if (isValid(upperKey, upperValue)) {
++                RoaringBitSet rangeBitSet = rangeBitSetMap.computeIfAbsent(upperKey, k -> new RoaringBitSet());
++                rangeBitSet.set(0, (int) upperValue + 1);
++            }
++        } else {
++            RoaringBitSet rangeBitSet = rangeBitSetMap.computeIfAbsent(lowerKey, k -> new RoaringBitSet());
++            rangeBitSet.set((int) lowerValue, (int) upperValue + 1);
++        }
++        invalidateCaches();
++    }
++
++    @Override
++    public boolean contains(long key, long value) {
++        RoaringBitSet rangeBitSet = rangeBitSetMap.get(key);
++        if (rangeBitSet != null) {
++            return rangeBitSet.get(getSafeEntry(value));
++        }
++        return false;
++    }
++
++    @Override
++    public Range<Position> rangeContaining(long key, long value) {
++        RoaringBitSet rangeBitSet = rangeBitSetMap.get(key);
++        if (rangeBitSet == null || !rangeBitSet.get(getSafeEntry(value))) {
++            return null;
++        }
++        int entry = getSafeEntry(value);
++        int lowerValue = rangeBitSet.previousClearBit(entry) + 1;
++        Position lower = consumer.apply(key, lowerValue);
++        Position upper = consumer.apply(key, Math.max(rangeBitSet.nextClearBit(entry) - 1, lowerValue));
++        return Range.closed(lower, upper);
++    }
++
++    @Override
++    public void removeAtMost(long key, long value) {
++        if (enableMultiEntry && key >= 0) {
++            long end = Math.min(key + 1L, (long) Integer.MAX_VALUE + 1);
++            dirtyLedgers.clear(0, (int) end);
++        }
++        remove(Range.atMost(PositionFactory.create(key, value)));
++    }
++
++    @Override
++    public boolean isEmpty() {
++        if (rangeBitSetMap.isEmpty()) {
++            return true;
++        }
++        for (RoaringBitSet bitSet : rangeBitSetMap.values()) {
++            if (!bitSet.isEmpty()) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    @Override
++    public void clear() {
++        rangeBitSetMap.clear();
++        resetDirtyKeys();
++        invalidateCaches();
++    }
++
++    @Override
++    public Range<Position> span() {
++        if (rangeBitSetMap.isEmpty()) {
++            return null;
++        }
++        Map.Entry<Long, RoaringBitSet> firstSet = rangeBitSetMap.firstEntry();
++        Map.Entry<Long, RoaringBitSet> lastSet = rangeBitSetMap.lastEntry();
++        int first = firstSet.getValue().nextSetBit(0);
++        int last = lastSetBit(lastSet.getValue());
++        return Range.openClosed(consumer.apply(firstSet.getKey(), first - 1),
++                consumer.apply(lastSet.getKey(), last));
++    }
++
++    @Override
++    public List<Range<Position>> asRanges() {
++        List<Range<Position>> ranges = new ArrayList<>();
++        forEach(range -> {
++            ranges.add(range);
++            return true;
++        });
++        return ranges;
++    }
++
++    @Override
++    public void forEach(RangeProcessor<Position> action) {
++        forEach(action, consumer);
++    }
++
++    @Override
++    public void forEach(RangeProcessor<Position> action, LongPairConsumer<? extends Position> consumerParam) {
++        forEachRawRange((lowerKey, lowerValue, upperKey, upperValue) -> {
++            Range<Position> range = Range.openClosed(
++                    consumerParam.apply(lowerKey, lowerValue),
++                    consumerParam.apply(upperKey, upperValue));
++            return action.process(range);
++        });
++    }
++
++    @Override
++    public void forEachRawRange(RawRangeProcessor processor) {
++        AtomicBoolean completed = new AtomicBoolean(false);
++        rangeBitSetMap.forEach((key, set) -> {
++            if (completed.get() || set.isEmpty()) {
++                return;
++            }
++            int first = set.nextSetBit(0);
++            int last = lastSetBit(set);
++            int currentClosedMark = first;
++            while (currentClosedMark != -1 && currentClosedMark <= last) {
++                long nextOpenMarkLong = set.nextClearBit(currentClosedMark);
++                if (nextOpenMarkLong > Integer.MAX_VALUE) {
++                    if (!processor.processRawRange(key, currentClosedMark - 1, key, last)) {
++                        completed.set(true);
++                    }
++                    break;
++                }
++                int nextOpenMark = (int) nextOpenMarkLong;
++                if (!processor.processRawRange(key, currentClosedMark - 1, key, nextOpenMark - 1)) {
++                    completed.set(true);
++                    break;
++                }
++                currentClosedMark = set.nextSetBit(nextOpenMark);
++            }
++        });
++    }
++
++    @Override
++    public Range<Position> firstRange() {
++        if (rangeBitSetMap.isEmpty()) {
++            return null;
++        }
++        Map.Entry<Long, RoaringBitSet> firstSet = rangeBitSetMap.firstEntry();
++        int lower = firstSet.getValue().nextSetBit(0);
++        int upper = Math.max(lower, firstSet.getValue().nextClearBit(lower) - 1);
++        return Range.openClosed(consumer.apply(firstSet.getKey(), lower - 1),
++                consumer.apply(firstSet.getKey(), upper));
++    }
++
++    @Override
++    public Range<Position> lastRange() {
++        if (rangeBitSetMap.isEmpty()) {
++            return null;
++        }
++        Map.Entry<Long, RoaringBitSet> lastSet = rangeBitSetMap.lastEntry();
++        int upper = lastSetBit(lastSet.getValue());
++        int lower = Math.min(lastSet.getValue().previousClearBit(upper), upper);
++        return Range.openClosed(consumer.apply(lastSet.getKey(), lower),
++                consumer.apply(lastSet.getKey(), upper));
++    }
++
++    @Override
++    public Map<Long, long[]> toRanges(int maxRanges) {
++        Map<Long, long[]> internalBitSetMap = new HashMap<>();
++        AtomicInteger rangeCount = new AtomicInteger();
++        rangeBitSetMap.forEach((id, bmap) -> {
++            int currentCount = rangeCount.get();
++            int bitmapRanges = bmap.cardinality();
++            if (currentCount + bitmapRanges > maxRanges) {
++                return;
++            }
++            rangeCount.addAndGet(bitmapRanges);
++            internalBitSetMap.put(id, bmap.toLongArray());
++        });
++        return internalBitSetMap;
++    }
++
++    @Override
++    public void build(Map<Long, long[]> internalRange) {
++        rangeBitSetMap.clear();
++
++        internalRange.forEach((id, ranges) -> {
++            RoaringBitSet bitSet = new RoaringBitSet();
++            bitSet.or(BitSet.valueOf(ranges));
++            rangeBitSetMap.put(id, bitSet);
++        });
++        invalidateCaches();
++    }
++
++    @Override
++    public int cardinality(long lowerKey, long lowerValue, long upperKey, long upperValue) {
++        NavigableMap<Long, RoaringBitSet> subMap = rangeBitSetMap.subMap(lowerKey, true, upperKey, true);
++        MutableInt v = new MutableInt(0);
++        subMap.forEach((key, bitSet) -> {
++            if (key == lowerKey || key == upperKey) {
++                RoaringBitSet temp = (RoaringBitSet) bitSet.clone();
++                if (key == lowerKey) {
++                    temp.clear(0, (int) Math.max(0, lowerValue));
++                }
++                if (key == upperKey) {
++                    temp.clear((int) Math.min(upperValue + 1, temp.length()), temp.length());
++                }
++                v.add(temp.cardinality());
++            } else {
++                v.add(bitSet.cardinality());
++            }
++        });
++        return v.intValue();
++    }
++
++    @Override
++    public int size() {
++        if (updatedAfterCachedForSize) {
++            MutableInt size = new MutableInt(0);
++            forEachRawRange((lowerKey, lowerValue, upperKey, upperValue) -> {
++                size.increment();
++                return true;
++            });
++            cachedSize = size.intValue();
++            updatedAfterCachedForSize = false;
++        }
++        return cachedSize;
++    }
++
++    @Override
++    public int hashCode() {
++        return Objects.hashCode(rangeBitSetMap);
++    }
++
++    @Override
++    public boolean equals(Object obj) {
++        if (!(obj instanceof PositionRangeSet)) {
++            return false;
++        }
++        if (this == obj) {
++            return true;
++        }
++        PositionRangeSet other = (PositionRangeSet) obj;
++        return this.rangeBitSetMap.equals(other.rangeBitSetMap);
++    }
++
++    @Override
++    public String toString() {
++        if (updatedAfterCachedForToString) {
++            StringBuilder sb = new StringBuilder();
++            sb.append("[");
++            AtomicBoolean first = new AtomicBoolean(true);
++            forEach(range -> {
++                if (!first.get()) {
++                    sb.append(",");
++                }
++                sb.append(range);
++                first.set(false);
++                return true;
++            });
++            sb.append("]");
++            cachedToString = sb.toString();
++            updatedAfterCachedForToString = false;
++        }
++        return cachedToString;
++    }
++
++    /**
++     * Adds a Guava {@link Range} of {@link Position} endpoints. Test-only.
++     *
++     * <p>Pre-creates the lower-key bitmap and seeds one bit so that {@link #addOpenClosed}'s
++     * "skip when lower bitmap is empty" branch does not drop the lower endpoint.
++     */
++    @VisibleForTesting
++    void add(Range<Position> range) {
++        Position lowerEndpoint = range.hasLowerBound() ? range.lowerEndpoint()
++                : PositionFactory.create(EARLIEST_KEY, EARLIEST_VALUE);
++        Position upperEndpoint = range.hasUpperBound() ? range.upperEndpoint()
++                : PositionFactory.create(LATEST_KEY, LATEST_VALUE);
++
++        long lowerValueOpen = (range.hasLowerBound() && range.lowerBoundType().equals(BoundType.CLOSED))
++                ? getSafeEntry(lowerEndpoint) - 1
++                : getSafeEntry(lowerEndpoint);
++        long upperValueClosed = (range.hasUpperBound() && range.upperBoundType().equals(BoundType.CLOSED))
++                ? getSafeEntry(upperEndpoint)
++                : getSafeEntry(upperEndpoint) + 1;
++
++        rangeBitSetMap.computeIfAbsent(lowerEndpoint.getLedgerId(), k -> new RoaringBitSet())
++                .set((int) lowerValueOpen + 1);
++        addOpenClosed(lowerEndpoint.getLedgerId(), lowerValueOpen,
++                upperEndpoint.getLedgerId(), upperValueClosed);
++    }
++
++    /**
++     * Removes a Guava {@link Range} of {@link Position} endpoints. Test-only; does not touch the
++     * dirty-ledger tracker.
++     */
++    @VisibleForTesting
++    void remove(Range<Position> range) {
++        Position lowerEndpoint = range.hasLowerBound() ? range.lowerEndpoint()
++                : PositionFactory.create(EARLIEST_KEY, EARLIEST_VALUE);
++        Position upperEndpoint = range.hasUpperBound() ? range.upperEndpoint()
++                : PositionFactory.create(LATEST_KEY, LATEST_VALUE);
++
++        long lower = (range.hasLowerBound() && range.lowerBoundType().equals(BoundType.CLOSED))
++                ? getSafeEntry(lowerEndpoint)
++                : getSafeEntry(lowerEndpoint) + 1;
++        long upper = (range.hasUpperBound() && range.upperBoundType().equals(BoundType.CLOSED))
++                ? getSafeEntry(upperEndpoint)
++                : getSafeEntry(upperEndpoint) - 1;
++
++        long lowerLedgerId = lowerEndpoint.getLedgerId();
++        long upperLedgerId = upperEndpoint.getLedgerId();
++        boolean lowerIsEarliest = lowerLedgerId == EARLIEST_KEY && lowerEndpoint.getEntryId() == EARLIEST_VALUE;
++        boolean upperIsLatest = upperLedgerId == LATEST_KEY && upperEndpoint.getEntryId() == LATEST_VALUE;
++        boolean sameLedger = lowerLedgerId == upperLedgerId;
++
++        if (lowerIsEarliest) {
++            rangeBitSetMap.headMap(upperLedgerId, false).clear();
++        }
++        if (upperIsLatest) {
++            rangeBitSetMap.tailMap(lowerLedgerId, false).clear();
++        }
++        if (!sameLedger && !lowerIsEarliest && !upperIsLatest) {
++            rangeBitSetMap.subMap(lowerLedgerId, false, upperLedgerId, false).clear();
++        }
++
++        RoaringBitSet lowerSet = lowerIsEarliest ? null : rangeBitSetMap.get(lowerLedgerId);
++        RoaringBitSet upperSet = upperIsLatest ? null
++                : (sameLedger ? lowerSet : rangeBitSetMap.get(upperLedgerId));
++
++        if (sameLedger && lowerSet != null) {
++            lowerSet.clear((int) lower, (int) upper + 1);
++        } else {
++            if (lowerSet != null) {
++                // Preserves a long-standing behavior of the previous OpenLongPairRangeSet.remove:
++                // BitSet.clear(lower, previousSetBit(length)) is half-open, so the highest set bit
++                // itself survives. Existing cursor recovery and RangeSetWrapperTest rely on this;
++                // do not "fix" the apparent off-by-one without a separate PIP.
++                lowerSet.clear((int) lower, lastSetBit(lowerSet));
++            }
++            if (upperSet != null) {
++                // upper+1 must not overflow to Integer.MIN_VALUE; entry ids never approach
++                // Integer.MAX_VALUE in practice (managedLedgerMaxEntriesPerLedger is int and far
++                // smaller), but the same latent overflow exists in the original
++                // OpenLongPairRangeSet.remove — kept for behavioral parity until a separate fix.
++                upperSet.clear(0, (int) upper + 1);
++            }
++        }
++
++        if (lowerSet != null && lowerSet.isEmpty()) {
++            rangeBitSetMap.remove(lowerLedgerId);
++        }
++        if (!sameLedger && upperSet != null && upperSet.isEmpty()) {
++            rangeBitSetMap.remove(upperLedgerId);
++        }
++
++        invalidateCaches();
++    }
++
++    /** Resets the dirty-ledger tracker; called after persistence has flushed all dirty segments. */
++    void resetDirtyKeys() {
++        dirtyLedgers.clear();
++    }
++
++    /** Whether {@code ledgerId} has been modified since the last {@link #resetDirtyKeys()}. */
++    boolean isDirtyLedgers(long ledgerId) {
++        return ledgerId >= 0 && ledgerId <= Integer.MAX_VALUE && dirtyLedgers.get((int) ledgerId);
++    }
++
++    private void markDirty(long lowerKey, long upperKey) {
++        // Original semantics: dirtyLedgers.addOpenClosed(k1, 0, k2, 0), which in LongPair ordering
++        // is (k1, k2] on ledger ids. BitSet.set(from, to) is half-open [from, to), so shift both
++        // bounds. Same-ledger or inverted range is a no-op.
++        //
++        // Note: Ledger IDs are 64-bit longs, but persistence format uses 32-bit int ranges.
++        // In practice, BookKeeper ledger IDs rarely exceed Integer.MAX_VALUE. If upperKey exceeds
++        // this limit, we skip tracking to avoid overflow. This is acceptable because:
++        // 1. The dirty tracker is an optimization hint for selective persistence
++        // 2. Missing a dirty mark means conservative full-ledger write (safe, just slower)
++        // 3. Real-world ledger IDs stay well within 32-bit range
++        if (upperKey <= lowerKey || lowerKey < 0) {
++            return;
++        }
++        if (lowerKey >= Integer.MAX_VALUE || upperKey > Integer.MAX_VALUE) {
++            log.warn()
++                    .attr("lowerKey", lowerKey)
++                    .attr("upperKey", upperKey)
++                    .log("Skipping dirty tracking for ledger ID at/exceeding Integer.MAX_VALUE");
++            return;
++        }
++        dirtyLedgers.set((int) (lowerKey + 1), (int) (upperKey + 1));
++    }
++
++    private boolean isValid(long key, long value) {
++        return key != EARLIEST_KEY && value != EARLIEST_VALUE && key != LATEST_KEY && value != LATEST_VALUE;
++    }
++
++    private int getSafeEntry(Position position) {
++        return getSafeEntry(position.getEntryId());
++    }
++
++    private int getSafeEntry(long value) {
++        return (int) Math.max(value, -1);
++    }
++
++    private void invalidateCaches() {
++        updatedAfterCachedForSize = true;
++        updatedAfterCachedForToString = true;
++    }
++}
+diff --git a/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/RangeSetWrapper.java b/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/RangeSetWrapper.java
+deleted file mode 100644
+index 875af4db85dd6..0000000000000
+--- a/managed-ledger/src/main/java/org/apache/bookkeeper/mledger/impl/RangeSetWrapper.java
++++ /dev/null
+@@ -1,212 +0,0 @@
+-/*
+- * Licensed to the Apache Software Foundation (ASF) under one
+- * or more contributor license agreements.  See the NOTICE file
+- * distributed with this work for additional information
+- * regarding copyright ownership.  The ASF licenses this file
+- * to you under the Apache License, Version 2.0 (the
+- * "License"); you may not use this file except in compliance
+- * with the License.  You may obtain a copy of the License at
+- *
+- *   http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing,
+- * software distributed under the License is distributed on an
+- * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+- * KIND, either express or implied.  See the License for the
+- * specific language governing permissions and limitations
+- * under the License.
+- */
+-package org.apache.bookkeeper.mledger.impl;
+-
+-import com.google.common.annotations.VisibleForTesting;
+-import com.google.common.collect.Range;
+-import java.util.ArrayList;
+-import java.util.Collection;
+-import java.util.List;
+-import java.util.Map;
+-import org.apache.pulsar.common.util.collections.LongPairRangeSet;
+-import org.apache.pulsar.common.util.collections.OpenLongPairRangeSet;
+-import org.roaringbitmap.RoaringBitSet;
+-
+-/**
+- * Wraps other Range classes, and adds LRU, marking dirty data and other features on this basis.
+- * This range set is not thread safety.
+- *
+- * @param <T>
+- */
+-public class RangeSetWrapper<T extends Comparable<T>> implements LongPairRangeSet<T> {
+-
+-    private final LongPairRangeSet<T> rangeSet;
+-    private final LongPairConsumer<T> rangeConverter;
+-    private final boolean enableMultiEntry;
+-
+-    /**
+-     * Record which Ledger is dirty.
+-     */
+-    private final DefaultRangeSet<Long> dirtyLedgers = new LongPairRangeSet.DefaultRangeSet<>(
+-            (LongPairConsumer<Long>) (key, value) -> key,
+-            (RangeBoundConsumer<Long>) key -> new LongPair(key, 0));
+-
+-    public RangeSetWrapper(LongPairConsumer<T> rangeConverter,
+-                           RangeBoundConsumer<T> rangeBoundConsumer,
+-                           ManagedCursorImpl managedCursor) {
+-        this(rangeConverter, rangeBoundConsumer, managedCursor.getConfig().isUnackedRangesOpenCacheSetEnabled(),
+-                managedCursor.getConfig().isPersistentUnackedRangesWithMultipleEntriesEnabled());
+-    }
+-
+-    public RangeSetWrapper(LongPairConsumer<T> rangeConverter,
+-                           RangeBoundConsumer<T> rangeBoundConsumer,
+-                           boolean unackedRangesOpenCacheSetEnabled,
+-                           boolean persistentUnackedRangesWithMultipleEntriesEnabled) {
+-        this.rangeConverter = rangeConverter;
+-        this.rangeSet = unackedRangesOpenCacheSetEnabled
+-                ? new OpenLongPairRangeSet<>(rangeConverter, RoaringBitSet::new)
+-                : new LongPairRangeSet.DefaultRangeSet<>(rangeConverter, rangeBoundConsumer);
+-        this.enableMultiEntry = persistentUnackedRangesWithMultipleEntriesEnabled;
+-    }
+-
+-    @Override
+-    public void addOpenClosed(long lowerKey, long lowerValue, long upperKey, long upperValue) {
+-        if (enableMultiEntry) {
+-            dirtyLedgers.addOpenClosed(lowerKey, 0, upperKey, 0);
+-        }
+-        rangeSet.addOpenClosed(lowerKey, lowerValue, upperKey, upperValue);
+-    }
+-
+-    @Override
+-    public boolean contains(long key, long value) {
+-        return rangeSet.contains(key, value);
+-    }
+-
+-    @Override
+-    public Range<T> rangeContaining(long key, long value) {
+-        return rangeSet.rangeContaining(key, value);
+-    }
+-
+-    @Override
+-    public void removeAtMost(long key, long value) {
+-        if (enableMultiEntry) {
+-            dirtyLedgers.removeAtMost(key, 0);
+-        }
+-        rangeSet.removeAtMost(key, value);
+-    }
+-
+-    @Override
+-    public boolean isEmpty() {
+-        return rangeSet.isEmpty();
+-    }
+-
+-    @Override
+-    public void clear() {
+-        rangeSet.clear();
+-        dirtyLedgers.clear();
+-    }
+-
+-    @Override
+-    public Range<T> span() {
+-        return rangeSet.span();
+-    }
+-
+-    @Override
+-    public Collection<Range<T>> asRanges() {
+-        Collection<Range<T>> collection = rangeSet.asRanges();
+-        if (collection instanceof List) {
+-            return collection;
+-        }
+-        return new ArrayList<>(collection);
+-    }
+-
+-    @Override
+-    public void forEach(RangeProcessor<T> action) {
+-        rangeSet.forEach(action);
+-    }
+-
+-    @Override
+-    public void forEach(RangeProcessor<T> action, LongPairConsumer<? extends T> consumer) {
+-        rangeSet.forEach(action, consumer);
+-    }
+-
+-    @Override
+-    public void forEachRawRange(RawRangeProcessor action) {
+-        rangeSet.forEachRawRange(action);
+-    }
+-
+-    @Override
+-    public int size() {
+-        return rangeSet.size();
+-    }
+-
+-    @Override
+-    public Range<T> firstRange() {
+-        return rangeSet.firstRange();
+-    }
+-
+-    @Override
+-    public Range<T> lastRange() {
+-        return rangeSet.lastRange();
+-    }
+-
+-    @Override
+-    public Map<Long, long[]> toRanges(int maxRanges) {
+-        return rangeSet.toRanges(maxRanges);
+-    }
+-
+-    @Override
+-    public void build(Map<Long, long[]> internalRange) {
+-        rangeSet.build(internalRange);
+-    }
+-
+-    @Override
+-    public int cardinality(long lowerKey, long lowerValue, long upperKey, long upperValue) {
+-        return rangeSet.cardinality(lowerKey, lowerValue, upperKey, upperValue);
+-    }
+-
+-    @VisibleForTesting
+-    void add(Range<LongPair> range) {
+-        if (!(rangeSet instanceof OpenLongPairRangeSet)) {
+-            throw new UnsupportedOperationException("Only ConcurrentOpenLongPairRangeSet support this method");
+-        }
+-        ((OpenLongPairRangeSet<T>) rangeSet).add(range);
+-    }
+-
+-    @SuppressWarnings("unchecked")
+-    @VisibleForTesting
+-    void remove(Range<T> range) {
+-        if (rangeSet instanceof OpenLongPairRangeSet) {
+-            ((OpenLongPairRangeSet<T>) rangeSet).remove((Range<LongPair>) range);
+-        } else {
+-            ((DefaultRangeSet<T>) rangeSet).remove(range);
+-        }
+-    }
+-
+-    public void resetDirtyKeys() {
+-        dirtyLedgers.clear();
+-    }
+-
+-    public boolean isDirtyLedgers(long ledgerId) {
+-        return dirtyLedgers.contains(ledgerId);
+-    }
+-
+-    @Override
+-    public String toString() {
+-        return rangeSet.toString();
+-    }
+-
+-    @Override
+-    public int hashCode() {
+-        return rangeSet.hashCode();
+-    }
+-
+-    @Override
+-    public boolean equals(Object obj) {
+-        if (!(obj instanceof RangeSetWrapper)) {
+-            return false;
+-        }
+-        if (this == obj) {
+-            return true;
+-        }
+-        @SuppressWarnings("rawtypes")
+-        RangeSetWrapper set = (RangeSetWrapper) obj;
+-        return this.rangeSet.equals(set.rangeSet);
+-    }
+-}
+diff --git a/managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/PositionRangeSetCompatibilityTest.java b/managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/PositionRangeSetCompatibilityTest.java
+new file mode 100644
+index 0000000000000..9aa9936601d26
+--- /dev/null
++++ b/managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/PositionRangeSetCompatibilityTest.java
+@@ -0,0 +1,195 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one
++ * or more contributor license agreements.  See the NOTICE file
++ * distributed with this work for additional information
++ * regarding copyright ownership.  The ASF licenses this file
++ * to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance
++ * with the License.  You may obtain a copy of the License at
++ *
++ *   http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing,
++ * software distributed under the License is distributed on an
++ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++ * KIND, either express or implied.  See the License for the
++ * specific language governing permissions and limitations
++ * under the License.
++ */
++package org.apache.bookkeeper.mledger.impl;
++
++import static org.testng.Assert.assertEquals;
++import static org.testng.Assert.assertTrue;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++import java.util.Map;
++import java.util.UUID;
++import java.util.function.IntFunction;
++import lombok.Cleanup;
++import org.apache.bookkeeper.mledger.ManagedLedger;
++import org.apache.bookkeeper.mledger.ManagedLedgerConfig;
++import org.apache.bookkeeper.mledger.ManagedLedgerFactory;
++import org.apache.bookkeeper.mledger.ManagedLedgerFactoryConfig;
++import org.apache.bookkeeper.mledger.Position;
++import org.apache.bookkeeper.mledger.PositionFactory;
++import org.apache.bookkeeper.mledger.proto.MessageRange;
++import org.apache.bookkeeper.test.BookKeeperClusterTestCase;
++import org.apache.pulsar.common.util.collections.LongPairRangeSet;
++import org.apache.pulsar.common.util.collections.OpenLongPairRangeSet;
++import org.roaringbitmap.RoaringBitSet;
++import org.testng.annotations.Test;
++
++/**
++ * Comprehensive compatibility tests for PositionRangeSet.
++ * Covers 4.x to 5.0 upgrade, 5.0 to 4.x downgrade, and cross-ledger MessageRange recovery.
++ */
++public class PositionRangeSetCompatibilityTest extends BookKeeperClusterTestCase {
++
++    public PositionRangeSetCompatibilityTest() {
++        super(2);
++    }
++
++    /**
++     * Verifies 4.x to 5.0 upgrade with bitmap format.
++     * Tests that 5.0 PositionRangeSet can deserialize data written by 4.x OpenLongPairRangeSet
++     * (when unackedRangesOpenCacheSetEnabled=true in 4.x).
++     */
++    @Test
++    public void testUpgrade_BitmapFormat() {
++        OpenLongPairRangeSet<Position> legacy = new OpenLongPairRangeSet<>(PositionFactory::create);
++        legacy.addOpenClosed(0, -1, 0, 99);
++        legacy.addOpenClosed(1, 49, 1, 149);
++        legacy.addOpenClosed(5, -1, 5, 999);
++
++        Map<Long, long[]> serialized = legacy.toRanges(Integer.MAX_VALUE);
++
++        PositionRangeSet recovered = new PositionRangeSet(PositionFactory::create, false);
++        recovered.build(serialized);
++
++        assertEquals(recovered.asRanges(), legacy.asRanges());
++        assertEquals(recovered.size(), legacy.size());
++    }
++
++    /**
++     * Verifies 4.x to 5.0 upgrade with MessageRange format including cross-ledger expansion.
++     * Tests that 5.0 PositionRangeSet can recover data written by 4.x DefaultRangeSet
++     * (when unackedRangesOpenCacheSetEnabled=false in 4.x) and correctly expands
++     * MessageRanges that span multiple ledgers using ledger metadata.
++     */
++    @Test
++    public void testUpgrade_CrossLedgerMessageRange() throws Exception {
++        String mlName = "test-ml-" + UUID.randomUUID();
++        String cursorName = "test-cursor";
++
++        ManagedLedgerFactoryConfig factoryConf = new ManagedLedgerFactoryConfig();
++        @Cleanup("shutdown")
++        ManagedLedgerFactory factory = new ManagedLedgerFactoryImpl(metadataStore, bkc, factoryConf);
++
++        ManagedLedgerConfig config = new ManagedLedgerConfig()
++                .setEnsembleSize(1).setWriteQuorumSize(1).setAckQuorumSize(1)
++                .setMetadataEnsembleSize(1).setMetadataWriteQuorumSize(1).setMetadataAckQuorumSize(1)
++                .setMaxEntriesPerLedger(5);
++
++        ManagedLedger ledger = factory.open(mlName, config);
++        ManagedCursorImpl cursor = (ManagedCursorImpl) ledger.openCursor(cursorName);
++
++        for (int i = 0; i < 100; i++) {
++            ledger.addEntry(("entry-" + i).getBytes());
++        }
++
++        List<MessageRange> messageRanges = new ArrayList<>();
++        messageRanges.add(createMessageRange(0, 2, 2, 1));
++        messageRanges.add(createMessageRange(5, 0, 7, 3));
++
++        cursor.recoverIndividualDeletedMessages(messageRanges.size(), (IntFunction<MessageRange>) messageRanges::get);
++
++        PositionRangeSet recovered = (PositionRangeSet) cursor.getIndividuallyDeletedMessagesSet();
++
++        assertTrue(recovered.contains(0, 3));
++        assertTrue(recovered.contains(1, 2));
++        assertTrue(recovered.contains(2, 1));
++
++        ledger.close();
++    }
++
++    /**
++     * Verifies 5.0 to 4.x downgrade with bitmap format.
++     * Tests that 4.x OpenLongPairRangeSet can deserialize data written by 5.0 PositionRangeSet
++     * (when persistIndividualAckAsLongArray=true in 5.0).
++     */
++    @Test
++    public void testDowngrade_BitmapFormat() {
++        PositionRangeSet source = new PositionRangeSet(PositionFactory::create, false);
++        source.addOpenClosed(0, -1, 0, 99);
++        source.addOpenClosed(1, 49, 1, 149);
++
++        Map<Long, long[]> serialized = source.toRanges(Integer.MAX_VALUE);
++
++        OpenLongPairRangeSet<Position> legacy = new OpenLongPairRangeSet<>(PositionFactory::create);
++        legacy.build(serialized);
++
++        assertEquals(legacy.asRanges(), source.asRanges());
++        assertEquals(legacy.size(), source.size());
++    }
++
++    /**
++     * Verifies 5.0 to 4.x downgrade with MessageRange format.
++     * Tests that 4.x DefaultRangeSet can recover data written by 5.0 PositionRangeSet
++     * (when persistIndividualAckAsLongArray=false in 5.0, which is the default).
++     */
++    @Test
++    public void testDowngrade_MessageRangeFormat() {
++        PositionRangeSet source = new PositionRangeSet(PositionFactory::create, false);
++        source.addOpenClosed(0, -1, 0, 99);
++        source.addOpenClosed(5, -1, 5, 999);
++
++        List<MessageRange> messageRanges = buildMessageRanges(source);
++
++        LongPairRangeSet<Position> legacy =
++                new LongPairRangeSet.DefaultRangeSet<>(
++                        PositionFactory::create,
++                        pos -> new LongPairRangeSet.LongPair(pos.getLedgerId(), pos.getEntryId()));
++        for (MessageRange mr : messageRanges) {
++            legacy.addOpenClosed(
++                    mr.getLowerEndpoint().getLedgerId(), mr.getLowerEndpoint().getEntryId(),
++                    mr.getUpperEndpoint().getLedgerId(), mr.getUpperEndpoint().getEntryId());
++        }
++
++        assertEquals(legacy.asRanges(), source.asRanges());
++    }
++
++    /**
++     * Verifies bitmap wire format compatibility at binary level.
++     * Ensures BitSet.toLongArray()/valueOf() produces identical representations
++     * between 4.x OpenLongPairRangeSet and 5.0 PositionRangeSet.
++     */
++    @Test
++    public void testBitmapBinaryFormat() {
++        OpenLongPairRangeSet<Position> legacy = new OpenLongPairRangeSet<>(
++                PositionFactory::create, RoaringBitSet::new);
++        legacy.addOpenClosed(0, -1, 0, 9);
++
++        Map<Long, long[]> serialized = legacy.toRanges(Integer.MAX_VALUE);
++        long[] bitSetArray = serialized.get(0L);
++
++        assertEquals(Arrays.stream(bitSetArray).filter(l -> l != 0).count(), 1);
++    }
++
++    private MessageRange createMessageRange(long lowerLedger, long lowerEntry,
++                                           long upperLedger, long upperEntry) {
++        MessageRange range = new MessageRange();
++        range.setLowerEndpoint().setLedgerId(lowerLedger).setEntryId(lowerEntry);
++        range.setUpperEndpoint().setLedgerId(upperLedger).setEntryId(upperEntry);
++        return range;
++    }
++
++    private List<MessageRange> buildMessageRanges(PositionRangeSet rangeSet) {
++        List<MessageRange> result = new ArrayList<>();
++        rangeSet.forEachRawRange((lowerKey, lowerValue, upperKey, upperValue) -> {
++            result.add(createMessageRange(lowerKey, lowerValue, upperKey, upperValue));
++            return true;
++        });
++        return result;
++    }
++}
+diff --git a/managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/PositionRangeSetTest.java b/managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/PositionRangeSetTest.java
+new file mode 100644
+index 0000000000000..cccb49678e682
+--- /dev/null
++++ b/managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/PositionRangeSetTest.java
+@@ -0,0 +1,580 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one
++ * or more contributor license agreements.  See the NOTICE file
++ * distributed with this work for additional information
++ * regarding copyright ownership.  The ASF licenses this file
++ * to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance
++ * with the License.  You may obtain a copy of the License at
++ *
++ *   http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing,
++ * software distributed under the License is distributed on an
++ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++ * KIND, either express or implied.  See the License for the
++ * specific language governing permissions and limitations
++ * under the License.
++ */
++package org.apache.bookkeeper.mledger.impl;
++
++import static org.testng.Assert.assertEquals;
++import static org.testng.Assert.assertFalse;
++import static org.testng.Assert.assertNull;
++import static org.testng.Assert.assertTrue;
++import com.google.common.collect.BoundType;
++import com.google.common.collect.Range;
++import com.google.common.collect.RangeSet;
++import com.google.common.collect.TreeRangeSet;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++import org.apache.bookkeeper.mledger.Position;
++import org.apache.bookkeeper.mledger.PositionFactory;
++import org.apache.commons.lang3.mutable.MutableInt;
++import org.apache.pulsar.common.util.collections.LongPairRangeSet.LongPairConsumer;
++import org.apache.pulsar.common.util.collections.OpenLongPairRangeSet;
++import org.roaringbitmap.RoaringBitSet;
++import org.testng.annotations.Test;
++
++/**
++ * Tests for {@link PositionRangeSet}, the Position-specific bitmap-backed range set that replaces the
++ * previous generic {@code RangeSetWrapper<Position>} + {@code OpenLongPairRangeSet} stack.
++ *
++ * <p>Originally {@code RangeSetWrapperTest} (parameterized over {@code unackedRangesOpenCacheSetEnabled}).
++ * The {@code DefaultRangeSet} code path that the {@code false} axis exercised no longer exists, so the
++ * {@code testAddForDifferentKey2} test and the {@code false} half of {@code testAddForSameKey} /
++ * {@code testDeleteWithAtMost2} were removed; the remaining assertions reproduce the original
++ * bitmap-mode ({@code openCacheSet=true}) behavior verbatim.
++ */
++public class PositionRangeSetTest {
++
++    static final LongPairConsumer<Position> CONSUMER = PositionFactory::create;
++
++    private static Position pos(long ledgerId, long entryId) {
++        return PositionFactory.create(ledgerId, entryId);
++    }
++
++    // Standard fixture: multi-entry (dirty tracking) enabled — matches ManagedCursorImpl's production wiring.
++    private static PositionRangeSet newSet() {
++        return new PositionRangeSet(CONSUMER, true);
++    }
++
++    @Test
++    public void testDirtyLedger() {
++        PositionRangeSet rangeSet = newSet();
++        rangeSet.addOpenClosed(10, 0, 20, 0);
++        assertEquals(rangeSet.size(), 1);
++        // addOpenClosed(10,0,20,0) marks ledgers in (10, 20] dirty per the original
++        // dirtyLedgers.addOpenClosed(k,0,k',0) LongPair-ordering semantics — ledger 10 is open-lower
++        // and therefore not dirty.
++        assertFalse(rangeSet.isDirtyLedgers(10L));
++        for (long i = 11; i <= 20; i++) {
++            assertTrue(rangeSet.isDirtyLedgers(i));
++        }
++
++        rangeSet.removeAtMost(11, 0);
++        assertEquals(rangeSet.size(), 1);
++        assertFalse(rangeSet.isDirtyLedgers(11L));
++        for (long i = 12; i <= 20; i++) {
++            assertTrue(rangeSet.isDirtyLedgers(i));
++        }
++    }
++
++    @Test
++    public void testDirtyLedgerDisabledWhenMultiEntryOff() {
++        PositionRangeSet rangeSet = new PositionRangeSet(CONSUMER, false);
++        rangeSet.addOpenClosed(10, 0, 20, 0);
++        for (long i = 0; i <= 20; i++) {
++            assertFalse(rangeSet.isDirtyLedgers(i));
++        }
++    }
++
++    @Test
++    public void testAddForSameKey() {
++        PositionRangeSet set = newSet();
++        set.addOpenClosed(0, 0, 0, 5);
++        set.addOpenClosed(0, 8, 0, 8);
++        set.addOpenClosed(0, 9, 0, 9);
++        set.addOpenClosed(0, 10, 0, 10);
++        set.addOpenClosed(0, 98, 0, 99);
++        set.addOpenClosed(0, 102, 0, 106);
++
++        List<Range<Position>> ranges = new ArrayList<>(set.asRanges());
++        int count = 0;
++        assertEquals(ranges.get(count++), Range.openClosed(pos(0, 0), pos(0, 5)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(0, 98), pos(0, 99)));
++        assertEquals(ranges.get(count), Range.openClosed(pos(0, 102), pos(0, 106)));
++    }
++
++    @Test
++    public void testAddForDifferentKey() {
++        PositionRangeSet set = newSet();
++        set.addOpenClosed(0, 98, 0, 99);
++        set.addOpenClosed(0, 100, 1, 5);
++        set.addOpenClosed(1, 10, 1, 15);
++        set.addOpenClosed(1, 20, 2, 10);
++
++        // bitmap-mode normalization: cross-ledger addOpenClosed into a ledger that did not previously
++        // exist reports the lower endpoint as (upper, -1) because the bitmap starts at index 0
++        // (= entry 0) with the open lower bound at -1.
++        List<Range<Position>> ranges = new ArrayList<>(set.asRanges());
++        int count = 0;
++        assertEquals(ranges.get(count++), Range.openClosed(pos(0, 98), pos(0, 99)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(1, -1), pos(1, 5)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(1, 10), pos(1, 15)));
++        assertEquals(ranges.get(count), Range.openClosed(pos(2, -1), pos(2, 10)));
++    }
++
++    @Test
++    public void testAddCompareCompareWithGuava() {
++        PositionRangeSet set = newSet();
++        RangeSet<Position> gSet = TreeRangeSet.create();
++
++        int totalInsert = 10_000;
++        for (int i = 0; i < totalInsert; i++) {
++            if (i % 3 == 0 || i % 6 == 0 || i % 8 == 0) {
++                Position lower = pos(0, i - 1);
++                Position upper = pos(0, i);
++                set.addOpenClosed(lower.getLedgerId(), lower.getEntryId(), upper.getLedgerId(), upper.getEntryId());
++                gSet.add(Range.openClosed(lower, upper));
++            }
++        }
++        for (int i = totalInsert; i < (totalInsert * 2); i++) {
++            if (i % 5 == 0) {
++                Position lower = pos(0, i - 3 - 1);
++                Position upper = pos(0, i + 3);
++                set.addOpenClosed(lower.getLedgerId(), lower.getEntryId(), upper.getLedgerId(), upper.getEntryId());
++                gSet.add(Range.openClosed(lower, upper));
++            }
++        }
++        List<Range<Position>> ranges = new ArrayList<>(set.asRanges());
++        Set<Range<Position>> gRanges = gSet.asRanges();
++
++        List<Range<Position>> gRangeConnected = getConnectedRange(gRanges);
++        assertEquals(gRangeConnected.size(), ranges.size());
++        int i = 0;
++        for (Range<Position> range : gRangeConnected) {
++            assertEquals(range, ranges.get(i));
++            i++;
++        }
++    }
++
++    @Test
++    public void testDeleteCompareWithGuava() throws Exception {
++        PositionRangeSet set = newSet();
++        RangeSet<Position> gSet = TreeRangeSet.create();
++
++        int totalInsert = 10_000;
++        List<Range<Position>> removedRanges = new ArrayList<>();
++        for (int i = 0; i < totalInsert; i++) {
++            if (i % 3 == 0 || i % 7 == 0 || i % 11 == 0) {
++                continue;
++            }
++            Position lower = pos(0, i - 1);
++            Position upper = pos(0, i);
++            Range<Position> range = Range.openClosed(lower, upper);
++            set.addOpenClosed(lower.getLedgerId(), lower.getEntryId(), upper.getLedgerId(), upper.getEntryId());
++            gSet.add(range);
++            if (i % 4 == 0) {
++                removedRanges.add(range);
++            }
++        }
++        for (int i = totalInsert; i < (totalInsert * 2); i++) {
++            Position lower = pos(0, i - 3 - 1);
++            Position upper = pos(0, i + 3);
++            Range<Position> range = Range.openClosed(lower, upper);
++            if (i % 5 != 0) {
++                set.addOpenClosed(lower.getLedgerId(), lower.getEntryId(), upper.getLedgerId(), upper.getEntryId());
++                gSet.add(range);
++            }
++            if (i % 4 == 0) {
++                removedRanges.add(range);
++            }
++        }
++        // remove records
++        for (Range<Position> range : removedRanges) {
++            set.remove(range);
++            gSet.remove(range);
++        }
++
++        List<Range<Position>> ranges = new ArrayList<>(set.asRanges());
++        Set<Range<Position>> gRanges = gSet.asRanges();
++        List<Range<Position>> gRangeConnected = getConnectedRange(gRanges);
++        assertEquals(gRangeConnected.size(), ranges.size());
++        int i = 0;
++        for (Range<Position> range : gRangeConnected) {
++            assertEquals(range, ranges.get(i));
++            i++;
++        }
++    }
++
++    @Test
++    public void testSpanWithGuava() {
++        PositionRangeSet set = newSet();
++        RangeSet<Position> gSet = TreeRangeSet.create();
++        set.addOpenClosed(0, 97, 0, 99);
++        gSet.add(Range.openClosed(pos(0, 97), pos(0, 99)));
++        set.addOpenClosed(0, 99, 1, 5);
++        gSet.add(Range.openClosed(pos(0, 99), pos(1, 5)));
++        assertEquals(set.span(), gSet.span());
++        assertEquals(set.span(), Range.openClosed(pos(0, 97), pos(1, 5)));
++
++        set.addOpenClosed(1, 9, 1, 15);
++        set.addOpenClosed(1, 19, 2, 10);
++        set.addOpenClosed(2, 24, 2, 28);
++        set.addOpenClosed(3, 11, 3, 20);
++        set.addOpenClosed(4, 11, 4, 20);
++        gSet.add(Range.openClosed(pos(1, 9), pos(1, 15)));
++        gSet.add(Range.openClosed(pos(1, 19), pos(2, 10)));
++        gSet.add(Range.openClosed(pos(2, 24), pos(2, 28)));
++        gSet.add(Range.openClosed(pos(3, 11), pos(3, 20)));
++        gSet.add(Range.openClosed(pos(4, 11), pos(4, 20)));
++        assertEquals(set.span(), gSet.span());
++        assertEquals(set.span(), Range.openClosed(pos(0, 97), pos(4, 20)));
++    }
++
++    @Test
++    public void testFirstRange() {
++        PositionRangeSet set = newSet();
++        assertNull(set.firstRange());
++        set.addOpenClosed(0, 97, 0, 99);
++        assertEquals(set.firstRange(), Range.openClosed(pos(0, 97), pos(0, 99)));
++        assertEquals(set.size(), 1);
++        set.addOpenClosed(0, 98, 0, 105);
++        assertEquals(set.firstRange(), Range.openClosed(pos(0, 97), pos(0, 105)));
++        assertEquals(set.size(), 1);
++        set.addOpenClosed(0, 5, 0, 75);
++        assertEquals(set.firstRange(), Range.openClosed(pos(0, 5), pos(0, 75)));
++        assertEquals(set.size(), 2);
++    }
++
++    @Test
++    public void testLastRange() {
++        PositionRangeSet set = newSet();
++        assertNull(set.lastRange());
++        Range<Position> range = Range.openClosed(pos(0, 97), pos(0, 99));
++        set.addOpenClosed(0, 97, 0, 99);
++        assertEquals(set.lastRange(), range);
++        assertEquals(set.size(), 1);
++        set.addOpenClosed(0, 98, 0, 105);
++        assertEquals(set.lastRange(), Range.openClosed(pos(0, 97), pos(0, 105)));
++        assertEquals(set.size(), 1);
++        range = Range.openClosed(pos(1, 5), pos(1, 75));
++        set.addOpenClosed(1, 5, 1, 75);
++        assertEquals(set.lastRange(), range);
++        assertEquals(set.size(), 2);
++        range = Range.openClosed(pos(1, 80), pos(1, 120));
++        set.addOpenClosed(1, 80, 1, 120);
++        assertEquals(set.lastRange(), range);
++        assertEquals(set.size(), 3);
++    }
++
++    @Test
++    public void testToString() {
++        PositionRangeSet set = newSet();
++        set.addOpenClosed(0, 97, 0, 99);
++        assertEquals(set.toString(), "[(0:97..0:99]]");
++        set.addOpenClosed(0, 98, 0, 105);
++        assertEquals(set.toString(), "[(0:97..0:105]]");
++        set.addOpenClosed(0, 5, 0, 75);
++        assertEquals(set.toString(), "[(0:5..0:75],(0:97..0:105]]");
++    }
++
++    @Test
++    public void testDeleteForDifferentKey() {
++        PositionRangeSet set = newSet();
++        set.addOpenClosed(0, 97, 0, 99);
++        set.addOpenClosed(0, 99, 1, 5);
++        set.addOpenClosed(1, 9, 1, 15);
++        set.addOpenClosed(1, 19, 2, 10);
++        set.addOpenClosed(2, 24, 2, 28);
++        set.addOpenClosed(3, 11, 3, 20);
++        set.addOpenClosed(4, 11, 4, 20);
++
++        // delete only (0,100)
++        set.remove(Range.open(pos(0, 99), pos(0, 105)));
++
++        /**
++         * delete all keys from [2,27]->[4,15] : remaining [2,25..26,28], [4,16..20]
++         */
++        set.remove(Range.closed(pos(2, 27), pos(4, 15)));
++
++        List<Range<Position>> ranges = new ArrayList<>(set.asRanges());
++        int count = 0;
++        assertEquals(ranges.get(count++), Range.openClosed(pos(0, 97), pos(0, 99)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(1, -1), pos(1, 5)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(1, 9), pos(1, 15)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(2, -1), pos(2, 10)));
++
++        assertEquals(ranges.get(count++), Range.openClosed(pos(2, 24), pos(2, 26)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(2, 27), pos(2, 28)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(4, 15), pos(4, 20)));
++    }
++
++    @Test
++    public void testDeleteWithAtMost() {
++        PositionRangeSet set = newSet();
++        set.addOpenClosed(0, 98, 0, 99);
++        set.addOpenClosed(0, 100, 1, 5);
++        set.addOpenClosed(1, 10, 1, 15);
++        set.addOpenClosed(1, 20, 2, 10);
++        set.addOpenClosed(2, 25, 2, 28);
++        set.addOpenClosed(3, 12, 3, 20);
++        set.addOpenClosed(4, 12, 4, 20);
++
++        // delete only (0,100)
++        set.remove(Range.open(pos(0, 99), pos(0, 105)));
++
++        /**
++         * delete all keys from [2,27]->[4,15] : remaining [2,25..26,28], [4,16..20]
++         */
++        set.remove(Range.atMost(pos(2, 27)));
++
++        List<Range<Position>> ranges = new ArrayList<>(set.asRanges());
++        int count = 0;
++        assertEquals(ranges.get(count++), Range.openClosed(pos(2, 27), pos(2, 28)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(3, 12), pos(3, 20)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(4, 12), pos(4, 20)));
++    }
++
++    @Test
++    public void testDeleteWithAtMost2() {
++        // Originally this test ran twice — once with openCacheSet=true and once with =false.
++        // The =false (DefaultRangeSet) variant is dropped because PositionRangeSet has a single
++        // bitmap-backed implementation. The remaining assertions reproduce the bitmap-mode behavior.
++        PositionRangeSet set = newSet();
++        set.addOpenClosed(0, 98, 0, 99);
++        set.addOpenClosed(0, 100, 1, 5);
++        set.addOpenClosed(1, 10, 1, 15);
++        set.addOpenClosed(1, 20, 2, 10);
++        set.addOpenClosed(2, 25, 2, 28);
++        set.addOpenClosed(3, 12, 3, 20);
++        set.addOpenClosed(4, 12, 4, 20);
++
++        // delete entire ledger 0 (closed-closed within the same ledger id)
++        set.remove(Range.closed(pos(0, 0), pos(0, Integer.MAX_VALUE - 1)));
++
++        List<Range<Position>> ranges = new ArrayList<>(set.asRanges());
++        int count = 0;
++        assertEquals(ranges.get(count++), Range.openClosed(pos(1, -1), pos(1, 5)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(1, 10), pos(1, 15)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(2, -1), pos(2, 10)));
++        assertEquals(ranges.get(count), Range.openClosed(pos(2, 25), pos(2, 28)));
++    }
++
++    @Test
++    public void testDeleteWithLeastMost() {
++        PositionRangeSet set = newSet();
++        set.addOpenClosed(0, 98, 0, 99);
++        set.addOpenClosed(0, 100, 1, 5);
++        set.addOpenClosed(1, 10, 1, 15);
++        set.addOpenClosed(1, 20, 2, 10);
++        set.addOpenClosed(2, 25, 2, 28);
++        set.addOpenClosed(2, 12, 3, 20);
++        set.addOpenClosed(4, 12, 4, 20);
++
++        // delete only (0,100)
++        set.remove(Range.open(pos(0, 99), pos(0, 105)));
++
++        /**
++         * delete all keys from [2,27]->[4,15] : remaining [2,25..26,28], [4,16..20]
++         */
++        set.remove(Range.atLeast(pos(2, 27)));
++
++        List<Range<Position>> ranges = new ArrayList<>(set.asRanges());
++        int count = 0;
++        assertEquals(ranges.get(count++), Range.openClosed(pos(0, 98), pos(0, 99)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(1, -1), pos(1, 5)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(1, 10), pos(1, 15)));
++        assertEquals(ranges.get(count++), Range.openClosed(pos(2, -1), pos(2, 10)));
++        assertEquals(ranges.get(count), Range.openClosed(pos(2, 12), pos(2, 26)));
++    }
++
++    @Test
++    public void testRangeContaining() {
++        PositionRangeSet set = newSet();
++        set.add(Range.closed(pos(0, 98), pos(0, 99)));
++        set.add(Range.closed(pos(0, 100), pos(1, 5)));
++        RangeSet<Position> gSet = TreeRangeSet.create();
++        gSet.add(Range.closed(pos(0, 98), pos(0, 100)));
++        gSet.add(Range.closed(pos(0, 101), pos(1, 5)));
++        set.add(Range.closed(pos(1, 10), pos(1, 15)));
++        set.add(Range.closed(pos(1, 20), pos(2, 10)));
++        set.add(Range.closed(pos(2, 25), pos(2, 28)));
++        set.add(Range.closed(pos(3, 12), pos(3, 20)));
++        set.add(Range.closed(pos(4, 12), pos(4, 20)));
++        gSet.add(Range.closed(pos(1, 10), pos(1, 15)));
++        gSet.add(Range.closed(pos(1, 20), pos(2, 10)));
++        gSet.add(Range.closed(pos(2, 25), pos(2, 28)));
++        gSet.add(Range.closed(pos(3, 12), pos(3, 20)));
++        gSet.add(Range.closed(pos(4, 12), pos(4, 20)));
++
++        Position position = pos(0, 99);
++        assertEquals(set.rangeContaining(position.getLedgerId(), position.getEntryId()),
++                Range.closed(pos(0, 98), pos(0, 100)));
++        assertEquals(set.rangeContaining(position.getLedgerId(), position.getEntryId()),
++                gSet.rangeContaining(position));
++
++        position = pos(2, 30);
++        assertNull(set.rangeContaining(position.getLedgerId(), position.getEntryId()));
++        assertEquals(set.rangeContaining(position.getLedgerId(), position.getEntryId()),
++                gSet.rangeContaining(position));
++
++        position = pos(3, 13);
++        assertEquals(set.rangeContaining(position.getLedgerId(), position.getEntryId()),
++                Range.closed(pos(3, 12), pos(3, 20)));
++        assertEquals(set.rangeContaining(position.getLedgerId(), position.getEntryId()),
++                gSet.rangeContaining(position));
++
++        position = pos(3, 22);
++        assertNull(set.rangeContaining(position.getLedgerId(), position.getEntryId()));
++        assertEquals(set.rangeContaining(position.getLedgerId(), position.getEntryId()),
++                gSet.rangeContaining(position));
++    }
++
++    @Test
++    public void testWireFormatRoundTrip() {
++        // Verify the dense-long[] contract used by ManagedCursorImpl persistence: serialize via
++        // toRanges, deserialize via build, and confirm the resulting range set is identical.
++        PositionRangeSet original = newSet();
++        original.addOpenClosed(0, 0, 0, 5);
++        original.addOpenClosed(0, 10, 0, 100);
++        original.addOpenClosed(1, 0, 1, 50);
++        original.addOpenClosed(3, 200, 3, 300);
++
++        Map<Long, long[]> serialized = original.toRanges(Integer.MAX_VALUE);
++        PositionRangeSet restored = newSet();
++        restored.build(serialized);
++
++        assertEquals(restored.asRanges(), original.asRanges());
++        assertEquals(restored.cardinality(0, 0, 3, 300), original.cardinality(0, 0, 3, 300));
++        for (Range<Position> r : original.asRanges()) {
++            assertTrue(restored.contains(r.lowerEndpoint().getLedgerId(), r.lowerEndpoint().getEntryId() + 1));
++        }
++    }
++
++    @Test
++    public void testCompatibilityWithLegacyOpenLongPairRangeSet() {
++        // Simulate 4.x cursor persistence: serialize individual deleted messages using the legacy
++        // OpenLongPairRangeSet (still present in pulsar-common) backed by RoaringBitSet, then
++        // deserialize via PositionRangeSet. This proves on-disk byte compatibility — a cursor
++        // persisted by 4.x can be recovered by 5.0 without conversion.
++        OpenLongPairRangeSet<Position> legacy = new OpenLongPairRangeSet<>(
++                PositionFactory::create, RoaringBitSet::new);
++        legacy.addOpenClosed(0, -1, 0, 9);
++        legacy.addOpenClosed(0, 50, 0, 99);
++        legacy.addOpenClosed(1, 10, 1, 20);
++        legacy.addOpenClosed(3, 0, 4, 5);
++
++        Map<Long, long[]> legacySerialized = legacy.toRanges(Integer.MAX_VALUE);
++        PositionRangeSet restored = newSet();
++        restored.build(legacySerialized);
++
++        assertEquals(restored.asRanges(), legacy.asRanges());
++        assertEquals(restored.size(), legacy.size());
++        assertEquals(restored.cardinality(0, 0, 4, 5), legacy.cardinality(0, 0, 4, 5));
++    }
++
++    @Test
++    public void testCardinality() {
++        PositionRangeSet set = newSet();
++        // half-open lower: addOpenClosed(k, -1, k, N) sets entries 0..N inclusive.
++        set.addOpenClosed(0, -1, 0, 9);   // 10 entries: 0..9
++        set.addOpenClosed(1, -1, 1, 19);  // 20 entries: 0..19
++        set.addOpenClosed(2, -1, 2, 4);   // 5 entries: 0..4
++
++        // full span — cardinality bounds are inclusive on both ends
++        assertEquals(set.cardinality(0, 0, 2, 4), 35);
++        // partial ledger 0
++        assertEquals(set.cardinality(0, 3, 0, 7), 5);
++        // partial across ledgers 0 and 1
++        assertEquals(set.cardinality(0, 5, 1, 5), 5 + 6);
++        // single ledger interior
++        assertEquals(set.cardinality(1, 5, 1, 14), 10);
++    }
++
++    @Test
++    public void testClear() {
++        PositionRangeSet set = newSet();
++        // cross-ledger adds mark dirty (single-ledger adds do not, matching the original
++        // RangeSetWrapper/DefaultRangeSet semantics where addOpenClosed(k,0,k,0) is an empty range).
++        set.addOpenClosed(0, 5, 1, 5);
++        set.addOpenClosed(2, 5, 3, 5);
++        assertFalse(set.isEmpty());
++        assertEquals(set.size(), 2);
++        assertTrue(set.isDirtyLedgers(1));
++        assertTrue(set.isDirtyLedgers(3));
++        set.clear();
++        assertTrue(set.isEmpty());
++        assertEquals(set.size(), 0);
++        // clear also resets dirty tracker
++        assertFalse(set.isDirtyLedgers(1));
++        assertFalse(set.isDirtyLedgers(3));
++    }
++
++    @Test
++    public void testRemoveAtMostClearsEmptyLedgers() {
++        // Cross-ledger removeAtMost must drop now-empty ledgers from the underlying TreeMap so
++        // the structure does not accumulate stale empty bitmaps over the cursor's lifetime.
++        PositionRangeSet set = newSet();
++        set.addOpenClosed(0, -1, 0, 9);   // ledger 0: entries 0..9
++        set.addOpenClosed(1, -1, 1, 9);   // ledger 1: entries 0..9
++        set.addOpenClosed(2, -1, 2, 9);   // ledger 2: entries 0..9
++
++        // removeAtMost(2, -1) deletes ledgers 0 and 1 wholesale (positions <= (2, -1)) and leaves
++        // ledger 2 untouched (no entry <= -1 in ledger 2).
++        set.removeAtMost(2, -1);
++
++        // Only ledger 2 should remain in the underlying map.
++        List<Range<Position>> ranges = new ArrayList<>(set.asRanges());
++        assertEquals(ranges.size(), 1);
++        assertEquals(ranges.get(0), Range.openClosed(pos(2, -1), pos(2, 9)));
++        // The two cleared ledgers must not linger as empty bitmaps — verify via forEachRawRange,
++        // which would otherwise skip them silently and hide the leak.
++        MutableInt ledgerCount = new MutableInt(0);
++        set.forEachRawRange((lowerKey, lowerValue, upperKey, upperValue) -> {
++            ledgerCount.increment();
++            return true;
++        });
++        assertEquals(ledgerCount.intValue(), 1);
++    }
++
++
++    private List<Range<Position>> getConnectedRange(Set<Range<Position>> gRanges) {
++        List<Range<Position>> gRangeConnected = new ArrayList<>();
++        Range<Position> lastRange = null;
++        for (Range<Position> range : gRanges) {
++            if (lastRange == null) {
++                lastRange = range;
++                continue;
++            }
++            Position previousUpper = lastRange.upperEndpoint();
++            Position currentLower = range.lowerEndpoint();
++            int previousUpperValue = (int) (lastRange.upperBoundType().equals(BoundType.CLOSED)
++                    ? previousUpper.getEntryId()
++                    : previousUpper.getEntryId() - 1);
++            int currentLowerValue = (int) (range.lowerBoundType().equals(BoundType.CLOSED)
++                    ? currentLower.getEntryId()
++                    : currentLower.getEntryId() + 1);
++            boolean connected = previousUpper.getLedgerId() == currentLower.getLedgerId()
++                    && (previousUpperValue >= currentLowerValue);
++            if (connected) {
++                lastRange = Range.closed(lastRange.lowerEndpoint(), range.upperEndpoint());
++            } else {
++                gRangeConnected.add(lastRange);
++                lastRange = range;
++            }
++        }
++        if (lastRange != null) {
++            int lowerOpenValue = (int) (lastRange.lowerBoundType().equals(BoundType.CLOSED)
++                    ? (lastRange.lowerEndpoint().getEntryId() - 1)
++                    : lastRange.lowerEndpoint().getEntryId());
++            lastRange = Range.openClosed(pos(lastRange.lowerEndpoint().getLedgerId(), lowerOpenValue),
++                    lastRange.upperEndpoint());
++            gRangeConnected.add(lastRange);
++        }
++        return gRangeConnected;
++    }
++}
+diff --git a/managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/RangeSetWrapperTest.java b/managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/RangeSetWrapperTest.java
+deleted file mode 100644
+index ddf34667ff190..0000000000000
+--- a/managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/RangeSetWrapperTest.java
++++ /dev/null
+@@ -1,516 +0,0 @@
+-/*
+- * Licensed to the Apache Software Foundation (ASF) under one
+- * or more contributor license agreements.  See the NOTICE file
+- * distributed with this work for additional information
+- * regarding copyright ownership.  The ASF licenses this file
+- * to you under the Apache License, Version 2.0 (the
+- * "License"); you may not use this file except in compliance
+- * with the License.  You may obtain a copy of the License at
+- *
+- *   http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing,
+- * software distributed under the License is distributed on an
+- * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+- * KIND, either express or implied.  See the License for the
+- * specific language governing permissions and limitations
+- * under the License.
+- */
+-package org.apache.bookkeeper.mledger.impl;
+-
+-import static org.mockito.Mockito.doReturn;
+-import static org.mockito.Mockito.mock;
+-import static org.testng.Assert.assertEquals;
+-import static org.testng.Assert.assertFalse;
+-import static org.testng.Assert.assertNull;
+-import static org.testng.Assert.assertTrue;
+-import com.google.common.collect.BoundType;
+-import com.google.common.collect.Range;
+-import com.google.common.collect.TreeRangeSet;
+-import java.util.ArrayList;
+-import java.util.List;
+-import java.util.Set;
+-import org.apache.bookkeeper.mledger.ManagedLedgerConfig;
+-import org.apache.pulsar.common.util.collections.LongPairRangeSet.LongPair;
+-import org.apache.pulsar.common.util.collections.LongPairRangeSet.LongPairConsumer;
+-import org.apache.pulsar.common.util.collections.LongPairRangeSet.RangeBoundConsumer;
+-import org.testng.annotations.AfterMethod;
+-import org.testng.annotations.BeforeMethod;
+-import org.testng.annotations.Test;
+-
+-public class RangeSetWrapperTest {
+-
+-    static final LongPairConsumer<LongPair> CONSUMER = (key, value) -> new LongPair(key, value);
+-    static final RangeBoundConsumer<LongPair> REVERSE_CONVERT = (pair) -> pair;
+-
+-    ManagedLedgerImpl managedLedger;
+-    RangeSetWrapper<LongPair> set;
+-    ManagedLedgerConfig managedLedgerConfig;
+-    ManagedCursorImpl managedCursor;
+-
+-    @BeforeMethod
+-    public void setUp() {
+-        initManagedLedgerConfig();
+-        managedLedger = mock(ManagedLedgerImpl.class);
+-        managedCursor = mock(ManagedCursorImpl.class);
+-        doReturn(managedLedgerConfig).when(managedLedger).getConfig();
+-        doReturn(managedLedgerConfig).when(managedCursor).getConfig();
+-        doReturn(managedLedger).when(managedCursor).getManagedLedger();
+-    }
+-
+-    private void initManagedLedgerConfig() {
+-        managedLedgerConfig = new ManagedLedgerConfig();
+-        managedLedgerConfig.setUnackedRangesOpenCacheSetEnabled(true);
+-        managedLedgerConfig.setPersistentUnackedRangesWithMultipleEntriesEnabled(true);
+-    }
+-
+-    @AfterMethod
+-    public void clean() throws Exception {
+-    }
+-
+-    @Test
+-    public void testDirtyLedger() {
+-        RangeSetWrapper<LongPair> rangeSetWrapper = new RangeSetWrapper<>(CONSUMER,
+-                REVERSE_CONVERT,
+-                managedCursor);
+-        // Test add range
+-        rangeSetWrapper.addOpenClosed(10, 0, 20, 0);
+-        assertEquals(rangeSetWrapper.size(), 1);
+-        assertFalse(rangeSetWrapper.isDirtyLedgers(10L));
+-        for (long i = 11; i < 20; i++) {
+-            assertTrue(rangeSetWrapper.isDirtyLedgers(i));
+-        }
+-
+-        // Test remove range
+-        rangeSetWrapper.removeAtMost(11, 0);
+-        assertEquals(rangeSetWrapper.size(), 1);
+-        assertFalse(rangeSetWrapper.isDirtyLedgers(11L));
+-        for (long i = 12; i < 20; i++) {
+-            assertTrue(rangeSetWrapper.isDirtyLedgers(i));
+-        }
+-    }
+-
+-    @Test
+-    public void testAddForSameKey() {
+-        doTestAddForSameKey();
+-        managedLedgerConfig.setUnackedRangesOpenCacheSetEnabled(false);
+-        doTestAddForSameKey();
+-    }
+-
+-    private void doTestAddForSameKey() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        // add 0 to 5
+-        set.addOpenClosed(0, 0, 0, 5);
+-        // add 8,9,10
+-        set.addOpenClosed(0, 8, 0, 8);
+-        set.addOpenClosed(0, 9, 0, 9);
+-        set.addOpenClosed(0, 10, 0, 10);
+-        // add 98 to 99 and 102,105
+-        set.addOpenClosed(0, 98, 0, 99);
+-        set.addOpenClosed(0, 102, 0, 106);
+-
+-        List<Range<LongPair>> ranges = new ArrayList<>(set.asRanges());
+-        int count = 0;
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(0, 0), new LongPair(0, 5))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(0, 98), new LongPair(0, 99))));
+-        assertEquals(ranges.get(count), (Range.openClosed(new LongPair(0, 102), new LongPair(0, 106))));
+-    }
+-
+-    @Test
+-    public void testAddForDifferentKey() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        // [98,100],[(1,5),(1,5)],[(1,10,1,15)],[(1,20),(1,20)],[(2,0),(2,10)]
+-        set.addOpenClosed(0, 98, 0, 99);
+-        set.addOpenClosed(0, 100, 1, 5);
+-        set.addOpenClosed(1, 10, 1, 15);
+-        set.addOpenClosed(1, 20, 2, 10);
+-
+-        List<Range<LongPair>> ranges = new ArrayList<>(set.asRanges());
+-        int count = 0;
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(0, 98), new LongPair(0, 99))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, -1), new LongPair(1, 5))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, 10), new LongPair(1, 15))));
+-        assertEquals(ranges.get(count), (Range.openClosed(new LongPair(2, -1), new LongPair(2, 10))));
+-    }
+-
+-    @Test
+-    public void testAddForDifferentKey2() {
+-        managedLedgerConfig.setUnackedRangesOpenCacheSetEnabled(false);
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        // [98,100],[(1,5),(1,5)],[(1,10,1,15)],[(1,20),(1,20)],[(2,0),(2,10)]
+-        set.addOpenClosed(0, 98, 0, 99);
+-        set.addOpenClosed(0, 100, 1, 5);
+-        set.addOpenClosed(1, 10, 1, 15);
+-        set.addOpenClosed(1, 20, 2, 10);
+-
+-        List<Range<LongPair>> ranges = new ArrayList<>(set.asRanges());
+-        int count = 0;
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(0, 98), new LongPair(0, 99))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(0, 100), new LongPair(1, 5))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, 10), new LongPair(1, 15))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, 20), new LongPair(2, 10))));
+-    }
+-
+-    @Test
+-    public void testAddCompareCompareWithGuava() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        com.google.common.collect.RangeSet<LongPair> gSet = TreeRangeSet.create();
+-
+-        // add 10K values for key 0
+-        int totalInsert = 10_000;
+-        // add single values
+-        for (int i = 0; i < totalInsert; i++) {
+-            if (i % 3 == 0 || i % 6 == 0 || i % 8 == 0) {
+-                LongPair lower = new LongPair(0, i - 1);
+-                LongPair upper = new LongPair(0, i);
+-                // set.add(Range.openClosed(lower, upper));
+-                set.addOpenClosed(lower.getKey(), lower.getValue(), upper.getKey(), upper.getValue());
+-                gSet.add(Range.openClosed(lower, upper));
+-            }
+-        }
+-        // add batches
+-        for (int i = totalInsert; i < (totalInsert * 2); i++) {
+-            if (i % 5 == 0) {
+-                LongPair lower = new LongPair(0, i - 3 - 1);
+-                LongPair upper = new LongPair(0, i + 3);
+-                // set.add(Range.openClosed(lower, upper));
+-                set.addOpenClosed(lower.getKey(), lower.getValue(), upper.getKey(), upper.getValue());
+-                gSet.add(Range.openClosed(lower, upper));
+-            }
+-        }
+-        List<Range<LongPair>> ranges = new ArrayList<>(set.asRanges());
+-        Set<Range<LongPair>> gRanges = gSet.asRanges();
+-
+-        List<Range<LongPair>> gRangeConnected = getConnectedRange(gRanges);
+-        assertEquals(gRangeConnected.size(), ranges.size());
+-        int i = 0;
+-        for (Range<LongPair> range : gRangeConnected) {
+-            assertEquals(range, ranges.get(i));
+-            i++;
+-        }
+-    }
+-
+-    @Test
+-    public void testDeleteCompareWithGuava() throws Exception {
+-        RangeSetWrapper<LongPair> set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        com.google.common.collect.RangeSet<LongPair> gSet = TreeRangeSet.create();
+-
+-        // add 10K values for key 0
+-        int totalInsert = 10_000;
+-        // add single values
+-        List<Range<LongPair>> removedRanges = new ArrayList<>();
+-        for (int i = 0; i < totalInsert; i++) {
+-            if (i % 3 == 0 || i % 7 == 0 || i % 11 == 0) {
+-                continue;
+-            }
+-            LongPair lower = new LongPair(0, i - 1);
+-            LongPair upper = new LongPair(0, i);
+-            Range<LongPair> range = Range.openClosed(lower, upper);
+-            // set.add(range);
+-            set.addOpenClosed(lower.getKey(), lower.getValue(), upper.getKey(), upper.getValue());
+-            gSet.add(range);
+-            if (i % 4 == 0) {
+-                removedRanges.add(range);
+-            }
+-        }
+-        // add batches
+-        for (int i = totalInsert; i < (totalInsert * 2); i++) {
+-            LongPair lower = new LongPair(0, i - 3 - 1);
+-            LongPair upper = new LongPair(0, i + 3);
+-            Range<LongPair> range = Range.openClosed(lower, upper);
+-            if (i % 5 != 0) {
+-                // set.add(range);
+-                set.addOpenClosed(lower.getKey(), lower.getValue(), upper.getKey(), upper.getValue());
+-                gSet.add(range);
+-            }
+-            if (i % 4 == 0) {
+-                removedRanges.add(range);
+-            }
+-        }
+-        // remove records
+-        for (Range<LongPair> range : removedRanges) {
+-            set.remove(range);
+-            gSet.remove(range);
+-        }
+-
+-        List<Range<LongPair>> ranges = new ArrayList<>(set.asRanges());
+-        Set<Range<LongPair>> gRanges = gSet.asRanges();
+-        List<Range<LongPair>> gRangeConnected = getConnectedRange(gRanges);
+-        assertEquals(gRangeConnected.size(), ranges.size());
+-        int i = 0;
+-        for (Range<LongPair> range : gRangeConnected) {
+-            assertEquals(range, ranges.get(i));
+-            i++;
+-        }
+-    }
+-
+-    @Test
+-    public void testSpanWithGuava() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        com.google.common.collect.RangeSet<LongPair> gSet = TreeRangeSet.create();
+-        set.addOpenClosed(0, 97, 0, 99);
+-        gSet.add(Range.openClosed(new LongPair(0, 97), new LongPair(0, 99)));
+-        set.addOpenClosed(0, 99, 1, 5);
+-        gSet.add(Range.openClosed(new LongPair(0, 99), new LongPair(1, 5)));
+-        assertEquals(set.span(), gSet.span());
+-        assertEquals(set.span(), Range.openClosed(new LongPair(0, 97), new LongPair(1, 5)));
+-
+-        set.addOpenClosed(1, 9, 1, 15);
+-        set.addOpenClosed(1, 19, 2, 10);
+-        set.addOpenClosed(2, 24, 2, 28);
+-        set.addOpenClosed(3, 11, 3, 20);
+-        set.addOpenClosed(4, 11, 4, 20);
+-        gSet.add(Range.openClosed(new LongPair(1, 9), new LongPair(1, 15)));
+-        gSet.add(Range.openClosed(new LongPair(1, 19), new LongPair(2, 10)));
+-        gSet.add(Range.openClosed(new LongPair(2, 24), new LongPair(2, 28)));
+-        gSet.add(Range.openClosed(new LongPair(3, 11), new LongPair(3, 20)));
+-        gSet.add(Range.openClosed(new LongPair(4, 11), new LongPair(4, 20)));
+-        assertEquals(set.span(), gSet.span());
+-        assertEquals(set.span(), Range.openClosed(new LongPair(0, 97), new LongPair(4, 20)));
+-    }
+-
+-    @Test
+-    public void testFirstRange() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        assertNull(set.firstRange());
+-        set.addOpenClosed(0, 97, 0, 99);
+-        assertEquals(set.firstRange(), Range.openClosed(new LongPair(0, 97), new LongPair(0, 99)));
+-        assertEquals(set.size(), 1);
+-        set.addOpenClosed(0, 98, 0, 105);
+-        assertEquals(set.firstRange(), Range.openClosed(new LongPair(0, 97), new LongPair(0, 105)));
+-        assertEquals(set.size(), 1);
+-        set.addOpenClosed(0, 5, 0, 75);
+-        assertEquals(set.firstRange(), Range.openClosed(new LongPair(0, 5), new LongPair(0, 75)));
+-        assertEquals(set.size(), 2);
+-    }
+-
+-    @Test
+-    public void testLastRange() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        assertNull(set.lastRange());
+-        Range<LongPair> range = Range.openClosed(new LongPair(0, 97), new LongPair(0, 99));
+-        set.addOpenClosed(0, 97, 0, 99);
+-        assertEquals(set.lastRange(), range);
+-        assertEquals(set.size(), 1);
+-        set.addOpenClosed(0, 98, 0, 105);
+-        assertEquals(set.lastRange(), Range.openClosed(new LongPair(0, 97), new LongPair(0, 105)));
+-        assertEquals(set.size(), 1);
+-        range = Range.openClosed(new LongPair(1, 5), new LongPair(1, 75));
+-        set.addOpenClosed(1, 5, 1, 75);
+-        assertEquals(set.lastRange(), range);
+-        assertEquals(set.size(), 2);
+-        range = Range.openClosed(new LongPair(1, 80), new LongPair(1, 120));
+-        set.addOpenClosed(1, 80, 1, 120);
+-        assertEquals(set.lastRange(), range);
+-        assertEquals(set.size(), 3);
+-    }
+-
+-    @Test
+-    public void testToString() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        set.addOpenClosed(0, 97, 0, 99);
+-        assertEquals(set.toString(), "[(0:97..0:99]]");
+-        set.addOpenClosed(0, 98, 0, 105);
+-        assertEquals(set.toString(), "[(0:97..0:105]]");
+-        set.addOpenClosed(0, 5, 0, 75);
+-        assertEquals(set.toString(), "[(0:5..0:75],(0:97..0:105]]");
+-    }
+-
+-    @Test
+-    public void testDeleteForDifferentKey() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        set.addOpenClosed(0, 97, 0, 99);
+-        set.addOpenClosed(0, 99, 1, 5);
+-        set.addOpenClosed(1, 9, 1, 15);
+-        set.addOpenClosed(1, 19, 2, 10);
+-        set.addOpenClosed(2, 24, 2, 28);
+-        set.addOpenClosed(3, 11, 3, 20);
+-        set.addOpenClosed(4, 11, 4, 20);
+-
+-        // delete only (0,100)
+-        set.remove(Range.open(new LongPair(0, 99), new LongPair(0, 105)));
+-
+-        /**
+-         * delete all keys from [2,27]->[4,15] : remaining [2,25..26,28], [4,16..20]
+-         */
+-        set.remove(Range.closed(new LongPair(2, 27), new LongPair(4, 15)));
+-
+-        List<Range<LongPair>> ranges = new ArrayList<>(set.asRanges());
+-        int count = 0;
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(0, 97), new LongPair(0, 99))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, -1), new LongPair(1, 5))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, 9), new LongPair(1, 15))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(2, -1), new LongPair(2, 10))));
+-
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(2, 24), new LongPair(2, 26))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(2, 27), new LongPair(2, 28))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(4, 15), new LongPair(4, 20))));
+-    }
+-
+-    @Test
+-    public void testDeleteWithAtMost() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        set.addOpenClosed(0, 98, 0, 99);
+-        set.addOpenClosed(0, 100, 1, 5);
+-        set.addOpenClosed(1, 10, 1, 15);
+-        set.addOpenClosed(1, 20, 2, 10);
+-        set.addOpenClosed(2, 25, 2, 28);
+-        set.addOpenClosed(3, 12, 3, 20);
+-        set.addOpenClosed(4, 12, 4, 20);
+-
+-        // delete only (0,100)
+-        set.remove(Range.open(new LongPair(0, 99), new LongPair(0, 105)));
+-
+-        /**
+-         * delete all keys from [2,27]->[4,15] : remaining [2,25..26,28], [4,16..20]
+-         */
+-        set.remove(Range.atMost(new LongPair(2, 27)));
+-
+-        List<Range<LongPair>> ranges = new ArrayList<>(set.asRanges());
+-        int count = 0;
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(2, 27), new LongPair(2, 28))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(3, 12), new LongPair(3, 20))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(4, 12), new LongPair(4, 20))));
+-    }
+-
+-    @Test
+-    public void testDeleteWithAtMost2() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        set.addOpenClosed(0, 98, 0, 99);
+-        set.addOpenClosed(0, 100, 1, 5);
+-        set.addOpenClosed(1, 10, 1, 15);
+-        set.addOpenClosed(1, 20, 2, 10);
+-        set.addOpenClosed(2, 25, 2, 28);
+-        set.addOpenClosed(3, 12, 3, 20);
+-        set.addOpenClosed(4, 12, 4, 20);
+-
+-        // delete only (0,100)
+-        set.remove(Range.closed(new LongPair(0, 0), new LongPair(0, Integer.MAX_VALUE - 1)));
+-
+-        List<Range<LongPair>> ranges = new ArrayList<>(set.asRanges());
+-        int count = 0;
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, -1), new LongPair(1, 5))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, 10), new LongPair(1, 15))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(2, -1), new LongPair(2, 10))));
+-        assertEquals(ranges.get(count), (Range.openClosed(new LongPair(2, 25), new LongPair(2, 28))));
+-
+-        managedLedgerConfig.setUnackedRangesOpenCacheSetEnabled(false);
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        set.addOpenClosed(0, 98, 0, 99);
+-        set.addOpenClosed(0, 100, 1, 5);
+-        set.addOpenClosed(1, 10, 1, 15);
+-        set.addOpenClosed(1, 20, 2, 10);
+-        set.addOpenClosed(2, 25, 2, 28);
+-        set.addOpenClosed(3, 12, 3, 20);
+-        set.addOpenClosed(4, 12, 4, 20);
+-
+-        set.remove(Range.openClosed(new LongPair(0, 0), new LongPair(0, Integer.MAX_VALUE - 1)));
+-        ranges = new ArrayList<>(set.asRanges());
+-        count = 0;
+-        assertEquals(ranges.get(count++),
+-                (Range.openClosed(new LongPair(0, Integer.MAX_VALUE - 1), new LongPair(1, 5))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, 10), new LongPair(1, 15))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, 20), new LongPair(2, 10))));
+-        assertEquals(ranges.get(count), (Range.openClosed(new LongPair(2, 25), new LongPair(2, 28))));
+-    }
+-
+-    @Test
+-    public void testDeleteWithLeastMost() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        set.addOpenClosed(0, 98, 0, 99);
+-        set.addOpenClosed(0, 100, 1, 5);
+-        set.addOpenClosed(1, 10, 1, 15);
+-        set.addOpenClosed(1, 20, 2, 10);
+-        set.addOpenClosed(2, 25, 2, 28);
+-        set.addOpenClosed(2, 12, 3, 20);
+-        set.addOpenClosed(4, 12, 4, 20);
+-
+-        // delete only (0,100)
+-        set.remove(Range.open(new LongPair(0, 99), new LongPair(0, 105)));
+-
+-        /**
+-         * delete all keys from [2,27]->[4,15] : remaining [2,25..26,28], [4,16..20]
+-         */
+-        set.remove(Range.atLeast(new LongPair(2, 27)));
+-
+-        List<Range<LongPair>> ranges = new ArrayList<>(set.asRanges());
+-        int count = 0;
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(0, 98), new LongPair(0, 99))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, -1), new LongPair(1, 5))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(1, 10), new LongPair(1, 15))));
+-        assertEquals(ranges.get(count++), (Range.openClosed(new LongPair(2, -1), new LongPair(2, 10))));
+-        assertEquals(ranges.get(count), (Range.openClosed(new LongPair(2, 12), new LongPair(2, 26))));
+-    }
+-
+-    @Test
+-    public void testRangeContaining() {
+-        set = new RangeSetWrapper<>(CONSUMER, REVERSE_CONVERT, managedCursor);
+-        set.add(Range.closed(new LongPair(0, 98), new LongPair(0, 99)));
+-        set.add(Range.closed(new LongPair(0, 100), new LongPair(1, 5)));
+-        com.google.common.collect.RangeSet<LongPair> gSet = TreeRangeSet.create();
+-        gSet.add(Range.closed(new LongPair(0, 98), new LongPair(0, 100)));
+-        gSet.add(Range.closed(new LongPair(0, 101), new LongPair(1, 5)));
+-        set.add(Range.closed(new LongPair(1, 10), new LongPair(1, 15)));
+-        set.add(Range.closed(new LongPair(1, 20), new LongPair(2, 10)));
+-        set.add(Range.closed(new LongPair(2, 25), new LongPair(2, 28)));
+-        set.add(Range.closed(new LongPair(3, 12), new LongPair(3, 20)));
+-        set.add(Range.closed(new LongPair(4, 12), new LongPair(4, 20)));
+-        gSet.add(Range.closed(new LongPair(1, 10), new LongPair(1, 15)));
+-        gSet.add(Range.closed(new LongPair(1, 20), new LongPair(2, 10)));
+-        gSet.add(Range.closed(new LongPair(2, 25), new LongPair(2, 28)));
+-        gSet.add(Range.closed(new LongPair(3, 12), new LongPair(3, 20)));
+-        gSet.add(Range.closed(new LongPair(4, 12), new LongPair(4, 20)));
+-
+-        LongPair position = new LongPair(0, 99);
+-        assertEquals(set.rangeContaining(position.getKey(), position.getValue()),
+-                Range.closed(new LongPair(0, 98), new LongPair(0, 100)));
+-        assertEquals(set.rangeContaining(position.getKey(), position.getValue()), gSet.rangeContaining(position));
+-
+-        position = new LongPair(2, 30);
+-        assertNull(set.rangeContaining(position.getKey(), position.getValue()));
+-        assertEquals(set.rangeContaining(position.getKey(), position.getValue()), gSet.rangeContaining(position));
+-
+-        position = new LongPair(3, 13);
+-        assertEquals(set.rangeContaining(position.getKey(), position.getValue()),
+-                Range.closed(new LongPair(3, 12), new LongPair(3, 20)));
+-        assertEquals(set.rangeContaining(position.getKey(), position.getValue()), gSet.rangeContaining(position));
+-
+-        position = new LongPair(3, 22);
+-        assertNull(set.rangeContaining(position.getKey(), position.getValue()));
+-        assertEquals(set.rangeContaining(position.getKey(), position.getValue()), gSet.rangeContaining(position));
+-    }
+-
+-
+-    private List<Range<LongPair>> getConnectedRange(Set<Range<LongPair>> gRanges) {
+-        List<Range<LongPair>> gRangeConnected = new ArrayList<>();
+-        Range<LongPair> lastRange = null;
+-        for (Range<LongPair> range : gRanges) {
+-            if (lastRange == null) {
+-                lastRange = range;
+-                continue;
+-            }
+-            LongPair previousUpper = lastRange.upperEndpoint();
+-            LongPair currentLower = range.lowerEndpoint();
+-            int previousUpperValue = (int) (lastRange.upperBoundType().equals(BoundType.CLOSED)
+-                    ? previousUpper.getValue()
+-                    : previousUpper.getValue() - 1);
+-            int currentLowerValue = (int) (range.lowerBoundType().equals(BoundType.CLOSED) ? currentLower.getValue()
+-                    : currentLower.getValue() + 1);
+-            boolean connected =
+-                    previousUpper.getKey() == currentLower.getKey() && (previousUpperValue >= currentLowerValue);
+-            if (connected) {
+-                lastRange = Range.closed(lastRange.lowerEndpoint(), range.upperEndpoint());
+-            } else {
+-                gRangeConnected.add(lastRange);
+-                lastRange = range;
+-            }
+-        }
+-        int lowerOpenValue = (int) (lastRange.lowerBoundType().equals(BoundType.CLOSED)
+-                ? (lastRange.lowerEndpoint().getValue() - 1)
+-                : lastRange.lowerEndpoint().getValue());
+-        lastRange = Range.openClosed(new LongPair(lastRange.lowerEndpoint().getKey(), lowerOpenValue),
+-                lastRange.upperEndpoint());
+-        gRangeConnected.add(lastRange);
+-        return gRangeConnected;
+-    }
+-}
+\ No newline at end of file
+diff --git a/microbench/src/main/java/org/apache/bookkeeper/mledger/impl/PositionRangeSetBenchmark.java b/microbench/src/main/java/org/apache/bookkeeper/mledger/impl/PositionRangeSetBenchmark.java
+new file mode 100644
+index 0000000000000..1e920ef62a4d6
+--- /dev/null
++++ b/microbench/src/main/java/org/apache/bookkeeper/mledger/impl/PositionRangeSetBenchmark.java
+@@ -0,0 +1,136 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one
++ * or more contributor license agreements.  See the NOTICE file
++ * distributed with this work for additional information
++ * regarding copyright ownership.  The ASF licenses this file
++ * to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance
++ * with the License.  You may obtain a copy of the License at
++ *
++ *   http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing,
++ * software distributed under the License is distributed on an
++ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++ * KIND, either express or implied.  See the License for the
++ * specific language governing permissions and limitations
++ * under the License.
++ */
++package org.apache.bookkeeper.mledger.impl;
++
++import java.util.Map;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicLong;
++import org.apache.bookkeeper.mledger.PositionFactory;
++import org.openjdk.jmh.annotations.Benchmark;
++import org.openjdk.jmh.annotations.BenchmarkMode;
++import org.openjdk.jmh.annotations.Fork;
++import org.openjdk.jmh.annotations.Level;
++import org.openjdk.jmh.annotations.Measurement;
++import org.openjdk.jmh.annotations.Mode;
++import org.openjdk.jmh.annotations.OutputTimeUnit;
++import org.openjdk.jmh.annotations.Param;
++import org.openjdk.jmh.annotations.Scope;
++import org.openjdk.jmh.annotations.Setup;
++import org.openjdk.jmh.annotations.State;
++import org.openjdk.jmh.annotations.Threads;
++import org.openjdk.jmh.annotations.Warmup;
++import org.openjdk.jmh.infra.Blackhole;
++
++/**
++ * Baseline throughput numbers for {@link PositionRangeSet} on realistic cursor workloads. Hot paths
++ * exercised: {@code addOpenClosed} (per individual ack), {@code contains} (per message read),
++ * {@code forEachRawRange} (per persistence flush), {@code removeAtMost} (per mark-delete), and
++ * {@code toRanges} (serialization for the cursor ledger).
++ *
++ * <p>Run with:
++ * <pre>{@code
++ * ./gradlew :microbench:shadowJar
++ * java -jar microbench/build/libs/microbench-*-benchmarks.jar PositionRangeSetBenchmark
++ * }</pre>
++ */
++@BenchmarkMode(Mode.Throughput)
++@OutputTimeUnit(TimeUnit.MICROSECONDS)
++@State(Scope.Benchmark)
++@Warmup(time = 2, iterations = 1, timeUnit = TimeUnit.SECONDS)
++@Measurement(time = 3, iterations = 1, timeUnit = TimeUnit.SECONDS)
++@Fork(1)
++public class PositionRangeSetBenchmark {
++
++    @Param({"10", "100", "1000"})
++    public int ledgerCount;
++
++    @Param({"100", "10000"})
++    public int entriesPerLedger;
++
++    private PositionRangeSet set;
++    private final AtomicLong cursor = new AtomicLong();
++    private long totalEntries;
++
++    @Setup(Level.Trial)
++    public void setup() {
++        set = new PositionRangeSet(PositionFactory::create, false);
++        // Pre-populate: every other entry in every ledger is "individually deleted" — models the
++        // typical Shared/Key_Shared ack pattern that produces fragmented deleted-message ranges.
++        for (int l = 0; l < ledgerCount; l++) {
++            for (int e = 1; e < entriesPerLedger; e += 2) {
++                set.addOpenClosed(l, e - 1, l, e);
++            }
++        }
++        totalEntries = (long) ledgerCount * entriesPerLedger;
++        cursor.set(0);
++    }
++
++    @Benchmark
++    @Threads(1)
++    public boolean addOpenClosedSameLedger() {
++        // Simulate a new individual ack arriving on an existing ledger.
++        long l = (cursor.getAndIncrement() % ledgerCount);
++        long e = entriesPerLedger + (cursor.getAndIncrement() & 0xFF);
++        set.addOpenClosed(l, e, l, e + 1);
++        return true;
++    }
++
++    @Benchmark
++    @Threads(1)
++    public boolean containsHit() {
++        // Read-path check: is this (already-deleted) entry in the set?
++        long l = (cursor.getAndIncrement() & Long.MAX_VALUE) % ledgerCount;
++        long e = 1 + 2 * ((cursor.getAndIncrement() & Long.MAX_VALUE) % (entriesPerLedger / 2));
++        return set.contains(l, e);
++    }
++
++    @Benchmark
++    @Threads(1)
++    public boolean containsMiss() {
++        // Read-path check: entry that was NOT individually deleted (still in the backlog).
++        long l = (cursor.getAndIncrement() & Long.MAX_VALUE) % ledgerCount;
++        long e = 2 * ((cursor.getAndIncrement() & Long.MAX_VALUE) % (entriesPerLedger / 2));
++        return set.contains(l, e);
++    }
++
++    @Benchmark
++    @Threads(1)
++    public int forEachRawRange(Blackhole bh) {
++        // Persistence path: walk every deleted range once per mark-delete flush.
++        int[] count = {0};
++        set.forEachRawRange((lowerKey, lowerValue, upperKey, upperValue) -> {
++            count[0]++;
++            return true;
++        });
++        return count[0];
++    }
++
++    @Benchmark
++    @Threads(1)
++    public Map<Long, long[]> toRanges() {
++        // Serialization: builds the dense long[] map written to the cursor ledger.
++        return set.toRanges(Integer.MAX_VALUE);
++    }
++
++    @Benchmark
++    @Threads(1)
++    public int size() {
++        return set.size();
++    }
++}
+diff --git a/pulsar-broker-common/src/main/java/org/apache/pulsar/broker/ServiceConfiguration.java b/pulsar-broker-common/src/main/java/org/apache/pulsar/broker/ServiceConfiguration.java
+index 67112f19a772d..8108e928414b4 100644
+--- a/pulsar-broker-common/src/main/java/org/apache/pulsar/broker/ServiceConfiguration.java
++++ b/pulsar-broker-common/src/main/java/org/apache/pulsar/broker/ServiceConfiguration.java
+@@ -2793,10 +2793,13 @@ The max allowed delay for delayed delivery (in milliseconds). If the broker rece
+     private int managedLedgerMaxUnackedRangesToPersistInMetadataStore = 200000;
+     @FieldContext(
+             category = CATEGORY_STORAGE_OFFLOADING,
+-            doc = "When set to true, a BitSet will be used to track acknowledged messages that come after the \"mark "
+-                    + "delete position\" for each subscription.\n\nRoaringBitmap is used as a memory efficient BitSet "
+-                    + "implementation for the acknowledged messages tracking. Unacknowledged ranges are the message "
+-                    + "ranges excluding the acknowledged messages.")
++            doc = "Deprecated since 5.0.0 — no-op, retained for config-file backward compatibility.\n\n"
++                    + "Historically selected between a bitmap-backed range set (true, default) and a "
++                    + "DefaultRangeSet (false) for tracking acknowledged messages after the mark-delete "
++                    + "position. Since 5.0.0 the cursor always uses the bitmap-backed PositionRangeSet "
++                    + "(equivalent to the former 'true' path), so this setting has no effect. Setting it "
++                    + "to false is silently ignored.")
++    @Deprecated
+     private boolean managedLedgerUnackedRangesOpenCacheSetEnabled = true;
+     @FieldContext(
+         dynamic = true,

@@ -1,0 +1,14 @@
+{
+  "id": "github__scala__scala3__pull_16157__comment_1016525825__complexity",
+  "repo": "scala/scala3",
+  "start_sha": "e69c4a3b9202ab9df6d71f506e722bcefc5934bf",
+  "locality": {
+    "diff_hunk": "@@ -0,0 +1,336 @@\n+package dotty.tools.dotc.transform\n+\n+import dotty.tools.dotc.ast.tpd\n+import dotty.tools.dotc.ast.tpd.TreeTraverser\n+import dotty.tools.dotc.ast.untpd\n+import dotty.tools.dotc.ast.untpd.ImportSelector\n+import dotty.tools.dotc.config.ScalaSettings\n+import dotty.tools.dotc.core.Contexts.*\n+import dotty.tools.dotc.core.Decorators.{em, i}\n+import dotty.tools.dotc.core.Flags.{Given, GivenVal, Param, Private}\n+import dotty.tools.dotc.core.Phases.Phase\n+import dotty.tools.dotc.core.StdNames\n+import dotty.tools.dotc.report\n+import dotty.tools.dotc.reporting.Message\n+import dotty.tools.dotc.typer.ImportInfo\n+import dotty.tools.dotc.util.Property\n+import dotty.tools.dotc.transform.CheckUnused.UnusedData.UnusedResult\n+import dotty.tools.dotc.core.Mode\n+\n+import scala.collection.mutable\n+\n+\n+/**\n+ * A compiler phase that checks for unused imports or definitions\n+ *\n+ * Basically, it gathers definition/imports and their usage. If a\n+ * definition/imports does not have any usage, then it is reported.\n+ */\n+class CheckUnused extends Phase:\n+  import CheckUnused.UnusedData\n+\n+  private val _key = Property.Key[UnusedData]\n+\n+  override def phaseName: String = CheckUnused.phaseName\n+\n+  override def description: String = CheckUnused.description\n+\n+  override def isRunnable(using Context): Boolean =\n+    ctx.settings.WunusedHas.imports ||\n+    ctx.settings.WunusedHas.locals  ||\n+    ctx.settings.WunusedHas.explicits  ||\n+    ctx.settings.WunusedHas.implicits  ||\n+    ctx.settings.WunusedHas.privates ||\n+    ctx.settings.WunusedHas.patvars\n+\n+  override def run(using Context): Unit =\n+    val tree = ctx.compilationUnit.tpdTree\n+    val data = UnusedData()\n+    val fresh = ctx.fresh.setProperty(_key, data)\n+    traverser.traverse(tree)(using fresh)",
+    "line": 50,
+    "path": "compiler/src/dotty/tools/dotc/transform/CheckUnused.scala",
+    "start_line": 50
+  },
+  "category": "complexity",
+  "task_instruction": "Phase traverses the tree anyways. You can make use of the `transformIdent` instead of matching for `Ident`, etc. Nested tree components will be called before the upper-level ones. So you can use `transform` methods for all the trees, and run the `reportUnused` in `transformUnit`.",
+  "inferred_language": "Scala"
+}

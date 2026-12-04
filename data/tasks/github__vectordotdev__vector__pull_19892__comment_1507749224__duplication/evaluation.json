@@ -1,0 +1,42 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "Cargo.toml",
+    "build.rs",
+    "lib/vector-core/Cargo.toml",
+    "lib/vector-core/build.rs",
+    "lib/vector-core/src/**",
+    "lib/vector-lib/Cargo.toml",
+    "lib/vector-lib/build.rs",
+    "lib/vector-lib/src/**",
+    "src/**"
+  ],
+  "test_files": [
+    "**/fixtures/**",
+    "**/test/**",
+    "**/tests/**",
+    "fixtures/**",
+    "test/**",
+    "tests/**",
+    "tests/oracle_dnstap.rs"
+  ],
+  "test_command": "bash /opt/oracle/run.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Exact upstream start_sha at /workspace, Debian Bookworm official Rust bootstrap with pinned oracle toolchain 1.75.0. CARGO_BUILD_JOBS=2, Cargo target /opt/cargo-target. Runtime network=none; dependencies must be fetched fresh at image build. Private original fixtures are copied into /opt/oracle only in graders. Full oracle command: cargo +1.75.0 test --locked --no-default-features --features sources-dnstap,sources-utils-net-tcp --test oracle_dnstap default_dnstap_schema_accepts_a_real_event -- --nocapture. Workdir: .. Context preparation status is recorded in data/preparation-rust.json; unbuilt contexts are not validated.",
+  "grading_env": {
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_TERM_COLOR": "never",
+    "GIT_COMMIT": "reviewbench-hard-oracle",
+    "GIT_DIRTY": "false",
+    "PROTOC_INCLUDE": "/usr/include",
+    "RUSTFLAGS": "--cap-lints=allow",
+    "RUST_BACKTRACE": "1",
+    "RUST_BUILD_DOCKER": "1",
+    "SKIP_WASM_BUILD": "1",
+    "SOURCE_TIMESTAMP": "0"
+  },
+  "apply_oracle_repairs": true
+}

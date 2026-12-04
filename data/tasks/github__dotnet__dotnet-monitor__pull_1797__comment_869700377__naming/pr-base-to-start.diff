@@ -1,0 +1,1483 @@
+diff --git a/documentation/collectionrules/customshortcuts.md b/documentation/collectionrules/customshortcuts.md
+new file mode 100644
+index 00000000000..15e0a13ccde
+--- /dev/null
++++ b/documentation/collectionrules/customshortcuts.md
+@@ -0,0 +1,294 @@
++# Custom Shortcuts
++
++Custom Shortcuts allow users to design reusable collection rule components to decrease configuration verbosity, reduce duplication between rules, and speed up the process of writing complex scenarios.
++
++Custom Shortcuts associate a name with a single Filter, Trigger, Action, or Limit; this name can then be used throughout configuration to represent the use of that Filter/Trigger/Action/Limit. This is ideal for scenarios where multiple collection rules re-use the same functionality, allowing the author to write/edit the configuration in a single place.
++
++You can easily translate existing configuration to Custom Shortcuts using the format in the following sample; once defined, the Custom Shortcut is referenced by its name in the collection rule.
++
++<details>
++  <summary>JSON</summary>
++
++  ```json
++  {
++    "CustomShortcuts": {
++      "Actions": {
++        "NameOfActionShortcut": {
++          "Type": "CollectTrace",
++          "Settings": {
++            "Egress": "artifacts",
++            "SlidingWindowDuration": "00:00:15",
++            "Profile": "Cpu"
++          }
++        }
++      },
++      "Triggers": {
++        "NameOfTriggerShortcut": {
++          "Type": "AspNetRequestCount",
++          "Settings": {
++            "RequestCount": 10,
++            "SlidingWindowDuration": "00:01:00"
++          }
++        }
++      }
++    },
++    ...
++    "CollectionRules": {
++      "NameOfCollectionRule": {
++        "Trigger": "NameOfTriggerShortcut",
++        "Actions": [
++          "NameOfActionShortcut"
++        ] 
++      }
++    }
++  }
++  ```
++</details>
++
++<details>
++  <summary>Kubernetes ConfigMap</summary>
++
++  ```yaml
++  CustomShortcuts__Actions__NameOfActionShortcut__Type: "CollectTrace"
++  CustomShortcuts__Actions__NameOfActionShortcut__Settings__Egress: "artifacts"
++  CustomShortcuts__Actions__NameOfActionShortcut__Settings__SlidingWindowDuration: "00:00:15"
++  CustomShortcuts__Actions__NameOfActionShortcut__Settings__Profile: "Cpu"
++  CustomShortcuts__Triggers__NameOfTriggerShortcut__Type: "AspNetRequestCount"
++  CustomShortcuts__Triggers__NameOfTriggerShortcut__Settings__RequestCount: "10"
++  CustomShortcuts__Triggers__NameOfTriggerShortcut__Settings__SlidingWindowDuration: "00:01:00"
++  CollectionRules__NameOfCollectionRule__Trigger: "NameOfTriggerShortcut"
++  CollectionRules__NameOfCollectionRule__Actions__0: "NameOfActionShortcut"
++  ```
++</details>
++
++<details>
++  <summary>Kubernetes Environment Variables</summary>
++
++  ```yaml
++  - name: DotnetMonitor_CustomShortcuts__Actions__NameOfActionShortcut__Type
++    value: "CollectTrace"
++  - name: DotnetMonitor_CustomShortcuts__Actions__NameOfActionShortcut__Settings__Egress
++    value: "artifacts"
++  - name: DotnetMonitor_CustomShortcuts__Actions__NameOfActionShortcut__Settings__SlidingWindowDuration
++    value: "00:00:15"
++  - name: DotnetMonitor_CustomShortcuts__Actions__NameOfActionShortcut__Settings__Profile
++    value: "Cpu"
++  - name: DotnetMonitor_CustomShortcuts__Triggers__NameOfTriggerShortcut__Type
++    value: "AspNetRequestCount"
++  - name: DotnetMonitor_CustomShortcuts__Triggers__NameOfTriggerShortcut__Settings__RequestCount
++    value: "10"
++  - name: DotnetMonitor_CustomShortcuts__Triggers__NameOfTriggerShortcut__Settings__SlidingWindowDuration
++    value: "00:01:00"
++  - name: DotnetMonitor_CollectionRules__NameOfCollectionRule__Trigger
++    value: "NameOfTriggerShortcut"
++  - name: DotnetMonitor_CollectionRules__NameOfCollectionRule__Actions__0
++    value: "NameOfActionShortcut"
++  ```
++</details>
++
++## Example
++
++The following example creates a custom shortcut trigger named "HighRequestCount", two custom shortcut actions named "CpuTrace" and "ErrorLogs", a custom shortcut filter named "AppName", and a custom shortcut limit named "ShortDuration". These custom shortcuts are integrated into collection rules alongside the existing configuration format to demonstrate that rules can contain a mix of custom shortcuts and standard configuration.
++
++<details>
++  <summary>JSON</summary>
++
++  ```json
++  {
++    "CustomShortcuts": {
++      "Actions": {
++        "CPUTrace": {
++          "Type": "CollectTrace",
++          "Settings": {
++            "Egress": "artifacts",
++            "SlidingWindowDuration": "00:00:15",
++            "Profile": "Cpu"
++          }
++        },
++        "ErrorLogs": {
++          "Type": "CollectLogs",
++          "Settings": {
++            "Egress": "artifacts",
++            "DefaultLevel": "Error",
++            "UseAppFilters": false,
++            "Duration": "00:01:00"
++          }
++        }
++      },
++      "Triggers": {
++        "HighRequestCount": {
++          "Type": "AspNetRequestCount",
++          "Settings": {
++            "RequestCount": 10,
++            "SlidingWindowDuration": "00:01:00"
++          }
++        }
++      },
++      "Filters": {
++        "AppName": {
++          "Key": "ProcessName",
++          "Value": "MyProcessName",
++          "MatchType": "Exact"
++        }
++      },
++      "Limits": {
++        "ShortDuration": {
++          "RuleDuration": "00:05:00",
++          "ActionCount": "1",
++          "ActionCountSlidingWindowDuration": "00:00:30"
++        }
++      }
++    },
++    ...
++    "CollectionRules": {
++      "LogAndDumpWhenHighRequestCount": {
++        "Trigger": "HighRequestCount",
++        "Actions": [
++          "ErrorLogs",
++          {
++            "Type": "CollectDump",
++            "Settings": {
++              "Egress": "artifacts",
++              "Type": "Full"
++            }
++          }
++        ],
++        "Filters": [
++          "AppName"
++        ],
++        "Limits": "ShortDuration"  
++      }
++    },
++    "TraceWhenHighCPU": {
++      "Trigger": {
++        "Type": "EventCounter",
++        "Settings": {
++          "ProviderName": "System.Runtime",
++          "CounterName": "cpu-usage",
++          "GreaterThan": 60,
++          "SlidingWindowDuration": "00:00:10"
++        }
++      },
++      "Actions": [
++        "CPUTrace"
++      ],
++      "Filters": [
++        {
++          "ProcessId": "12345"
++        }
++      ]
++    }
++  }
++  ```
++</details>
++
++<details>
++  <summary>Kubernetes ConfigMap</summary>
++
++  ```yaml
++  CustomShortcuts__Actions__CPUTrace__Type: "CollectTrace"
++  CustomShortcuts__Actions__CPUTrace__Settings__Egress: "artifacts"
++  CustomShortcuts__Actions__CPUTrace__Settings__SlidingWindowDuration: "00:00:15"
++  CustomShortcuts__Actions__CPUTrace__Settings__Profile: "Cpu"
++  CustomShortcuts__Actions__ErrorLogs__Type: "CollectLogs"
++  CustomShortcuts__Actions__ErrorLogs__Settings__Egress: "artifacts"
++  CustomShortcuts__Actions__ErrorLogs__Settings__DefaultLevel: "Error"
++  CustomShortcuts__Actions__ErrorLogs__Settings__UseAppFilters: "false"
++  CustomShortcuts__Actions__ErrorLogs__Settings__Duration: "00:01:00"
++  CustomShortcuts__Triggers__HighRequestCount__Type: "AspNetRequestCount"
++  CustomShortcuts__Triggers__HighRequestCount__Settings__RequestCount: "10"
++  CustomShortcuts__Triggers__HighRequestCount__Settings__SlidingWindowDuration: "00:01:00"
++  CustomShortcuts__Filters__AppName__Key: "ProcessName"
++  CustomShortcuts__Filters__AppName__Value: "MyProcessName"
++  CustomShortcuts__Filters__AppName__MatchType: "Exact"
++  CustomShortcuts__Limits__ShortDuration__RuleDuration: "00:05:00"
++  CustomShortcuts__Limits__ShortDuration__ActionCount: "1"
++  CustomShortcuts__Limits__ShortDuration__ActionCountSlidingWindowDuration: "00:00:30"
++  
++  CollectionRules__LogAndDumpWhenHighRequestCount__Trigger: "HighRequestCount"
++  CollectionRules__LogAndDumpWhenHighRequestCount__Actions__0: "ErrorLogs"
++  CollectionRules__LogAndDumpWhenHighRequestCount__Actions__1__Type: "CollectDump"
++  CollectionRules__LogAndDumpWhenHighRequestCount__Actions__1__Settings__Egress: "artifacts"
++  CollectionRules__LogAndDumpWhenHighRequestCount__Actions__1__Settings__Type: "Full"
++  CollectionRules__LogAndDumpWhenHighRequestCount__Filters__0: "AppName"
++  CollectionRules__LogAndDumpWhenHighRequestCount__Limits: "ShortDuration"
++  CollectionRules__TraceWhenHighCPU__Trigger__Type: "EventCounter"
++  CollectionRules__TraceWhenHighCPU__Trigger__Settings__ProviderName: "System.Runtime"
++  CollectionRules__TraceWhenHighCPU__Trigger__Settings__CounterName: "cpu-usage"
++  CollectionRules__TraceWhenHighCPU__Trigger__Settings__GreaterThan: "60"
++  CollectionRules__TraceWhenHighCPU__Trigger__Settings__SlidingWindowDuration: "00:00:10"
++  CollectionRules__TraceWhenHighCPU__Actions__0: "CPUTrace"
++  CollectionRules__TraceWhenHighCPU__Filters__0__ProcessId: "12345"
++  ```
++</details>
++
++<details>
++  <summary>Kubernetes Environment Variables</summary>
++
++  ```yaml
++  - name: DotnetMonitor_CustomShortcuts__Actions__CPUTrace__Type
++    value: "CollectTrace"
++  - name: DotnetMonitor_CustomShortcuts__Actions__CPUTrace__Settings__Egress
++    value: "artifacts"
++  - name: DotnetMonitor_CustomShortcuts__Actions__CPUTrace__Settings__SlidingWindowDuration
++    value: "00:00:15"
++  - name: DotnetMonitor_CustomShortcuts__Actions__CPUTrace__Settings__Profile
++    value: "Cpu"
++  - name: DotnetMonitor_CustomShortcuts__Actions__ErrorLogs__Type
++    value: "CollectLogs"
++  - name: DotnetMonitor_CustomShortcuts__Actions__ErrorLogs__Settings__Egress
++    value: "artifacts"
++  - name: DotnetMonitor_CustomShortcuts__Actions__ErrorLogs__Settings__DefaultLevel
++    value: "Error"
++  - name: DotnetMonitor_CustomShortcuts__Actions__ErrorLogs__Settings__UseAppFilters
++    value: "false"
++  - name: DotnetMonitor_CustomShortcuts__Actions__ErrorLogs__Settings__Duration
++    value: "00:01:00"
++  - name: DotnetMonitor_CustomShortcuts__Triggers__HighRequestCount__Type
++    value: "AspNetRequestCount"
++  - name: DotnetMonitor_CustomShortcuts__Triggers__HighRequestCount__Settings__RequestCount
++    value: "10"
++  - name: DotnetMonitor_CustomShortcuts__Triggers__HighRequestCount__Settings__SlidingWindowDuration
++    value: "00:01:00"
++  - name: DotnetMonitor_CustomShortcuts__Filters__AppName__Key
++    value: "ProcessName"
++  - name: DotnetMonitor_CustomShortcuts__Filters__AppName__Value
++    value: "MyProcessName"
++  - name: DotnetMonitor_CustomShortcuts__Filters__AppName__MatchType
++    value: "Exact"
++  - name: DotnetMonitor_CustomShortcuts__Limits__ShortDuration__RuleDuration
++    value: "00:05:00"
++  - name: DotnetMonitor_CustomShortcuts__Limits__ShortDuration__ActionCount
++    value: "1"
++  - name: DotnetMonitor_CustomShortcuts__Limits__ShortDuration__ActionCountSlidingWindowDuration
++    value: "00:00:30"
++  - name: DotnetMonitor_CollectionRules__LogAndDumpWhenHighRequestCount__Trigger
++    value: "HighRequestCount"
++  - name: DotnetMonitor_CollectionRules__LogAndDumpWhenHighRequestCount__Actions__0
++    value: "ErrorLogs"
++  - name: DotnetMonitor_CollectionRules__LogAndDumpWhenHighRequestCount__Actions__1__Type
++    value: "CollectDump"
++  - name: DotnetMonitor_CollectionRules__LogAndDumpWhenHighRequestCount__Actions__1__Settings__Egress
++    value: "artifacts"
++  - name: DotnetMonitor_CollectionRules__LogAndDumpWhenHighRequestCount__Actions__1__Settings__Type
++    value: "Full"
++  - name: DotnetMonitor_CollectionRules__LogAndDumpWhenHighRequestCount__Filters__0
++    value: "AppName"
++  - name: DotnetMonitor_CollectionRules__LogAndDumpWhenHighRequestCount__Limits
++    value: "ShortDuration"
++  - name: DotnetMonitor_CollectionRules__TraceWhenHighCPU__Trigger__Type
++    value: "EventCounter"
++  - name: DotnetMonitor_CollectionRules__TraceWhenHighCPU__Trigger__Settings__ProviderName
++    value: "System.Runtime"
++  - name: DotnetMonitor_CollectionRules__TraceWhenHighCPU__Trigger__Settings__CounterName
++    value: "cpu-usage"
++  - name: DotnetMonitor_CollectionRules__TraceWhenHighCPU__Trigger__Settings__GreaterThan
++    value: "60"
++  - name: DotnetMonitor_CollectionRules__TraceWhenHighCPU__Trigger__Settings__SlidingWindowDuration
++    value: "00:00:10"
++  - name: DotnetMonitor_CollectionRules__TraceWhenHighCPU__Actions__0
++    value: "CPUTrace"
++  - name: DotnetMonitor_CollectionRules__TraceWhenHighCPU__Filters__0__ProcessId
++    value: "12345"
++  ```
++</details>
+\ No newline at end of file
+diff --git a/documentation/schema.json b/documentation/schema.json
+index 7a0110291bb..0118ae82cea 100644
+--- a/documentation/schema.json
++++ b/documentation/schema.json
+@@ -127,6 +127,17 @@
+           "$ref": "#/definitions/CollectionRuleDefaultsOptions"
+         }
+       ]
++    },
++    "CustomShortcuts": {
++      "default": {},
++      "oneOf": [
++        {
++          "type": "null"
++        },
++        {
++          "$ref": "#/definitions/CustomShortcutOptions"
++        }
++      ]
+     }
+   },
+   "definitions": {
+@@ -1236,6 +1247,52 @@
+         }
+       }
+     },
++    "CustomShortcutOptions": {
++      "type": "object",
++      "additionalProperties": false,
++      "properties": {
++        "Filters": {
++          "type": [
++            "null",
++            "object"
++          ],
++          "description": "Process filters used to determine to which process(es) the collection rule is applied. All filters must match. If no filters are specified, the rule is applied to all discovered processes.",
++          "additionalProperties": {
++            "$ref": "#/definitions/ProcessFilterDescriptor"
++          }
++        },
++        "Triggers": {
++          "type": [
++            "null",
++            "object"
++          ],
++          "description": "The trigger to use to monitor for a condition in the target process.",
++          "additionalProperties": {
++            "$ref": "#/definitions/CollectionRuleTriggerOptions"
++          }
++        },
++        "Actions": {
++          "type": [
++            "null",
++            "object"
++          ],
++          "description": "The list of actions to be executed when the trigger raises its notification.",
++          "additionalProperties": {
++            "$ref": "#/definitions/CollectionRuleActionOptions"
++          }
++        },
++        "Limits": {
++          "type": [
++            "null",
++            "object"
++          ],
++          "description": "The set of limits to constrain the execution of the rule and its components.",
++          "additionalProperties": {
++            "$ref": "#/definitions/CollectionRuleLimitsOptions"
++          }
++        }
++      }
++    },
+     "CollectionRuleActionType": {
+       "type": "string",
+       "enum": [
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Microsoft.Diagnostics.Monitoring.ConfigurationSchema.csproj b/src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Microsoft.Diagnostics.Monitoring.ConfigurationSchema.csproj
+index b7fe01c1efd..2292c37535f 100644
+--- a/src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Microsoft.Diagnostics.Monitoring.ConfigurationSchema.csproj
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Microsoft.Diagnostics.Monitoring.ConfigurationSchema.csproj
+@@ -40,6 +40,7 @@
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\CollectionRuleOptionsConstants.cs" Link="Options\CollectionRules\CollectionRuleOptionsConstants.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\CollectionRuleTriggerDefaultsOptions.cs" Link="Options\CollectionRules\CollectionRuleTriggerDefaultsOptions.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\CollectionRuleTriggerOptions.cs" Link="Options\CollectionRules\CollectionRuleTriggerOptions.cs" />
++    <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\CustomShortcutOptions.cs" Link="Options\CollectionRules\CustomShortcutOptions.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\RegularExpressionsAttribute.cs" Link="Options\RegularExpressionsAttribute.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\Triggers\AspNetRequestCountOptions.cs" Link="Options\CollectionRules\Triggers\AspNetRequestCountOptions.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\Triggers\AspNetRequestCountOptionsDefaults.cs" Link="Options\CollectionRules\Triggers\AspNetRequestCountOptionsDefaults.cs" />
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.csproj b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.csproj
+index 3ef3290a2a5..a5f8ce7f747 100644
+--- a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.csproj
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.csproj
+@@ -42,6 +42,7 @@
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\CollectionRuleOptionsConstants.cs" Link="Options\CollectionRules\CollectionRuleOptionsConstants.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\CollectionRuleTriggerDefaultsOptions.cs" Link="Options\CollectionRules\CollectionRuleTriggerDefaultsOptions.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\CollectionRuleTriggerOptions.cs" Link="Options\CollectionRules\CollectionRuleTriggerOptions.cs" />
++    <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\CustomShortcutOptions.cs" Link="Options\CollectionRules\CustomShortcutOptions.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\RegularExpressionsAttribute.cs" Link="Options\RegularExpressionsAttribute.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\Triggers\AspNetRequestCountOptions.cs" Link="Options\CollectionRules\Triggers\AspNetRequestCountOptions.cs" />
+     <Compile Include="..\..\Tools\dotnet-monitor\CollectionRules\Options\Triggers\AspNetRequestCountOptionsDefaults.cs" Link="Options\CollectionRules\Triggers\AspNetRequestCountOptionsDefaults.cs" />
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ConfigurationTests.cs b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ConfigurationTests.cs
+index 5ef8b609980..23efb087d4d 100644
+--- a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ConfigurationTests.cs
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ConfigurationTests.cs
+@@ -59,6 +59,7 @@ public sealed class ConfigurationTests
+         {
+             "urls",
+             "Kestrel",
++            "CustomShortcuts",
+             "CollectionRuleDefaults",
+             "GlobalCounter",
+             "CollectionRules",
+@@ -197,7 +198,7 @@ public void FullConfigurationTest(bool redact)
+             };
+ 
+             // This is the settings.json file in the user profile directory.
+-            File.WriteAllText(Path.Combine(userConfigDir.FullName, "settings.json"), ConstructSettingsJson());
++            File.WriteAllText(Path.Combine(userConfigDir.FullName, "settings.json"), ConstructSettingsJson(SampleConfigurationsDirectory));
+ 
+             // Create the initial host builder.
+             IHostBuilder builder = HostBuilderHelper.CreateHostBuilder(settings);
+@@ -244,15 +245,15 @@ public void FullConfigurationWithSourcesTest(bool redact)
+             settings.Urls = new[] { "https://localhost:44444" }; // This corresponds to the value in SampleConfigurations/URLs.json
+ 
+             // This is the settings.json file in the user profile directory.
+-            File.WriteAllText(Path.Combine(userConfigDir.FullName, "settings.json"), ConstructSettingsJson("Egress.json", "CollectionRules.json", "CollectionRuleDefaults.json"));
++            File.WriteAllText(Path.Combine(userConfigDir.FullName, "settings.json"), ConstructSettingsJson(SampleConfigurationsDirectory, "Egress.json", "CollectionRules.json", "CollectionRuleDefaults.json", "CustomShortcuts.json"));
+ 
+             // This is the appsettings.json file that is normally next to the entrypoint assembly.
+             // The location of the appsettings.json is determined by the content root in configuration.
+-            File.WriteAllText(Path.Combine(contentRootDirectory.FullName, "appsettings.json"), ConstructSettingsJson("Storage.json", "Authentication.json"));
++            File.WriteAllText(Path.Combine(contentRootDirectory.FullName, "appsettings.json"), ConstructSettingsJson(SampleConfigurationsDirectory, "Storage.json", "Authentication.json"));
+ 
+             // This is the settings.json file in the shared configuration directory that is visible
+             // to all users on the machine e.g. /etc/dotnet-monitor on Unix systems.
+-            File.WriteAllText(Path.Combine(sharedConfigDir.FullName, "settings.json"), ConstructSettingsJson("Logging.json", "Metrics.json"));
++            File.WriteAllText(Path.Combine(sharedConfigDir.FullName, "settings.json"), ConstructSettingsJson(SampleConfigurationsDirectory, "Logging.json", "Metrics.json"));
+ 
+             // Create the initial host builder.
+             IHostBuilder builder = HostBuilderHelper.CreateHostBuilder(settings);
+@@ -339,9 +340,9 @@ private string CleanWhitespace(string rawText)
+             return string.Concat(rawText.Where(c => !char.IsWhiteSpace(c)));
+         }
+ 
+-        private string ConstructSettingsJson(params string[] permittedFileNames)
++        internal static string ConstructSettingsJson(string sampleConfigurationsDirectory, params string[] permittedFileNames)
+         {
+-            string[] filePaths = Directory.GetFiles(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), SampleConfigurationsDirectory));
++            string[] filePaths = Directory.GetFiles(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), sampleConfigurationsDirectory));
+ 
+             IDictionary<string, JsonElement> combinedFiles = new Dictionary<string, JsonElement>();
+ 
+@@ -408,6 +409,7 @@ private Dictionary<string, string> GetConfigurationFileNames(bool redact)
+                 { "DiagnosticPort", "DiagnosticPort.json" },
+                 { "CollectionRules", "CollectionRules.json" },
+                 { "CollectionRuleDefaults", "CollectionRuleDefaults.json" },
++                { "CustomShortcuts", "CustomShortcuts.json" },
+                 { "Authentication", redact ? "AuthenticationRedacted.json" : "AuthenticationFull.json" }
+             };
+         }
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CollectionRuleDefaults.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CollectionRuleDefaults.json
+new file mode 100644
+index 00000000000..f26eeaa310a
+--- /dev/null
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CollectionRuleDefaults.json
+@@ -0,0 +1,17 @@
++{
++  "CollectionRuleDefaults": {
++    "Actions": {
++      "Egress": "artifacts2"
++    },
++    "Triggers": {
++      "SlidingWindowDuration": "00:05:00",
++      "RequestCount": "10",
++      "ResponseCount": "1"
++    },
++    "Limits": {
++      "ActionCount": "20",
++      "ActionCountSlidingWindowDuration": "00:00:01",
++      "RuleDuration": "11:11:11"
++    }
++  }
++}
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CollectionRules.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CollectionRules.json
+new file mode 100644
+index 00000000000..29518123d06
+--- /dev/null
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CollectionRules.json
+@@ -0,0 +1,38 @@
++{
++  "CollectionRules": {
++    "ValidRule": {
++      "Trigger": "TriggerCustomShortcut",
++      "Actions": [
++        "ActionCustomShortcut1",
++        {
++          "Type": "CollectGCDump"
++        },
++        "ActionCustomShortcut2",
++        {
++          "Type": "CollectDump",
++          "Settings": {
++            "Egress": "monitorBlob"
++          }
++        }
++      ],
++      "Filters": [
++        {
++          "Key": "ProcessName",
++          "Value": "FirstWebApp"
++        },
++        "FilterCustomShortcut"
++      ],
++      "Limits": "LimitCustomShortcut"
++    },
++    "InvalidRule": {
++      "Trigger": "TriggerCustomShortcutINVALID",
++      "Actions": [
++        "ActionCustomShortcut1",
++        "ActionCustomShortcut2"
++      ],
++      "Filters": [
++        "FilterCustomShortcutINVALID"
++      ]
++    }
++  }
++}
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CustomShortcuts.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CustomShortcuts.json
+new file mode 100644
+index 00000000000..bf682e2767e
+--- /dev/null
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CustomShortcuts.json
+@@ -0,0 +1,42 @@
++{
++  "CustomShortcuts": {
++    "Triggers": {
++      "TriggerCustomShortcut": {
++        "Type": "AspNetRequestCount",
++        "Settings": {
++          "RequestCount": "20",
++          "SlidingWindowDuration": "00:01:00"
++        }
++      }
++    },
++    "Actions": {
++      "ActionCustomShortcut1": {
++        "Type": "CollectGCDump",
++        "Settings": {
++          "Egress": "artifacts"
++        }
++      },
++      "ActionCustomShortcut2": {
++        "Type": "CollectTrace",
++        "Settings": {
++          "Egress": "monitorBlob",
++          "Profile": "Cpu"
++        }
++      }
++    },
++    "Filters": {
++      "FilterCustomShortcut": {
++        "Key": "ProcessName",
++        "Value": "FirstWebApp1",
++        "MatchType": "Exact"
++      }
++    },
++    "Limits": {
++      "LimitCustomShortcut": {
++        "RuleDuration": "00:05:00",
++        "ActionCount": "1",
++        "ActionCountSlidingWindowDuration": "00:00:30"
++      }
++    }
++  }
++}
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/DiagnosticPort.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/DiagnosticPort.json
+new file mode 100644
+index 00000000000..a40090ed29e
+--- /dev/null
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/DiagnosticPort.json
+@@ -0,0 +1,6 @@
++{
++  "DiagnosticPort": {
++    "ConnectionMode": "Listen",
++    "EndpointName": "\\\\.\\pipe\\dotnet-monitor-pipe"
++  }
++}
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/Egress.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/Egress.json
+new file mode 100644
+index 00000000000..9c3d91f0eda
+--- /dev/null
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/Egress.json
+@@ -0,0 +1,23 @@
++{
++  "Egress": {
++    "FileSystem": {
++      "artifacts": {
++        "directoryPath": "/artifacts"
++      },
++      "artifacts2": {
++        "directoryPath": "/artifacts"
++      }
++    },
++    "AzureBlobStorage": {
++      "monitorBlob": {
++        "accountUri": "https://exampleaccount.blob.core.windows.net",
++        "containerName": "dotnet-monitor",
++        "blobPrefix": "artifacts",
++        "accountKeyName": "MonitorBlobAccountKey"
++      }
++    },
++    "Properties": {
++      "MonitorBlobAccountKey": "accountKey"
++    }
++  }
++}
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsTests.cs b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsTests.cs
+new file mode 100644
+index 00000000000..4ceb4ca0541
+--- /dev/null
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsTests.cs
+@@ -0,0 +1,129 @@
++﻿// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++// See the LICENSE file in the project root for more information.
++
++using Microsoft.Diagnostics.Monitoring.TestCommon;
++using Microsoft.Diagnostics.Tools.Monitor;
++using Microsoft.Diagnostics.Tools.Monitor.CollectionRules;
++using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Options;
++using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Options.Actions;
++using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Options.Triggers;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Hosting;
++using Microsoft.Extensions.Options;
++using System;
++using System.IO;
++using Xunit;
++using Xunit.Abstractions;
++
++namespace Microsoft.Diagnostics.Monitoring.Tool.UnitTests
++{
++    public sealed class CustomShortcutsTests
++    {
++        private readonly ITestOutputHelper _outputHelper;
++
++        private const string SampleConfigurationsDirectory = "CustomShortcutsConfigurations";
++
++        public CustomShortcutsTests(ITestOutputHelper outputHelper)
++        {
++            _outputHelper = outputHelper;
++        }
++
++        /// <summary>
++        /// Tests that Custom Shortcuts are correctly translated from JSON to CollectionRuleOptions.
++        /// </summary>
++        [Fact]
++        public async void CustomShortcutsTranslationSuccessTest()
++        {
++            using TemporaryDirectory userConfigDir = new(_outputHelper);
++
++            IHostBuilder builder = GetHostBuilder(userConfigDir);
++
++            await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions => {}, host =>
++            {
++                IOptionsMonitor<CollectionRuleOptions> optionsMonitor = host.Services.GetRequiredService<IOptionsMonitor<CollectionRuleOptions>>();
++
++                CollectionRuleOptions options = optionsMonitor.Get("ValidRule");
++
++                // Trigger Comparison
++                Assert.Equal(KnownCollectionRuleTriggers.AspNetRequestCount, options.Trigger.Type);
++                Assert.Equal(20, ((AspNetRequestCountOptions)options.Trigger.Settings).RequestCount);
++                Assert.Equal(TimeSpan.Parse("00:01:00"), ((AspNetRequestCountOptions)options.Trigger.Settings).SlidingWindowDuration);
++
++                // Actions Comparison
++                Assert.Equal(4, options.Actions.Count);
++                Assert.Equal(KnownCollectionRuleActions.CollectGCDump, options.Actions[0].Type);
++                Assert.Equal("artifacts", ((CollectGCDumpOptions)options.Actions[0].Settings).Egress);
++                Assert.Equal(KnownCollectionRuleActions.CollectGCDump, options.Actions[1].Type);
++                Assert.Equal("artifacts2", ((CollectGCDumpOptions)options.Actions[1].Settings).Egress);
++                Assert.Equal(KnownCollectionRuleActions.CollectTrace, options.Actions[2].Type);
++                Assert.Equal("monitorBlob", ((CollectTraceOptions)options.Actions[2].Settings).Egress);
++                Assert.Equal(WebApi.Models.TraceProfile.Cpu, ((CollectTraceOptions)options.Actions[2].Settings).Profile);
++                Assert.Equal(KnownCollectionRuleActions.CollectDump, options.Actions[3].Type);
++                Assert.Equal("monitorBlob", ((CollectDumpOptions)options.Actions[3].Settings).Egress);
++
++                // Filters Comparison
++                Assert.Equal(2, options.Filters.Count);
++                Assert.Equal(WebApi.ProcessFilterKey.ProcessName, options.Filters[0].Key);
++                Assert.Equal("FirstWebApp", options.Filters[0].Value);
++                Assert.Equal(WebApi.ProcessFilterKey.ProcessName, options.Filters[1].Key);
++                Assert.Equal("FirstWebApp1", options.Filters[1].Value);
++                Assert.Equal(WebApi.ProcessFilterType.Exact, options.Filters[1].MatchType);
++
++                // Limits Comparison
++                Assert.Equal(1, options.Limits.ActionCount);
++                Assert.Equal(TimeSpan.Parse("00:00:30"), options.Limits.ActionCountSlidingWindowDuration);
++                Assert.Equal(TimeSpan.Parse("00:05:00"), options.Limits.RuleDuration);
++
++            }, builder: (HostBuilder)builder);
++        }
++
++        /// <summary>
++        /// Tests that incorrectly referenced Custom Shortcuts cause options to be nullifed.
++        /// </summary>
++        [Fact]
++        public async void CustomShortcutsTranslationFailTest()
++        {
++            using TemporaryDirectory userConfigDir = new(_outputHelper);
++
++            IHostBuilder builder = GetHostBuilder(userConfigDir);
++
++            await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions => { }, host =>
++            {
++                IOptionsMonitor<CollectionRuleOptions> optionsMonitor = host.Services.GetRequiredService<IOptionsMonitor<CollectionRuleOptions>>();
++
++                OptionsValidationException ex = Assert.Throws<OptionsValidationException>(() => optionsMonitor.Get("InvalidRule"));
++
++                Assert.Equal(string.Format("The Trigger field is required."), ex.Message); // Push to resx?
++
++            }, builder: (HostBuilder)builder);
++        }
++
++        private IHostBuilder GetHostBuilder(TemporaryDirectory userConfigDir)
++        {
++            // Set up the initial settings used to create the host builder.
++            HostBuilderSettings settings = new()
++            {
++                Authentication = HostBuilderHelper.CreateAuthConfiguration(noAuth: false, tempApiKey: false),
++                ContentRootDirectory = string.Empty,
++                SharedConfigDirectory = string.Empty,
++                UserConfigDirectory = userConfigDir.FullName
++            };
++
++            // This is the settings.json file in the user profile directory.
++            File.WriteAllText(Path.Combine(userConfigDir.FullName, "settings.json"), ConfigurationTests.ConstructSettingsJson(SampleConfigurationsDirectory));
++
++            // Create the initial host builder.
++            IHostBuilder builder = HostBuilderHelper.CreateHostBuilder(settings);
++
++            // Override the environment configurations to use predefined values so that the test host
++            // doesn't inadvertently provide unexpected values. Passing null replaces with an empty
++            // in-memory collection source.
++            builder.ReplaceAspnetEnvironment();
++            builder.ReplaceDotnetEnvironment();
++            builder.ReplaceMonitorEnvironment();
++
++            return builder;
++        }
++    }
++}
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CollectionRules.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CollectionRules.json
+index 9ade77f0a75..7f686dfe65e 100644
+--- a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CollectionRules.json
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CollectionRules.json
+@@ -68,5 +68,16 @@
+       },
+       "Type": "AspNetRequestDuration"
+     }
++  },
++  "Rule4": {
++    "Actions": [
++      "ActionCustomShortcut1",
++      "ActionCustomShortcut2"
++    ],
++    "Filters": [
++      "FilterCustomShortcut"
++    ],
++    "Limits": "LimitCustomShortcut",
++    "Trigger": "TriggerCustomShortcut"
+   }
+ }
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CustomShortcuts.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CustomShortcuts.json
+new file mode 100644
+index 00000000000..057d816c938
+--- /dev/null
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CustomShortcuts.json
+@@ -0,0 +1,40 @@
++{
++  "Actions": {
++    "ActionCustomShortcut1": {
++      "Settings": {
++        "Egress": "artifacts"
++      },
++      "Type": "CollectGCDump"
++    },
++    "ActionCustomShortcut2": {
++      "Settings": {
++        "Egress": "monitorBlob",
++        "Profile": "Cpu"
++      },
++      "Type": "CollectTrace"
++    }
++  },
++  "Filters": {
++    "FilterCustomShortcut": {
++      "Key": "ProcessName",
++      "MatchType": "Exact",
++      "Value": "FirstWebApp1"
++    }
++  },
++  "Limits": {
++    "LimitCustomShortcut": {
++      "ActionCount": "1",
++      "ActionCountSlidingWindowDuration": "00:00:30",
++      "RuleDuration": "00:05:00"
++    }
++  },
++  "Triggers": {
++    "TriggerCustomShortcut": {
++      "Settings": {
++        "RequestCount": "20",
++        "SlidingWindowDuration": "00:01:00"
++      },
++      "Type": "AspNetRequestCount"
++    }
++  }
++}
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CollectionRules.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CollectionRules.json
+index ead00645d72..1e27e6f6b5a 100644
+--- a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CollectionRules.json
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CollectionRules.json
+@@ -68,5 +68,16 @@
+       },
+       "Type": "AspNetRequestDuration" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+     }
++  },
++  "Rule4": {
++    "Actions": [
++      "ActionCustomShortcut1" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
++      "ActionCustomShortcut2" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++    ],
++    "Filters": [
++      "FilterCustomShortcut" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++    ],
++    "Limits": "LimitCustomShortcut" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
++    "Trigger": "TriggerCustomShortcut" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+   }
+ }
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CustomShortcuts.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CustomShortcuts.json
+new file mode 100644
+index 00000000000..22594cf05a9
+--- /dev/null
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CustomShortcuts.json
+@@ -0,0 +1,40 @@
++{
++  "Actions": {
++    "ActionCustomShortcut1": {
++      "Settings": {
++        "Egress": "artifacts" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++      },
++      "Type": "CollectGCDump" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++    },
++    "ActionCustomShortcut2": {
++      "Settings": {
++        "Egress": "monitorBlob" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
++        "Profile": "Cpu" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++      },
++      "Type": "CollectTrace" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++    }
++  },
++  "Filters": {
++    "FilterCustomShortcut": {
++      "Key": "ProcessName" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
++      "MatchType": "Exact" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
++      "Value": "FirstWebApp1" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++    }
++  },
++  "Limits": {
++    "LimitCustomShortcut": {
++      "ActionCount": "1" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
++      "ActionCountSlidingWindowDuration": "00:00:30" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
++      "RuleDuration": "00:05:00" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++    }
++  },
++  "Triggers": {
++    "TriggerCustomShortcut": {
++      "Settings": {
++        "RequestCount": "20" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
++        "SlidingWindowDuration": "00:01:00" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++      },
++      "Type": "AspNetRequestCount" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
++    }
++  }
++}
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests.csproj b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests.csproj
+index 31af02886fd..c69f98933fc 100644
+--- a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests.csproj
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests.csproj
+@@ -18,6 +18,9 @@
+     <None Update="ExpectedConfigurations\CollectionRuleDefaults.json">
+       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+     </None>
++    <None Update="ExpectedConfigurations\CustomShortcuts.json">
++      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
++    </None>
+     <None Update="ExpectedConfigurations\CollectionRules.json">
+       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+     </None>
+@@ -27,6 +30,9 @@
+     <None Update="ExpectedShowSourcesConfigurations\AuthenticationRedacted.json">
+       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+     </None>
++    <None Update="ExpectedShowSourcesConfigurations\CustomShortcuts.json">
++      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
++    </None>
+     <None Update="ExpectedShowSourcesConfigurations\CollectionRules.json">
+       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+     </None>
+@@ -102,6 +108,24 @@
+     <None Update="DiagnosticPortConfigurations\SimplifiedListen.txt">
+       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+     </None>
++    <None Update="CustomShortcutsConfigurations\CollectionRuleDefaults.json">
++      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
++    </None>
++    <None Update="CustomShortcutsConfigurations\CollectionRules.json">
++      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
++    </None>
++    <None Update="CustomShortcutsConfigurations\CustomShortcuts.json">
++      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
++    </None>
++    <None Update="CustomShortcutsConfigurations\DiagnosticPort.json">
++      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
++    </None>
++    <None Update="CustomShortcutsConfigurations\Egress.json">
++      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
++    </None>
++    <None Update="SampleConfigurations\CustomShortcuts.json">
++      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
++    </None>
+     <None Update="SampleConfigurations\CollectionRuleDefaults.json">
+       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+     </None>
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CollectionRules.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CollectionRules.json
+index dd8925b520a..5acff8b6faa 100644
+--- a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CollectionRules.json
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CollectionRules.json
+@@ -69,6 +69,17 @@
+       "Limits": {
+         "ActionCountSlidingWindowDuration": "5:00:00"
+       }
++    },
++    "Rule4": {
++      "Trigger": "TriggerCustomShortcut",
++      "Actions": [
++        "ActionCustomShortcut1",
++        "ActionCustomShortcut2"
++      ],
++      "Limits": "LimitCustomShortcut",
++      "Filters": [
++        "FilterCustomShortcut"
++      ]
+     }
+   }
+ }
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CustomShortcuts.json b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CustomShortcuts.json
+new file mode 100644
+index 00000000000..bf682e2767e
+--- /dev/null
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CustomShortcuts.json
+@@ -0,0 +1,42 @@
++{
++  "CustomShortcuts": {
++    "Triggers": {
++      "TriggerCustomShortcut": {
++        "Type": "AspNetRequestCount",
++        "Settings": {
++          "RequestCount": "20",
++          "SlidingWindowDuration": "00:01:00"
++        }
++      }
++    },
++    "Actions": {
++      "ActionCustomShortcut1": {
++        "Type": "CollectGCDump",
++        "Settings": {
++          "Egress": "artifacts"
++        }
++      },
++      "ActionCustomShortcut2": {
++        "Type": "CollectTrace",
++        "Settings": {
++          "Egress": "monitorBlob",
++          "Profile": "Cpu"
++        }
++      }
++    },
++    "Filters": {
++      "FilterCustomShortcut": {
++        "Key": "ProcessName",
++        "Value": "FirstWebApp1",
++        "MatchType": "Exact"
++      }
++    },
++    "Limits": {
++      "LimitCustomShortcut": {
++        "RuleDuration": "00:05:00",
++        "ActionCount": "1",
++        "ActionCountSlidingWindowDuration": "00:00:30"
++      }
++    }
++  }
++}
+diff --git a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TestHostHelper.cs b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TestHostHelper.cs
+index bf15ccaf299..c89139b1c66 100644
+--- a/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TestHostHelper.cs
++++ b/src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TestHostHelper.cs
+@@ -45,9 +45,10 @@ public static async Task CreateCollectionRulesHost(
+             Action<IHost> hostCallback,
+             Action<IServiceCollection> servicesCallback = null,
+             Action<ILoggingBuilder> loggingCallback = null,
+-            IDictionary<string, string> overrideSource = null)
++            IDictionary<string, string> overrideSource = null,
++            HostBuilder builder = null)
+         {
+-            IHost host = CreateHost(outputHelper, setup, servicesCallback, loggingCallback, overrideSource);
++            IHost host = CreateHost(outputHelper, setup, servicesCallback, loggingCallback, overrideSource, builder: builder);
+ 
+             try
+             {
+@@ -64,9 +65,12 @@ public static IHost CreateHost(
+             Action<RootOptions> setup,
+             Action<IServiceCollection> servicesCallback,
+             Action<ILoggingBuilder> loggingCallback = null,
+-            IDictionary<string, string> overrideSource = null)
++            IDictionary<string, string> overrideSource = null,
++            HostBuilder builder = null)
+         {
+-            return new HostBuilder()
++            builder = builder ?? new HostBuilder();
++
++            return builder
+                 .ConfigureAppConfiguration(builder =>
+                 {
+                     RootOptions options = new();
+@@ -101,6 +105,7 @@ public static IHost CreateHost(
+                     services.AddSingleton(RealSystemClock.Instance);
+                     services.ConfigureGlobalCounter(context.Configuration);
+                     services.ConfigureCollectionRuleDefaults(context.Configuration);
++                    services.ConfigureCustomShortcuts(context.Configuration);
+                     services.AddSingleton<OperationTrackerService>();
+                     services.ConfigureCollectionRules();
+                     services.ConfigureEgress();
+diff --git a/src/Tools/dotnet-monitor/CollectionRules/Configuration/CollectionRuleConfigureNamedOptions.cs b/src/Tools/dotnet-monitor/CollectionRules/Configuration/CollectionRuleConfigureNamedOptions.cs
+index d5720e438ba..354bed4e90b 100644
+--- a/src/Tools/dotnet-monitor/CollectionRules/Configuration/CollectionRuleConfigureNamedOptions.cs
++++ b/src/Tools/dotnet-monitor/CollectionRules/Configuration/CollectionRuleConfigureNamedOptions.cs
+@@ -8,7 +8,7 @@
+ using Microsoft.Extensions.Configuration;
+ using Microsoft.Extensions.Options;
+ using System;
+-using System.Globalization;
++using System.Linq;
+ 
+ namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Configuration
+ {
+@@ -57,13 +57,16 @@ private void BindActionSettings(IConfigurationSection ruleSection, CollectionRul
+             if (null != actionOptions &&
+                 _actionOperations.TryCreateOptions(actionOptions.Type, out object actionSettings))
+             {
+-                IConfigurationSection settingsSection = ruleSection.GetSection(ConfigurationPath.Combine(
+-                    nameof(CollectionRuleOptions.Actions),
+-                    actionIndex.ToString(CultureInfo.InvariantCulture),
+-                    nameof(CollectionRuleActionOptions.Settings)));
++                var section = ruleSection.GetSection(nameof(CollectionRuleOptions.Actions));
+ 
+-                settingsSection.Bind(actionSettings);
++                section.GetChildren().Where(child => string.IsNullOrEmpty(child.Value)); // Doesn't include string values for custom shortcuts
++
++                var actionSections = section.GetChildren().Where(child => string.IsNullOrEmpty(child.Value));
+ 
++                IConfigurationSection settingsSection = actionSections.ElementAt(actionIndex).GetSection(
++                    nameof(CollectionRuleActionOptions.Settings));
++
++                settingsSection.Bind(actionSettings);
+                 actionOptions.Settings = actionSettings;
+             }
+         }
+diff --git a/src/Tools/dotnet-monitor/CollectionRules/Configuration/CollectionRulePostConfigureNamedOptions.cs b/src/Tools/dotnet-monitor/CollectionRules/Configuration/CollectionRulePostConfigureNamedOptions.cs
+new file mode 100644
+index 00000000000..d081fa5b29b
+--- /dev/null
++++ b/src/Tools/dotnet-monitor/CollectionRules/Configuration/CollectionRulePostConfigureNamedOptions.cs
+@@ -0,0 +1,147 @@
++﻿// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++// See the LICENSE file in the project root for more information.
++
++using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Options;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Logging;
++using Microsoft.Extensions.Options;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Configuration
++{
++    internal sealed class CollectionRulePostConfigureOptions :
++        IPostConfigureOptions<CollectionRuleOptions>
++    {
++        private readonly IOptionsMonitor<CustomShortcutOptions> _shortcutOptions;
++        private readonly IConfiguration _configuration;
++        private readonly ILogger<CollectionRulePostConfigureOptions> _logger;
++
++        public CollectionRulePostConfigureOptions(
++            IOptionsMonitor<CustomShortcutOptions> shortcutOptions,
++            IConfiguration configuration,
++            ILogger<CollectionRulePostConfigureOptions> logger)
++        {
++            _shortcutOptions = shortcutOptions;
++            _configuration = configuration;
++            _logger = logger;
++        }
++
++        public void PostConfigure(string name, CollectionRuleOptions options)
++        {
++            if (_shortcutOptions.CurrentValue != null)
++            {
++                bool actionInsertion = InsertCustomActionsIntoActionList(options, name);
++                bool triggerInsertion = InsertCustomTriggerIntoTrigger(options, name);
++                bool filterInsertion = InsertCustomFiltersIntoFilterList(options, name);
++                bool limitInsertion = InsertCustomLimitIntoLimit(options, name);
++
++                // If any insertions fail, clear out the options so that the rule will fail Validation
++                if (!(actionInsertion && triggerInsertion && filterInsertion && limitInsertion))
++                {
++                    options.Trigger = null;
++                    options.Actions.Clear();
++                    options.Filters.Clear();
++                    options.Limits = null;
++                }
++            }
++        }
++
++        private bool InsertCustomActionsIntoActionList(CollectionRuleOptions ruleOptions, string name)
++        {
++            var section = _configuration.GetSection(ConfigurationPath.Combine(nameof(RootOptions.CollectionRules), name, nameof(CollectionRuleOptions.Actions)));
++
++            var actionSections = section.GetChildren();
++
++            for (int index = 0; index < actionSections.Count(); ++index)
++            {
++                if (!string.IsNullOrEmpty(actionSections.ElementAt(index).Value))
++                {
++                    if (!InsertCustomShortcut(_shortcutOptions.CurrentValue.Actions, actionSections.ElementAt(index).Value, ruleOptions.Actions, index))
++                    {
++                        return false;
++                    }
++                }
++            }
++
++            return true;
++        }
++
++        private bool InsertCustomTriggerIntoTrigger(CollectionRuleOptions ruleOptions, string name)
++        {
++            IConfigurationSection section = _configuration.GetSection(ConfigurationPath.Combine(nameof(RootOptions.CollectionRules), name, nameof(CollectionRuleOptions.Trigger)));
++            if (section.Exists() && !string.IsNullOrEmpty(section.Value))
++            {
++                if (!ValidateCustomShortcutExists(_shortcutOptions.CurrentValue.Triggers, section.Value))
++                {
++                    return false;
++                }
++
++                CollectionRuleTriggerOptions options = _shortcutOptions.CurrentValue.Triggers[section.Value];
++                ruleOptions.Trigger = options;
++            }
++
++            return true;
++        }
++
++        private bool InsertCustomFiltersIntoFilterList(CollectionRuleOptions ruleOptions, string name)
++        {
++            var section = _configuration.GetSection(ConfigurationPath.Combine(nameof(RootOptions.CollectionRules), name, nameof(CollectionRuleOptions.Filters)));
++
++            var filterSections = section.GetChildren();
++
++            for (int index = 0; index < filterSections.Count(); ++index)
++            {
++                if (!string.IsNullOrEmpty(filterSections.ElementAt(index).Value))
++                {
++                    if (!InsertCustomShortcut(_shortcutOptions.CurrentValue.Filters, filterSections.ElementAt(index).Value, ruleOptions.Filters, index))
++                    {
++                        return false;
++                    }
++                }
++            }
++
++            return true;
++        }
++
++        private bool InsertCustomLimitIntoLimit(CollectionRuleOptions ruleOptions, string name)
++        {
++            IConfigurationSection section = _configuration.GetSection(ConfigurationPath.Combine(nameof(RootOptions.CollectionRules), name, nameof(CollectionRuleOptions.Limits)));
++            if (section.Exists() && !string.IsNullOrEmpty(section.Value))
++            {
++                if (!ValidateCustomShortcutExists(_shortcutOptions.CurrentValue.Limits, section.Value))
++                {
++                    return false;
++                }
++
++                CollectionRuleLimitsOptions options = _shortcutOptions.CurrentValue.Limits[section.Value];
++                ruleOptions.Limits = options;
++            }
++
++            return true;
++        }
++
++        private bool InsertCustomShortcut<T>(IDictionary<string, T> shortcutsOptions, string shortcutKey, List<T> options, int index) where T : class
++        {
++            if (!ValidateCustomShortcutExists(shortcutsOptions, shortcutKey))
++            {
++                return false;
++            }
++
++            options.Insert(index, shortcutsOptions[shortcutKey]);
++            return true;
++        }
++
++        private bool ValidateCustomShortcutExists<T>(IDictionary<string, T> shortcutsOptions, string shortcutKey)
++        {
++            if (shortcutsOptions.ContainsKey(shortcutKey))
++            {
++                return true;
++            }
++
++            _logger.LogError(Strings.ErrorMessage_CustomShortcutNotFound, shortcutKey);
++            return false;
++        }
++    }
++}
+diff --git a/src/Tools/dotnet-monitor/CollectionRules/Configuration/CustomShortcutsConfigureNamedOptions.cs b/src/Tools/dotnet-monitor/CollectionRules/Configuration/CustomShortcutsConfigureNamedOptions.cs
+new file mode 100644
+index 00000000000..4bffaba7393
+--- /dev/null
++++ b/src/Tools/dotnet-monitor/CollectionRules/Configuration/CustomShortcutsConfigureNamedOptions.cs
+@@ -0,0 +1,91 @@
++﻿// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++// See the LICENSE file in the project root for more information.
++
++using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Actions;
++using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Options;
++using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Triggers;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Options;
++
++namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Configuration
++{
++    internal sealed class CustomShortcutsConfigureOptions :
++        IConfigureOptions<CustomShortcutOptions>
++    {
++        private readonly ICollectionRuleTriggerOperations _triggerOperations;
++        private readonly ICollectionRuleActionOperations _actionOperations;
++        private readonly IConfiguration _configuration;
++
++        public CustomShortcutsConfigureOptions(
++            ICollectionRuleTriggerOperations triggerOperations,
++            ICollectionRuleActionOperations actionOperations,
++            IConfiguration configuration)
++        {
++            _triggerOperations = triggerOperations;
++            _actionOperations = actionOperations;
++            _configuration = configuration;
++        }
++
++        public void Configure(CustomShortcutOptions options)
++        {
++            // Action Shortcuts
++            foreach (var key in options.Actions.Keys)
++            {
++                IConfigurationSection section = _configuration.GetSection(ConfigurationPath.Combine(nameof(RootOptions.CustomShortcuts), nameof(CustomShortcutOptions.Actions), key));
++
++                if (section.Exists())
++                {
++                    section.Bind(options);
++
++                    BindCustomActions(section, options, key);
++                }
++            }
++
++            // Trigger Shortcuts
++            foreach (var key in options.Triggers.Keys)
++            {
++                IConfigurationSection section = _configuration.GetSection(ConfigurationPath.Combine(nameof(RootOptions.CustomShortcuts), nameof(CustomShortcutOptions.Triggers), key));
++
++                if (section.Exists())
++                {
++                    section.Bind(options);
++
++                    BindCustomTriggers(section, options, key);
++                }
++            }
++        }
++
++        private void BindCustomActions(IConfigurationSection ruleSection, CustomShortcutOptions shortcutOptions, string shortcutName)
++        {
++            CollectionRuleActionOptions actionOptions = shortcutOptions.Actions[shortcutName];
++
++            if (null != actionOptions &&
++                _actionOperations.TryCreateOptions(actionOptions.Type, out object actionSettings))
++            {
++                IConfigurationSection settingsSection = ruleSection.GetSection(ConfigurationPath.Combine(
++                    nameof(CollectionRuleActionOptions.Settings)));
++
++                settingsSection.Bind(actionSettings);
++
++                actionOptions.Settings = actionSettings;
++            }
++        }
++
++        private void BindCustomTriggers(IConfigurationSection ruleSection, CustomShortcutOptions shortcutOptions, string shortcutName)
++        {
++            CollectionRuleTriggerOptions triggerOptions = shortcutOptions.Triggers[shortcutName];
++
++            if (null != triggerOptions &&
++                _triggerOperations.TryCreateOptions(triggerOptions.Type, out object triggerSettings))
++            {
++                IConfigurationSection settingsSection = ruleSection.GetSection(ConfigurationPath.Combine(
++                    nameof(CollectionRuleTriggerOptions.Settings)));
++
++                settingsSection.Bind(triggerSettings);
++
++                triggerOptions.Settings = triggerSettings;
++            }
++        }
++    }
++}
+diff --git a/src/Tools/dotnet-monitor/CollectionRules/Options/CustomShortcutOptions.cs b/src/Tools/dotnet-monitor/CollectionRules/Options/CustomShortcutOptions.cs
+new file mode 100644
+index 00000000000..3c2990a4dcc
+--- /dev/null
++++ b/src/Tools/dotnet-monitor/CollectionRules/Options/CustomShortcutOptions.cs
+@@ -0,0 +1,36 @@
++﻿// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++// See the LICENSE file in the project root for more information.
++
++using Microsoft.Diagnostics.Monitoring.WebApi;
++using System.Collections.Generic;
++using System.ComponentModel.DataAnnotations;
++
++namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Options
++{
++    /// <summary>
++    /// Options for describing custom user-defined shortcuts.
++    /// </summary>
++    internal sealed partial class CustomShortcutOptions
++    {
++        [Display(
++            ResourceType = typeof(OptionsDisplayStrings),
++            Description = nameof(OptionsDisplayStrings.DisplayAttributeDescription_CollectionRuleOptions_Filters))]
++        public IDictionary<string, ProcessFilterDescriptor> Filters { get; } = new Dictionary<string, ProcessFilterDescriptor>();
++
++        [Display(
++            ResourceType = typeof(OptionsDisplayStrings),
++            Description = nameof(OptionsDisplayStrings.DisplayAttributeDescription_CollectionRuleOptions_Trigger))]
++        public IDictionary<string, CollectionRuleTriggerOptions> Triggers { get; set; } = new Dictionary<string, CollectionRuleTriggerOptions>();
++
++        [Display(
++            ResourceType = typeof(OptionsDisplayStrings),
++            Description = nameof(OptionsDisplayStrings.DisplayAttributeDescription_CollectionRuleOptions_Actions))]
++        public IDictionary<string, CollectionRuleActionOptions> Actions { get; set; } = new Dictionary<string, CollectionRuleActionOptions>();
++
++        [Display(
++            ResourceType = typeof(OptionsDisplayStrings),
++            Description = nameof(OptionsDisplayStrings.DisplayAttributeDescription_CollectionRuleOptions_Limits))]
++        public IDictionary<string, CollectionRuleLimitsOptions> Limits { get; set; } = new Dictionary<string, CollectionRuleLimitsOptions>();
++    }
++}
+diff --git a/src/Tools/dotnet-monitor/Commands/CollectCommandHandler.cs b/src/Tools/dotnet-monitor/Commands/CollectCommandHandler.cs
+index fe72a1ff8f0..c7e3c77f8ff 100644
+--- a/src/Tools/dotnet-monitor/Commands/CollectCommandHandler.cs
++++ b/src/Tools/dotnet-monitor/Commands/CollectCommandHandler.cs
+@@ -150,6 +150,8 @@ private static IHostBuilder ConfigureServices(this IHostBuilder builder, AuthCon
+ 
+                 services.ConfigureCollectionRuleDefaults(context.Configuration);
+ 
++                services.ConfigureCustomShortcuts(context.Configuration);
++
+                 services.AddSingleton<IEndpointInfoSource, FilteredEndpointInfoSource>();
+                 services.AddSingleton<ServerEndpointInfoSource>();
+                 services.AddHostedServiceForwarder<ServerEndpointInfoSource>();
+diff --git a/src/Tools/dotnet-monitor/ConfigurationJsonWriter.cs b/src/Tools/dotnet-monitor/ConfigurationJsonWriter.cs
+index 7794f0ad9f5..560922df974 100644
+--- a/src/Tools/dotnet-monitor/ConfigurationJsonWriter.cs
++++ b/src/Tools/dotnet-monitor/ConfigurationJsonWriter.cs
+@@ -65,6 +65,7 @@ public void Write(IConfiguration configuration, bool full, bool skipNotPresent,
+                 }
+ 
+                 //No sensitive information
++                ProcessChildSection(configuration, ConfigurationKeys.CustomShortcuts, skipNotPresent, includeChildSections: true, showSources: showSources);
+                 ProcessChildSection(configuration, ConfigurationKeys.CollectionRuleDefaults, skipNotPresent, includeChildSections: true, showSources: showSources);
+                 ProcessChildSection(configuration, ConfigurationKeys.GlobalCounter, skipNotPresent, includeChildSections: true, showSources: showSources);
+                 ProcessChildSection(configuration, ConfigurationKeys.CollectionRules, skipNotPresent, includeChildSections: true, showSources: showSources);
+diff --git a/src/Tools/dotnet-monitor/ConfigurationKeys.cs b/src/Tools/dotnet-monitor/ConfigurationKeys.cs
+index f34049667a1..42f089c0c8b 100644
+--- a/src/Tools/dotnet-monitor/ConfigurationKeys.cs
++++ b/src/Tools/dotnet-monitor/ConfigurationKeys.cs
+@@ -29,5 +29,7 @@ internal static class ConfigurationKeys
+         public const string GlobalCounter = nameof(RootOptions.GlobalCounter);
+ 
+         public const string CollectionRuleDefaults = nameof(RootOptions.CollectionRuleDefaults);
++
++        public const string CustomShortcuts = nameof(RootOptions.CustomShortcuts);
+     }
+ }
+diff --git a/src/Tools/dotnet-monitor/RootOptions.cs b/src/Tools/dotnet-monitor/RootOptions.cs
+index 7141aa85055..9117494882c 100644
+--- a/src/Tools/dotnet-monitor/RootOptions.cs
++++ b/src/Tools/dotnet-monitor/RootOptions.cs
+@@ -30,5 +30,7 @@ internal partial class RootOptions
+         public ProcessFilterOptions DefaultProcess { get; set; }
+ 
+         public CollectionRuleDefaultsOptions CollectionRuleDefaults { get; set; }
++
++        public CustomShortcutOptions CustomShortcuts { get; set; }
+     }
+ }
+diff --git a/src/Tools/dotnet-monitor/ServiceCollectionExtensions.cs b/src/Tools/dotnet-monitor/ServiceCollectionExtensions.cs
+index cdcb29e4a0f..e53fe33ae81 100644
+--- a/src/Tools/dotnet-monitor/ServiceCollectionExtensions.cs
++++ b/src/Tools/dotnet-monitor/ServiceCollectionExtensions.cs
+@@ -39,6 +39,11 @@ public static IServiceCollection ConfigureCollectionRuleDefaults(this IServiceCo
+             return ConfigureOptions<CollectionRuleDefaultsOptions>(services, configuration, ConfigurationKeys.CollectionRuleDefaults);
+         }
+ 
++        public static IServiceCollection ConfigureCustomShortcuts(this IServiceCollection services, IConfiguration configuration)
++        {
++            return ConfigureOptions<CustomShortcutOptions>(services, configuration, ConfigurationKeys.CustomShortcuts);
++        }
++
+         public static IServiceCollection ConfigureMetrics(this IServiceCollection services, IConfiguration configuration)
+         {
+             return ConfigureOptions<MetricsOptions>(services, configuration, ConfigurationKeys.Metrics)
+@@ -102,6 +107,9 @@ public static IServiceCollection ConfigureCollectionRules(this IServiceCollectio
+             services.AddSingleton<ICollectionRuleActionOperations, CollectionRuleActionOperations>();
+             services.AddSingleton<ICollectionRuleTriggerOperations, CollectionRuleTriggerOperations>();
+ 
++            services.AddSingleton<IConfigureOptions<CustomShortcutOptions>, CustomShortcutsConfigureOptions>();
++            services.AddSingleton<IPostConfigureOptions<CollectionRuleOptions>, CollectionRulePostConfigureOptions>();
++
+             services.AddSingleton<IConfigureOptions<CollectionRuleOptions>, CollectionRuleConfigureNamedOptions>();
+             services.AddSingleton<IValidateOptions<CollectionRuleOptions>, DataAnnotationValidateOptions<CollectionRuleOptions>>();
+ 
+diff --git a/src/Tools/dotnet-monitor/Strings.Designer.cs b/src/Tools/dotnet-monitor/Strings.Designer.cs
+index b0691b83971..bdb38ef1597 100644
+--- a/src/Tools/dotnet-monitor/Strings.Designer.cs
++++ b/src/Tools/dotnet-monitor/Strings.Designer.cs
+@@ -87,6 +87,15 @@ internal static string ErrorMessage_CouldNotMapToTrigger {
+             }
+         }
+         
++        /// <summary>
++        ///   Looks up a localized string similar to Could not find a custom shortcut with the name: {0}.
++        /// </summary>
++        internal static string ErrorMessage_CustomShortcutNotFound {
++            get {
++                return ResourceManager.GetString("ErrorMessage_CustomShortcutNotFound", resourceCulture);
++            }
++        }
++        
+         /// <summary>
+         ///   Looks up a localized string similar to In &apos;Listen&apos; mode, the diagnostic port endpoint name must be specified..
+         /// </summary>
+diff --git a/src/Tools/dotnet-monitor/Strings.resx b/src/Tools/dotnet-monitor/Strings.resx
+index 2ffa787f8a1..5b227db0e32 100644
+--- a/src/Tools/dotnet-monitor/Strings.resx
++++ b/src/Tools/dotnet-monitor/Strings.resx
+@@ -129,6 +129,12 @@
+     <value>The '{0}' trigger was not registered correctly.</value>
+     <comment>Gets the format string for invalid mapping from a string to an ICollectionRuleTriggerProxy.</comment>
+   </data>
++  <data name="ErrorMessage_CustomShortcutNotFound" xml:space="preserve">
++    <value>Could not find a custom shortcut with the name: {0}</value>
++    <comment>Gets the format string for custom shortcut resolution failure.
++1 Format Parameter:
++0. shortcutName: The name of the custom shortcut that could not be found.</comment>
++  </data>
+   <data name="ErrorMessage_DiagnosticPortMissingInListenMode" xml:space="preserve">
+     <value>In 'Listen' mode, the diagnostic port endpoint name must be specified.</value>
+     <comment>Gets a string similar to "In 'Listen' mode, the diagnostic port endpoint name must be specified.".</comment>

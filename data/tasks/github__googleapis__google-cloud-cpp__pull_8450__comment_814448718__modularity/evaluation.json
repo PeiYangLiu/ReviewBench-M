@@ -1,0 +1,26 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "google/**",
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\nbash '/opt/oracle/harnesses/build_google_cloud_resumable_stream.sh' 66\nset -e; out=$(./build-oracle/google_cloud_resumable_stream_oracle); printf '%s\\n' \"$out\"; test \"$out\" = 'attempts=2 initialized=1 finishes=2 pending=1 status=1'",
+  "test_timeout_seconds": 900,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++/gcov 11.4, CMake/Ninja, ccache, system Abseil, gRPC, and Protobuf; repository is /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

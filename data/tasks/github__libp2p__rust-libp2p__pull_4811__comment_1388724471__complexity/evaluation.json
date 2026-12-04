@@ -1,0 +1,33 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "misc/quick-protobuf-codec/Cargo.toml",
+    "misc/quick-protobuf-codec/build.rs",
+    "misc/quick-protobuf-codec/src/**",
+    "protocols/gossipsub/Cargo.toml",
+    "protocols/gossipsub/build.rs",
+    "protocols/gossipsub/src/**"
+  ],
+  "test_files": [
+    "**/fixtures/**",
+    "**/test/**",
+    "**/tests/**",
+    "fixtures/**",
+    "protocols/gossipsub/src/behaviour/tests.rs",
+    "protocols/gossipsub/tests/oracle.golden.Cargo.lock",
+    "protocols/gossipsub/tests/oracle.start.Cargo.lock",
+    "protocols/gossipsub/tests/oracle_session.rs",
+    "test/**",
+    "tests/**"
+  ],
+  "allow_test_callsite_sync_files": [
+    "protocols/**/src/**/tests.rs",
+    "protocols/gossipsub/src/behaviour/tests.rs"
+  ],
+  "test_command": "bash /opt/oracle/run.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Exact upstream start_sha at /workspace, Debian Bookworm official Rust bootstrap with pinned oracle toolchain 1.73.0. CARGO_BUILD_JOBS=2, Cargo target /opt/cargo-target. Runtime network=none; dependencies must be fetched fresh at image build. Private original fixtures are copied into /opt/oracle only in graders. Full oracle command: cargo +1.73.0 test --locked -p libp2p-gossipsub --test oracle_session -- --nocapture. Workdir: .. Context preparation status is recorded in data/preparation-rust.json; unbuilt contexts are not validated.",
+  "apply_oracle_repairs": true
+}

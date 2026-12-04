@@ -1,0 +1,14 @@
+{
+  "id": "github__uliegecsm__kokkos-execution__pull_62__comment_2960393283__complexity",
+  "repo": "uliegecsm/kokkos-execution",
+  "start_sha": "3a42301cda2fb574a1950f69cb52c9d10dead287",
+  "locality": {
+    "diff_hunk": "@@ -125,30 +143,94 @@ struct OpStateReceiver {\n         parent_op->rcvr)\n };\n \n-template <stdexec::sender Sndr, stdexec::receiver Rcvr, Closure Clsr>\n-struct OpState : public OpStateBase<Rcvr, Clsr> {\n+template <typename...>\n+struct OpState;\n+\n+template <stdexec::sender Sndr, stdexec::receiver Rcvr, Closure... Clsrs>\n+requires(!Impl::dispatching_sender<Sndr>)\n+struct OpState<Sndr, Rcvr, Clsrs...> : public OpStateBase<Rcvr, Clsrs...> {",
+    "line": 151,
+    "path": "kokkos-execution/execution_space/operation_state.hpp",
+    "start_line": 151
+  },
+  "category": "complexity",
+  "task_instruction": "This isn't the right strategy because you're encoding the \"nested senders\" as a hierarchy of classes. This isn't very nice for introspection/debug. <details> <summary> Instead, let's rework it towards a truly flattened type. </summary> </details>",
+  "inferred_language": "C++"
+}

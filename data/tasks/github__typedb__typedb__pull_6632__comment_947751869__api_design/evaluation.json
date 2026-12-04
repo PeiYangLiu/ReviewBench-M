@@ -1,0 +1,22 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "test/integration/logic/RuleTest.java",
+    "test/integration/reasoner/ReasonerTest.java"
+  ],
+  "allow_test_callsite_sync_files": [
+    "test/behaviour/reasoner/verification/BoundPattern.java",
+    "test/behaviour/reasoner/verification/ForwardChainingMaterialiser.java",
+    "test/behaviour/reasoner/verification/SoundnessVerifier.java"
+  ],
+  "test_command": "cd /workspace && bazel --output_user_root=/opt/bazel-cache --host_jvm_args=-XX:ActiveProcessorCount=2 --host_jvm_args=-Xmx1024m test --jobs=2 --local_cpu_resources=2 --local_ram_resources=4096 --test_output=errors --nocache_test_results --override_repository=vaticle_dependencies=/opt/vaticle-dependencies //test/integration/logic:test-rule //test/integration/reasoner:test-reasoner",
+  "test_timeout_seconds": 1800,
+  "min_executed_tests": 2,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline Java repository at /workspace (base image: eclipse-temurin:11-jdk-jammy); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

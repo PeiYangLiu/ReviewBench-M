@@ -1,0 +1,14 @@
+{
+  "id": "github__modelix__modelix.core__pull_691__comment_1575691517__complexity",
+  "repo": "modelix/modelix.core",
+  "start_sha": "38d9f50e96655e5122ebfa926f3808047a28c119",
+  "locality": {
+    "diff_hunk": "@@ -14,29 +14,35 @@\n  */\n package org.modelix.model.server.store\n \n+import kotlinx.coroutines.Dispatchers\n+import kotlinx.coroutines.runBlocking\n+import kotlinx.coroutines.withContext\n import mu.KotlinLogging\n import org.apache.ignite.Ignite\n import org.apache.ignite.IgniteCache\n import org.apache.ignite.Ignition\n import org.modelix.kotlin.utils.ContextValue\n-import org.modelix.model.IKeyListener\n+import org.modelix.model.IGenericKeyListener\n import org.modelix.model.persistent.HashUtil\n+import org.modelix.model.server.SqlUtils\n import java.io.File\n import java.io.FileReader\n import java.io.IOException\n import java.util.*\n-import java.util.stream.Collectors\n+import javax.sql.DataSource\n \n private val LOG = KotlinLogging.logger { }\n \n-class IgniteStoreClient(jdbcConfFile: File? = null, inmemory: Boolean = false) : IStoreClient, AutoCloseable {\n+class IgniteStoreClient(jdbcConfFile: File? = null, inmemory: Boolean = false) : IGenericStoreClient<ObjectInRepository>, AutoCloseable {\n \n     companion object {\n         private const val ENTRY_CHANGED_TOPIC = \"entryChanged\"\n     }\n \n     private lateinit var ignite: Ignite\n-    private val cache: IgniteCache<String, String?>\n+    private val legacyCache: IgniteCache<String, String?>\n+    private val mutableObjectsCache: IgniteCache<ObjectInRepository, String?>",
+    "line": 44,
+    "path": "model-server/src/main/kotlin/org/modelix/model/server/store/IgniteStoreClient.kt",
+    "start_line": 44
+  },
+  "category": "complexity",
+  "task_instruction": "idea: If we copy over all keys from `legacyCache` as global keys into `mutableObjectsCache` at startup (aka. migration phase), then we could get rid of `legacyCache`. This is already done by only writing the newly created gloabal immutable keys only to the `mutableObjectsCache`. See `igniteStoreClient.putAll` I think simpler code and not having the keys scattared around multiple caches would be easier to understand and debug.",
+  "inferred_language": "Kotlin"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "github__PrestaShop__PrestaShop__pull_29951__comment_1059956875__api_design",
+  "repo": "PrestaShop/PrestaShop",
+  "start_sha": "4b60f85844d00d5250ba56727023a7724a188420",
+  "locality": {
+    "line": 237,
+    "path": "src/Core/Form/IdentifiableObject/DataHandler/CategoryFormDataHandler.php",
+    "start_line": 237
+  },
+  "category": "api_design",
+  "task_instruction": "- We should not use constants but DI instead. - Maybe use the Symfony finder for this, it has a stable API and has better error management support.",
+  "inferred_language": "PHP"
+}

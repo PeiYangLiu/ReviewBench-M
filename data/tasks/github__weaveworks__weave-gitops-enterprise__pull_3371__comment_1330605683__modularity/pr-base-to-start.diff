@@ -1,0 +1,1905 @@
+diff --git a/cmd/gitops/app/bootstrap/cmd.go b/cmd/gitops/app/bootstrap/cmd.go
+new file mode 100644
+index 000000000..324ce9ef1
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/cmd.go
+@@ -0,0 +1,87 @@
++package bootstrap
++
++import (
++	"fmt"
++
++	"github.com/spf13/cobra"
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/commands"
++	"github.com/weaveworks/weave-gitops/cmd/gitops/config"
++)
++
++const (
++	cmdName             = "bootstrap"
++	cmdShortDescription = "Bootstraps Weave gitops enterprise"
++	cmdLongDescription  = `
++# Bootstrap Weave-gitops-enterprise
++
++gitops bootstrap
++
++This will help getting started with Weave GitOps Enterprise through simple steps in bootstrap by performing the following tasks:
++- Verify the entitlement file exist on the cluster and valid.
++- Verify Flux installation is valid.
++- Allow option to bootstrap Flux in the generic git server way if not installed.
++- Allow selecting the version of WGE to be installed from the latest 3 versions.
++- Set the admin password for WGE Dashboard.
++- Easy steps to make OIDC flow
++`
++)
++
++func Command(opts *config.Options) *cobra.Command {
++	cmd := &cobra.Command{
++		Use:     cmdName,
++		Short:   cmdShortDescription,
++		Example: cmdLongDescription,
++		RunE:    getBootstrapCmdRunE(opts),
++	}
++	return cmd
++}
++
++func getBootstrapCmdRunE(opts *config.Options) func(*cobra.Command, []string) error {
++	return func(cmd *cobra.Command, args []string) error {
++		if err := bootstrap(opts); err != nil {
++			return fmt.Errorf("\x1b[31;1m%s\x1b[0m", err.Error())
++		}
++		return nil
++	}
++}
++
++// Bootstrap initiated by the command runs the WGE bootstrap steps
++func bootstrap(opts *config.Options) error {
++	if err := commands.CheckEntitlementFile(*opts); err != nil {
++		return err
++	}
++
++	if err := commands.CheckFluxIsInstalled(*opts); err != nil {
++		return err
++	}
++
++	if err := commands.CheckFluxReconcile(*opts); err != nil {
++		return err
++	}
++
++	wgeVersion, err := commands.SelectWgeVersion(*opts)
++	if err != nil {
++		return err
++	}
++
++	if err := commands.AskAdminCredsSecret(*opts); err != nil {
++		return err
++	}
++
++	userDomain, err := commands.InstallWge(*opts, wgeVersion)
++	if err != nil {
++		return err
++	}
++
++	// TODO: restore when oidc merged
++	// if err = commands.CreateOIDCConfig(*opts, userDomain, wgeVersion); err != nil {
++	// 	return err
++	// }
++
++	// check if the UI is running on localhost or external domain
++	if err = commands.CheckUIDomain(*opts, userDomain, wgeVersion); err != nil {
++		return err
++	}
++
++	return nil
++}
+diff --git a/cmd/gitops/app/bootstrap/commands/admin-password.go b/cmd/gitops/app/bootstrap/commands/admin-password.go
+new file mode 100644
+index 000000000..e571730f7
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/commands/admin-password.go
+@@ -0,0 +1,89 @@
++package commands
++
++import (
++	"os"
++	"strings"
++
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/utils"
++	"github.com/weaveworks/weave-gitops/cmd/gitops/config"
++	"golang.org/x/crypto/bcrypt"
++	"k8s.io/client-go/kubernetes"
++)
++
++const (
++	adminUsernameMsg           = "Please enter WeaveGitOps dashboard admin username (default: wego-admin)"
++	adminPasswordMsg           = "Please enter admin password"
++	secretConfirmationMsg      = "Admin login credentials has been created successfully!"
++	adminSecretExistsMsgFormat = "Admin login credentials already exist on the cluster. To reset admin credentials please remove secret '%s' in namespace '%s', then try again."
++	existingCredsMsg           = "Do you want to continue using existing credentials"
++	existingCredsExitMsg       = "If you want to reset admin credentials please remove secret '%s' in namespace '%s', then try again.\nExiting gitops bootstrap..."
++)
++
++const (
++	defaultAdminUsername = "wego-admin"
++	adminSecretName      = "cluster-user-auth"
++)
++
++// isAdminCredsAvailable if exists return not found error otherwise return nil
++func isAdminCredsAvailable(kubernetesClient kubernetes.Interface) (bool, error) {
++	if _, err := utils.GetSecret(adminSecretName, wgeDefaultNamespace, kubernetesClient); err == nil {
++		return true, nil
++	} else if err != nil && strings.Contains(err.Error(), "not found") {
++		return false, nil
++	} else {
++		return false, err
++	}
++}
++
++// AskAdminCredsSecrets asks user about admin username and password if it doesn't exist.
++func AskAdminCredsSecret(opts config.Options) error {
++	kubernetesClient, err := utils.GetKubernetesClient(opts.Kubeconfig)
++	if err != nil {
++		return err
++	}
++
++	available, err := isAdminCredsAvailable(kubernetesClient)
++	if err != nil {
++		return err
++	}
++
++	if available {
++		utils.Info(adminSecretExistsMsgFormat, adminSecretName, wgeDefaultNamespace)
++		existingCreds := utils.GetConfirmInput(existingCredsMsg)
++		if existingCreds == "y" {
++			return nil
++		} else {
++			utils.Warning(existingCredsExitMsg, adminSecretName, wgeDefaultNamespace)
++			os.Exit(0)
++		}
++		return nil
++	}
++
++	adminUsername, err := utils.GetStringInput(adminUsernameMsg, defaultAdminUsername)
++	if err != nil {
++		return err
++	}
++
++	adminPassword, err := utils.GetPasswordInput(adminPasswordMsg)
++	if err != nil {
++		return err
++	}
++
++	encryptedPassword, err := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.DefaultCost)
++	if err != nil {
++		return err
++	}
++
++	data := map[string][]byte{
++		"username": []byte(adminUsername),
++		"password": encryptedPassword,
++	}
++
++	if err := utils.CreateSecret(adminSecretName, wgeDefaultNamespace, data, kubernetesClient); err != nil {
++		return err
++	}
++
++	utils.Info(secretConfirmationMsg)
++
++	return nil
++}
+diff --git a/cmd/gitops/app/bootstrap/commands/admin-password_test.go b/cmd/gitops/app/bootstrap/commands/admin-password_test.go
+new file mode 100644
+index 000000000..11739bb44
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/commands/admin-password_test.go
+@@ -0,0 +1,67 @@
++package commands
++
++import (
++	"testing"
++
++	"github.com/alecthomas/assert"
++	v1 "k8s.io/api/core/v1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/client-go/kubernetes/fake"
++)
++
++func TestIsAdminCredsAvailable(t *testing.T) {
++	tests := []struct {
++		name      string
++		secret    *v1.Secret
++		available bool
++		err       bool
++	}{
++		{
++			name:      "secret doesn't exist",
++			secret:    &v1.Secret{},
++			available: false,
++			err:       false,
++		},
++		{
++			name: "secret exist",
++			secret: &v1.Secret{
++				ObjectMeta: metav1.ObjectMeta{Name: adminSecretName, Namespace: wgeDefaultNamespace},
++				Type:       "Opaque",
++				Data: map[string][]byte{
++					"username": []byte("test-username"),
++					"password": []byte("test-password"),
++				},
++			},
++			available: true,
++			err:       false,
++		},
++		{
++			name: "failed to get secret",
++			secret: &v1.Secret{
++				ObjectMeta: metav1.ObjectMeta{Name: "@s", Namespace: wgeDefaultNamespace},
++				Type:       "Opaque",
++				Data: map[string][]byte{
++					"username": []byte("test-username"),
++					"password": []byte("test-password"),
++				},
++			},
++			available: false,
++			err:       true,
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			clientset := fake.NewSimpleClientset(tt.secret)
++
++			available, err := isAdminCredsAvailable(clientset)
++			assert.Equal(t, tt.available, available, "error verifying admin password")
++			if err != nil {
++				if tt.err {
++					return
++				}
++				t.Fatalf("error verifying admin password, error: %v", err)
++			}
++		})
++	}
++}
+diff --git a/cmd/gitops/app/bootstrap/commands/entitlement.go b/cmd/gitops/app/bootstrap/commands/entitlement.go
+new file mode 100644
+index 000000000..82e18aa5d
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/commands/entitlement.go
+@@ -0,0 +1,61 @@
++package commands
++
++import (
++	_ "embed"
++	"fmt"
++	"strings"
++	"time"
++
++	"github.com/weaveworks/weave-gitops-enterprise-credentials/pkg/entitlement"
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/utils"
++	"github.com/weaveworks/weave-gitops/cmd/gitops/config"
++	"k8s.io/client-go/kubernetes"
++)
++
++const (
++	entitlementCheckConfirmMsg      = "Entitlement File exists and is valid!"
++	nonExistingEntitlementSecretMsg = "\n✖️ Entitlement file is not found, To get Weave GitOps Entitelment secret, please contact *sales@weave.works* and add it to your cluster.\n"
++	invalidEntitlementSecretMsg     = "\n✖️ Entitlement file is invalid, please verify the secret content. If you still facing issues, please contact *sales@weave.works*."
++	entitlementCheckMsg             = "Verifying Weave GitOps Entitlement File ..."
++)
++
++const (
++	entitlementSecretName = "weave-gitops-enterprise-credentials"
++)
++
++var (
++	//go:embed public.pem
++	publicKey string
++)
++
++// CheckEntitlementFile checks for valid entitlement secret.
++func CheckEntitlementFile(opts config.Options) error {
++	utils.Warning(entitlementCheckMsg)
++
++	kubernetesClient, err := utils.GetKubernetesClient(opts.Kubeconfig)
++	if err != nil {
++		return err
++	}
++
++	err = verifyEntitlementFile(kubernetesClient)
++	if err != nil {
++		return err
++	}
++
++	utils.Info(entitlementCheckConfirmMsg)
++	return nil
++}
++
++func verifyEntitlementFile(kubernetesClient kubernetes.Interface) error {
++	secret, err := utils.GetSecret(entitlementSecretName, wgeDefaultNamespace, kubernetesClient)
++	if err != nil || secret.Data["entitlement"] == nil {
++		return fmt.Errorf("%s%s", err.Error(), nonExistingEntitlementSecretMsg)
++	}
++
++	ent, err := entitlement.VerifyEntitlement(strings.NewReader(string(publicKey)), string(secret.Data["entitlement"]))
++	if err != nil || time.Now().Compare(ent.IssuedAt) <= 0 {
++		return fmt.Errorf("%s%s", err.Error(), invalidEntitlementSecretMsg)
++	}
++
++	return nil
++}
+diff --git a/cmd/gitops/app/bootstrap/commands/entitlement_test.go b/cmd/gitops/app/bootstrap/commands/entitlement_test.go
+new file mode 100644
+index 000000000..2270a7e16
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/commands/entitlement_test.go
+@@ -0,0 +1,73 @@
++package commands
++
++import (
++	"testing"
++
++	"github.com/alecthomas/assert"
++	v1 "k8s.io/api/core/v1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/client-go/kubernetes/fake"
++)
++
++// CheckEntitlementFile test CheckEntitlementFile
++func TestCheckEntitlementFile(t *testing.T) {
++	var (
++		// This entitlement has been generated with the right private key for 1 day
++		validEntitlement = `eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJsaWNlbmNlZFVudGlsIjoxNjMxMzYxMjg2LCJpYXQiOjE2MzEyNzQ4ODYsImlzcyI6InNhbGVzQHdlYXZlLndvcmtzIiwibmJmIjoxNjMxMjc0ODg2LCJzdWIiOiJ0ZXN0QHdlYXZlLndvcmtzIn0.EKGp89DFcRKZ_kGmC8FuLVPB0wiab2KddkQKAmVNC9UH459v63tCP13eFybx9dAmMuaC77SA8rp7ukN1qZM7DA`
++
++		// This entitlement has been generated with a different private key
++		invalidEntitlement = `eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJsaWNlbmNlZFVudGlsIjoxNjMxMzYxNDkwLCJpYXQiOjE2MzEyNzUwOTAsImlzcyI6InNhbGVzQHdlYXZlLndvcmtzIiwibmJmIjoxNjMxMjc1MDkwLCJzdWIiOiJ0ZXN0QHdlYXZlLndvcmtzIn0.E3Kfg4YzDOYJsTN9lD6B4uoW29tE0IB9X7lOpirSTwcZ7vVHk5PUXznYdiPIi9aSgLGAPIQL3YkAM4lyft3BDg`
++	)
++
++	tests := []struct {
++		name   string
++		secret *v1.Secret
++		valid  bool
++	}{
++		{
++			name:   "secret does not exist",
++			secret: &v1.Secret{},
++			valid:  false,
++		},
++		{
++			name: "invalid entitlement",
++			secret: &v1.Secret{
++				ObjectMeta: metav1.ObjectMeta{Name: entitlementSecretName, Namespace: wgeDefaultNamespace},
++				Type:       "Opaque",
++				Data: map[string][]byte{
++					"entitlement": []byte(invalidEntitlement),
++					"username":    []byte("test-username"),
++					"password":    []byte("test-password"),
++				},
++			},
++			valid: false,
++		},
++		{
++			name: "valid entitlement",
++			secret: &v1.Secret{
++				ObjectMeta: metav1.ObjectMeta{Name: entitlementSecretName, Namespace: wgeDefaultNamespace},
++				Type:       "Opaque",
++				Data: map[string][]byte{
++					"entitlement": []byte(validEntitlement),
++					"username":    []byte("test-username"),
++					"password":    []byte("test-password"),
++				},
++			},
++			valid: true,
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			clientset := fake.NewSimpleClientset(tt.secret)
++
++			err := verifyEntitlementFile(clientset)
++			valid := true
++			if err != nil {
++				valid = false
++			}
++			assert.Equal(t, tt.valid, valid, "error verifying entitlement")
++		})
++	}
++
++}
+diff --git a/cmd/gitops/app/bootstrap/commands/flux.go b/cmd/gitops/app/bootstrap/commands/flux.go
+new file mode 100644
+index 000000000..bb4d90687
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/commands/flux.go
+@@ -0,0 +1,117 @@
++package commands
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/utils"
++	"github.com/weaveworks/weave-gitops/cmd/gitops/config"
++	"github.com/weaveworks/weave-gitops/pkg/runner"
++)
++
++const (
++	fluxNotInstalledMsgFormat = "%v\n\n✖️  Flux is not installed on your cluster. Continue in the next step to bootstrap flux with the generic method. \nIf you wish for more information or advanced scenarios please refer to flux docs https://fluxcd.io/flux/installation/.\n\n"
++	fluxBootstrapMsg          = "Do you want to bootstrap flux with the generic way on your cluster"
++
++	gitRepoUrlMsg                 = "Please enter your git repository url (example: ssh://git@github.com/my-org-name/my-repo-name)"
++	gitBranchMsg                  = "Please enter your git repository branch (default: main)"
++	gitRepoPathMsg                = "Please enter your path for your cluster (default: clusters/my-cluster)"
++	privateKeyPathPromptMsgFormat = "Please enter your private key path (default: %s)"
++
++	fluxBootstrapInfoMsg    = "Bootstrapping flux ..."
++	fluxBootstrapConfirmMsg = "Flux has been boostrapped successfully!"
++
++	fluxBoostrapCheckMsg     = "Checking flux is bootstrapped ..."
++	fluxExistingBootstrapMsg = "Flux is already bootstrapped!"
++
++	fluxSetupValidationMsg  = "Verifying flux setup is valid ..."
++	fluxReconcileConfirmMsg = "Flux is bootstrapped and can reconcile successfully!"
++
++	fluxInstallationErrorMsgFormat = "✖️  An error occurred. Please refer to flux docs https://fluxcd.io/flux/installation/ to install and bootstrap flux on your cluster.\n%v\n"
++)
++
++const (
++	defaultBranch      = "main"
++	defaultGitRepoPath = "clusters/my-cluster"
++)
++
++// BootstrapFlux get flux values from user and bootstraps it using generic way.
++func BootstrapFlux() error {
++	bootstrapFlux := utils.GetConfirmInput(fluxBootstrapMsg)
++
++	if bootstrapFlux != "y" {
++		os.Exit(1)
++	}
++
++	gitURL, err := utils.GetStringInput(gitRepoUrlMsg, "")
++	if err != nil {
++		return err
++	}
++
++	gitBranch, err := utils.GetStringInput(gitBranchMsg, defaultBranch)
++	if err != nil {
++		return err
++	}
++
++	gitPath, err := utils.GetStringInput(gitRepoPathMsg, defaultGitRepoPath)
++	if err != nil {
++		return err
++	}
++
++	home, err := os.UserHomeDir()
++	if err != nil {
++		return err
++	}
++
++	defaultPrivateKeyPath := filepath.Join(home, ".ssh", "id_rsa")
++	privateKeyPathMsg := fmt.Sprintf(privateKeyPathPromptMsgFormat, defaultPrivateKeyPath)
++	privateKeyPath, err := utils.GetStringInput(privateKeyPathMsg, defaultPrivateKeyPath)
++	if err != nil {
++		return err
++	}
++
++	utils.Warning(fluxBootstrapInfoMsg)
++
++	var runner runner.CLIRunner
++	out, err := runner.Run("flux", "bootstrap", "git", "--url", gitURL, "--branch", gitBranch, "--path", gitPath, "--private-key-file", privateKeyPath, "-s")
++	if err != nil {
++		errMsg := fmt.Sprintf(fluxInstallationErrorMsgFormat, string(out))
++		return fmt.Errorf("%s%s", err.Error(), errMsg)
++	}
++
++	utils.Info(fluxBootstrapConfirmMsg)
++	return nil
++}
++
++// CheckFluxIsInstalled checks for valid flux installation.
++func CheckFluxIsInstalled(opts config.Options) error {
++	utils.Warning(fluxBoostrapCheckMsg)
++
++	var runner runner.CLIRunner
++	out, err := runner.Run("flux", "check")
++	if err != nil {
++		utils.Warning(fluxNotInstalledMsgFormat, string(out))
++		return BootstrapFlux()
++	}
++
++	utils.Info(fluxExistingBootstrapMsg)
++
++	return nil
++}
++
++// CheckFluxIsInstalled checks if flux installation is valid and can reconcile.
++func CheckFluxReconcile(opts config.Options) error {
++	utils.Warning(fluxSetupValidationMsg)
++
++	var runner runner.CLIRunner
++	out, err := runner.Run("flux", "reconcile", "kustomization", "flux-system")
++	if err != nil {
++		errMsg := fmt.Sprintf(fluxInstallationErrorMsgFormat, string(out))
++		return fmt.Errorf("%s%s", err.Error(), errMsg)
++	}
++
++	utils.Info(fluxReconcileConfirmMsg)
++
++	return nil
++}
+diff --git a/cmd/gitops/app/bootstrap/commands/install-wge.go b/cmd/gitops/app/bootstrap/commands/install-wge.go
+new file mode 100644
+index 000000000..7b3b91212
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/commands/install-wge.go
+@@ -0,0 +1,244 @@
++package commands
++
++import (
++	"encoding/json"
++	"fmt"
++	"strings"
++	"time"
++
++	helmv2 "github.com/fluxcd/helm-controller/api/v2beta1"
++	"github.com/fluxcd/pkg/apis/meta"
++	sourcev1 "github.com/fluxcd/source-controller/api/v1beta2"
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/domain"
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/utils"
++	"github.com/weaveworks/weave-gitops/cmd/gitops/config"
++	"github.com/weaveworks/weave-gitops/pkg/runner"
++	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
++	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++)
++
++const (
++	domainMsg             = "Please select the domain to be used"
++	clusterDomainMsg      = "Please enter your cluster domain"
++	externalDNSWarningMsg = `Please make sure to have the external DNS service installed in your cluster, or you have a domain that points to your cluster.
++For more information about external DNS, please refer to: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring.html
++`
++	wgeInstallMsg          = "All set installing WGE v%s, This may take a few minutes...\n"
++	installSuccessMsg      = "WGE v%s is installed successfully\n\n✅ You can visit the UI at https://%s/\n"
++	localInstallSuccessMsg = "WGE v%s is installed successfully\n\n✅ You can visit the UI at http://localhost:8000/\n"
++)
++
++const (
++	wgeHelmRepoCommitMsg              = "Add WGE HelmRepository YAML file"
++	wgeHelmReleaseCommitMsg           = "Add WGE HelmRelease YAML file"
++	wgeChartName                      = "mccp"
++	wgeHelmRepositoryName             = "weave-gitops-enterprise-charts"
++	wgeHelmReleaseName                = "weave-gitops-enterprise"
++	wgeDefaultNamespace               = "flux-system"
++	domainTypelocalhost               = "localhost"
++	domainTypeExternalDNS             = "external DNS"
++	wgeHelmrepoFileName               = "wge-hrepo.yaml"
++	wgeHelmReleaseFileName            = "wge-hrelease.yaml"
++	wgeChartUrl                       = "https://charts.dev.wkp.weave.works/releases/charts-v3"
++	clusterControllerFullOverrideName = "cluster"
++	clusterControllerImage            = "docker.io/weaveworks/cluster-controller"
++	clusterControllerImageTag         = "v1.5.2"
++)
++
++// InstallWge installs weave gitops enterprise chart.
++func InstallWge(opts config.Options, version string) (string, error) {
++	domainTypes := []string{
++		domainTypelocalhost,
++		domainTypeExternalDNS,
++	}
++
++	domainType, err := utils.GetSelectInput(domainMsg, domainTypes)
++	if err != nil {
++		return "", err
++	}
++
++	userDomain := domainTypelocalhost
++	if domainType == domainTypeExternalDNS {
++		utils.Warning(externalDNSWarningMsg)
++		userDomain, err = utils.GetStringInput(clusterDomainMsg, "")
++		if err != nil {
++			return "", err
++		}
++	}
++
++	utils.Info(wgeInstallMsg, version)
++
++	pathInRepo, err := utils.CloneRepo()
++	if err != nil {
++		return "", err
++	}
++
++	defer func() {
++		err = utils.CleanupRepo()
++		if err != nil {
++			utils.Warning(utils.RepoCleanupMsg)
++		}
++	}()
++
++	wgehelmRepo, err := constructWgeHelmRepository()
++	if err != nil {
++		return "", err
++	}
++
++	err = utils.CreateFileToRepo(wgeHelmrepoFileName, wgehelmRepo, pathInRepo, wgeHelmRepoCommitMsg)
++	if err != nil {
++		return "", err
++	}
++
++	gitOpsSetsValues := map[string]interface{}{
++		"enabled": true,
++		"controllerManager": map[string]interface{}{
++			"manager": map[string]interface{}{
++				"args": []string{
++					"--health-probe-bind-address=:8081",
++					"--metrics-bind-address=127.0.0.1:8080",
++					"--leader-elect",
++					"--enabled-generators=GitRepository,Cluster,PullRequests,List,APIClient,Matrix,Config",
++				},
++			},
++		},
++	}
++
++	clusterController := domain.ClusterController{
++		Enabled:          true,
++		FullNameOverride: clusterControllerFullOverrideName,
++		ControllerManager: domain.ClusterControllerManager{
++			Manager: domain.ClusterControllerManagerManager{
++				Image: domain.ClusterControllerImage{
++					Repository: clusterControllerImage,
++					Tag:        clusterControllerImageTag,
++				},
++			},
++		}}
++
++	values := domain.ValuesFile{
++		Ingress: constructIngressValues(userDomain),
++		TLS: map[string]interface{}{
++			"enabled": false,
++		},
++		GitOpsSets:        gitOpsSetsValues,
++		EnablePipelines:   true,
++		ClusterController: clusterController,
++	}
++
++	wgeHelmRelease, err := constructWGEhelmRelease(values, version)
++	if err != nil {
++		return "", err
++	}
++
++	if err := utils.CreateFileToRepo(wgeHelmReleaseFileName, wgeHelmRelease, pathInRepo, wgeHelmReleaseCommitMsg); err != nil {
++		return "", err
++	}
++
++	if err := utils.ReconcileFlux(wgeHelmReleaseName); err != nil {
++		return "", err
++	}
++
++	return userDomain, nil
++}
++
++func constructWgeHelmRepository() (string, error) {
++	wgeHelmRepo := sourcev1.HelmRepository{
++		ObjectMeta: v1.ObjectMeta{
++			Name:      wgeHelmRepositoryName,
++			Namespace: wgeDefaultNamespace,
++		},
++		Spec: sourcev1.HelmRepositorySpec{
++			URL: wgeChartUrl,
++			Interval: v1.Duration{
++				Duration: time.Minute,
++			},
++			SecretRef: &meta.LocalObjectReference{
++				Name: entitlementSecretName,
++			},
++		},
++	}
++
++	return utils.CreateHelmRepositoryYamlString(wgeHelmRepo)
++}
++
++func constructIngressValues(userDomain string) map[string]interface{} {
++	ingressValues := map[string]interface{}{
++		"annotations": map[string]string{
++			"external-dns.alpha.kubernetes.io/hostname":                     userDomain,
++			"service.beta.kubernetes.io/aws-load-balancer-backend-protocol": "http",
++			"service.beta.kubernetes.io/aws-load-balancer-type":             "nlb",
++		},
++		"className": "public-nginx",
++		"enabled":   true,
++		"hosts": []map[string]interface{}{
++			{
++				"host": userDomain,
++				"paths": []map[string]string{
++					{
++						"path":     "/",
++						"pathType": "ImplementationSpecific",
++					},
++				},
++			},
++		},
++	}
++
++	return ingressValues
++}
++
++func constructWGEhelmRelease(valuesFile domain.ValuesFile, chartVersion string) (string, error) {
++	valuesBytes, err := json.Marshal(valuesFile)
++	if err != nil {
++		return "", err
++	}
++
++	wgeHelmRelease := helmv2.HelmRelease{
++		ObjectMeta: v1.ObjectMeta{
++			Name:      wgeHelmReleaseName,
++			Namespace: wgeDefaultNamespace,
++		}, Spec: helmv2.HelmReleaseSpec{
++			Chart: helmv2.HelmChartTemplate{
++				Spec: helmv2.HelmChartTemplateSpec{
++					Chart:             wgeChartName,
++					ReconcileStrategy: sourcev1.ReconcileStrategyChartVersion,
++					SourceRef: helmv2.CrossNamespaceObjectReference{
++						Name:      wgeHelmRepositoryName,
++						Namespace: wgeDefaultNamespace,
++					},
++					Version: chartVersion,
++				},
++			},
++			Install: &helmv2.Install{
++				CRDs: helmv2.CreateReplace,
++			},
++			Upgrade: &helmv2.Upgrade{
++				CRDs: helmv2.CreateReplace,
++			},
++			Interval: v1.Duration{
++				Duration: time.Hour,
++			},
++			Values: &apiextensionsv1.JSON{Raw: valuesBytes},
++		},
++	}
++
++	return utils.CreateHelmReleaseYamlString(wgeHelmRelease)
++}
++
++// CheckUIDomain display the message to be for external dns or localhost.
++func CheckUIDomain(opts config.Options, userDomain string, wgeVersion string) error {
++	if !strings.Contains(userDomain, domainTypelocalhost) {
++		utils.Info(installSuccessMsg, wgeVersion, userDomain)
++		return nil
++	}
++
++	utils.Info(localInstallSuccessMsg, wgeVersion)
++
++	var runner runner.CLIRunner
++	out, err := runner.Run("kubectl", "-n", "flux-system", "port-forward", "svc/clusters-service", "8000:8000")
++	if err != nil {
++		return fmt.Errorf("%s%s", err.Error(), string(out))
++	}
++
++	return nil
++}
+diff --git a/cmd/gitops/app/bootstrap/commands/public.pem b/cmd/gitops/app/bootstrap/commands/public.pem
+new file mode 100644
+index 000000000..fd210c691
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/commands/public.pem
+@@ -0,0 +1,3 @@
++-----BEGIN PUBLIC KEY-----
++MCowBQYDK2VwAyEA140z8yf4+R9MQwwS6yTrWIl/1IBOjLVvh9x87Wd84TU=
++-----END PUBLIC KEY-----
+diff --git a/cmd/gitops/app/bootstrap/commands/wge-version.go b/cmd/gitops/app/bootstrap/commands/wge-version.go
+new file mode 100644
+index 000000000..f646edbc8
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/commands/wge-version.go
+@@ -0,0 +1,80 @@
++package commands
++
++import (
++	"fmt"
++	"io"
++	"net/http"
++
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/domain"
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/utils"
++	"github.com/weaveworks/weave-gitops/cmd/gitops/config"
++	"gopkg.in/yaml.v2"
++)
++
++const (
++	versionMsg = "Please select a version for WGE to be installed"
++)
++
++// SelectWgeVersion ask user to select wge version from the latest 3 versions.
++func SelectWgeVersion(opts config.Options) (string, error) {
++	kubernetesClient, err := utils.GetKubernetesClient(opts.Kubeconfig)
++	if err != nil {
++		return "", err
++	}
++	entitlementSecret, err := utils.GetSecret(entitlementSecretName, wgeDefaultNamespace, kubernetesClient)
++	if err != nil {
++		return "", err
++	}
++
++	username, password := string(entitlementSecret.Data["username"]), string(entitlementSecret.Data["password"])
++	if err != nil {
++		return "", err
++	}
++
++	chartUrl := fmt.Sprintf("%s/index.yaml", wgeChartUrl)
++	versions, err := fetchHelmChart(chartUrl, username, password)
++	if err != nil {
++		return "", err
++	}
++
++	return utils.GetSelectInput(versionMsg, versions)
++}
++
++// fetchHelmChart helper method to fetch wge helm chart detauls.
++func fetchHelmChart(chartUrl, username, password string) ([]string, error) {
++	req, err := http.NewRequest("GET", chartUrl, nil)
++	if err != nil {
++		return []string{}, err
++
++	}
++	req.SetBasicAuth(username, password)
++
++	client := &http.Client{}
++	resp, err := client.Do(req)
++	if err != nil {
++		return []string{}, err
++	}
++	defer resp.Body.Close()
++
++	bodyBytes, err := io.ReadAll(resp.Body)
++	if err != nil {
++		return []string{}, err
++	}
++	var chart domain.HelmChartResponse
++	err = yaml.Unmarshal(bodyBytes, &chart)
++	if err != nil {
++		return []string{}, err
++	}
++	entries := chart.Entries[wgeChartName]
++	var versions []string
++	for _, entry := range entries {
++		if entry.Name == wgeChartName {
++			versions = append(versions, entry.Version)
++			if len(versions) == 3 {
++				break
++			}
++		}
++	}
++
++	return versions, nil
++}
+diff --git a/cmd/gitops/app/bootstrap/commands/wge-version_test.go b/cmd/gitops/app/bootstrap/commands/wge-version_test.go
+new file mode 100644
+index 000000000..35a5fe24a
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/commands/wge-version_test.go
+@@ -0,0 +1,37 @@
++package commands
++
++import (
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/alecthomas/assert"
++)
++
++func TestFetchHelmChart(t *testing.T) {
++	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		username, password, ok := r.BasicAuth()
++		if !ok || username != "testuser" || password != "testpassword" {
++			w.WriteHeader(http.StatusUnauthorized)
++			return
++		}
++
++		_, _ = fmt.Fprintln(w, `entries:
++  mccp:
++  - version: 1.0.0
++    name: mccp
++  - version: 1.1.0
++    name: mccp
++  - version: 1.2.0
++    name: mccp`)
++	}))
++	defer mockServer.Close()
++
++	versions, err := fetchHelmChart(mockServer.URL, "testuser", "testpassword")
++	if err != nil {
++		t.Fatalf("unexpected error: %v", err)
++	}
++	expectedVersions := []string{"1.0.0", "1.1.0", "1.2.0"}
++	assert.Equal(t, expectedVersions, versions, "versions are not equal")
++}
+diff --git a/cmd/gitops/app/bootstrap/domain/domain.go b/cmd/gitops/app/bootstrap/domain/domain.go
+new file mode 100644
+index 000000000..8f35fde75
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/domain/domain.go
+@@ -0,0 +1,78 @@
++package domain
++
++const (
++	PolicyAgentValuesName = "policy-agent"
++	OIDCValuesName        = "oidc"
++	CAPIValuesName        = "capi"
++	TerraformValuesName   = "enableTerraformUI"
++)
++
++// ValuesFile store the wge values
++type ValuesFile struct {
++	Config             ValuesWGEConfig        `json:"config,omitempty"`
++	Ingress            map[string]interface{} `json:"ingress,omitempty"`
++	TLS                map[string]interface{} `json:"tls,omitempty"`
++	PolicyAgent        map[string]interface{} `json:"policy-agent,omitempty"`
++	PipelineController map[string]interface{} `json:"pipeline-controller,omitempty"`
++	GitOpsSets         map[string]interface{} `json:"gitopssets-controller,omitempty"`
++	EnablePipelines    bool                   `json:"enablePipelines,omitempty"`
++	EnableTerraformUI  bool                   `json:"enableTerraformUI,omitempty"`
++	Global             Global                 `json:"global,omitempty"`
++	ClusterController  ClusterController      `json:"cluster-controller,omitempty"`
++}
++
++// ValuesWGEConfig store the wge values config field
++type ValuesWGEConfig struct {
++	CAPI map[string]interface{} `json:"capi,omitempty"`
++	OIDC map[string]interface{} `json:"oidc,omitempty"`
++}
++
++// ClusterController store the wge values cluster controller field
++type ClusterController struct {
++	Enabled           bool                     `json:"enabled,omitempty"`
++	FullNameOverride  string                   `json:"fullnameOverride,omitempty"`
++	ControllerManager ClusterControllerManager `json:"controllerManager,omitempty"`
++}
++
++// ClusterController store the wge values clustercontrollermanager  field
++type ClusterControllerManager struct {
++	Manager ClusterControllerManagerManager `json:"manager,omitempty"`
++}
++
++// ClusterControllerManagerManager store the wge values clustercontrollermanager manager  field
++type ClusterControllerManagerManager struct {
++	Image ClusterControllerImage `json:"image,omitempty"`
++}
++
++// ClusterControllerManagerManager store the wge values clustercontrollermanager image  field
++type ClusterControllerImage struct {
++	Repository string `json:"repository,omitempty"`
++	Tag        string `json:"tag,omitempty"`
++}
++
++// Global store the global variables
++type Global struct {
++	CapiEnabled bool `json:"capiEnabled,omitempty"`
++}
++
++// HelmChartResponse store the chart versions response
++type HelmChartResponse struct {
++	ApiVersion string
++	Entries    map[string][]ChartEntry
++	Generated  string
++}
++
++// ChartEntry store the HelmChartResponse entries
++type ChartEntry struct {
++	ApiVersion string
++	Name       string
++	Version    string
++}
++
++// OIDCConfig store the OIDC config
++type OIDCConfig struct {
++	IssuerURL    string `json:"issuerURL"`
++	ClientID     string `json:"clientID"`
++	ClientSecret string `json:"clientSecret"`
++	RedirectURL  string `json:"redirectURL"`
++}
+diff --git a/cmd/gitops/app/bootstrap/utils/flux.go b/cmd/gitops/app/bootstrap/utils/flux.go
+new file mode 100644
+index 000000000..a14222419
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/utils/flux.go
+@@ -0,0 +1,139 @@
++package utils
++
++import (
++	"encoding/json"
++	"fmt"
++
++	helmv2 "github.com/fluxcd/helm-controller/api/v2beta1"
++	"github.com/fluxcd/pkg/apis/meta"
++	sourcev1 "github.com/fluxcd/source-controller/api/v1beta2"
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/domain"
++	"github.com/weaveworks/weave-gitops/pkg/runner"
++	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	k8syaml "sigs.k8s.io/yaml"
++)
++
++// CreateHelmReleaseYamlString create HelmRelease yaml string to add to file.
++func CreateHelmReleaseYamlString(hr helmv2.HelmRelease) (string, error) {
++	helmRelease := helmv2.HelmRelease{
++		TypeMeta: v1.TypeMeta{
++			Kind:       helmv2.HelmReleaseKind,
++			APIVersion: helmv2.GroupVersion.Identifier(),
++		},
++		ObjectMeta: v1.ObjectMeta{
++			Name:      hr.Name,
++			Namespace: hr.Namespace,
++		}, Spec: helmv2.HelmReleaseSpec{
++			Chart: helmv2.HelmChartTemplate{
++				Spec: helmv2.HelmChartTemplateSpec{
++					Chart:             hr.Spec.Chart.Spec.Chart,
++					ReconcileStrategy: sourcev1.ReconcileStrategyChartVersion,
++					SourceRef: helmv2.CrossNamespaceObjectReference{
++						Kind:      sourcev1.HelmRepositoryKind,
++						Name:      hr.Spec.Chart.Spec.SourceRef.Name,
++						Namespace: hr.Spec.Chart.Spec.SourceRef.Namespace,
++					},
++					Version: hr.Spec.Chart.Spec.Version,
++				},
++			},
++			Install: &helmv2.Install{
++				CRDs:            hr.Spec.Install.CRDs,
++				CreateNamespace: hr.Spec.Install.CreateNamespace,
++			},
++			Upgrade: &helmv2.Upgrade{
++				CRDs: hr.Spec.Upgrade.CRDs,
++			},
++			Interval: v1.Duration{
++				Duration: hr.Spec.Interval.Duration,
++			},
++			Values: hr.Spec.Values,
++		},
++	}
++
++	helmReleaseBytes, err := k8syaml.Marshal(helmRelease)
++	if err != nil {
++		return "", err
++	}
++
++	return string(helmReleaseBytes), nil
++}
++
++// CreateHelmRepositoryYamlString create HelmRepository yaml string to add to file.
++func CreateHelmRepositoryYamlString(helmRepo sourcev1.HelmRepository) (string, error) {
++	repo := sourcev1.HelmRepository{
++		TypeMeta: v1.TypeMeta{
++			APIVersion: sourcev1.GroupVersion.Identifier(),
++			Kind:       sourcev1.HelmRepositoryKind,
++		},
++		ObjectMeta: v1.ObjectMeta{
++			Name:      helmRepo.Name,
++			Namespace: helmRepo.Namespace,
++		},
++		Spec: sourcev1.HelmRepositorySpec{
++			URL: helmRepo.Spec.URL,
++			Interval: v1.Duration{
++				Duration: helmRepo.Spec.Interval.Duration,
++			},
++			SecretRef: &meta.LocalObjectReference{
++				Name: helmRepo.Spec.SecretRef.Name,
++			},
++		},
++	}
++
++	repoBytes, err := k8syaml.Marshal(repo)
++	if err != nil {
++		return "", err
++	}
++
++	return string(repoBytes), nil
++}
++
++// ReconcileFlux reconcile flux default source and kustomization and a selected helmrelease.
++func ReconcileFlux(helmReleaseName ...string) error {
++	var runner runner.CLIRunner
++	out, err := runner.Run("flux", "reconcile", "source", "git", "flux-system")
++	if err != nil {
++		return fmt.Errorf("%s%s", err.Error(), string(out))
++	}
++
++	out, err = runner.Run("flux", "reconcile", "kustomization", "flux-system")
++	if err != nil {
++		return fmt.Errorf("%s%s", err.Error(), string(out))
++	}
++
++	if len(helmReleaseName) > 0 {
++		out, err = runner.Run("flux", "reconcile", "helmrelease", helmReleaseName[0])
++		if err != nil {
++			return fmt.Errorf("%s%s", err.Error(), string(out))
++		}
++	}
++
++	return nil
++}
++
++// GetCurrentValuesForHelmRelease gets the current values from a specific helmrelease.
++func GetCurrentValuesForHelmRelease(name string, namespace string) (domain.ValuesFile, error) {
++	var runner runner.CLIRunner
++	out, err := runner.Run("kubectl", "get", "helmrelease", name, "-n", namespace, "-o", "jsonpath=\"{.spec.values}\"")
++	if err != nil {
++		return domain.ValuesFile{}, fmt.Errorf("%s%s", err.Error(), string(out))
++	}
++
++	values := domain.ValuesFile{}
++	if err := json.Unmarshal(out[1:len(out)-1], &values); err != nil {
++		return domain.ValuesFile{}, fmt.Errorf("%s%s", err.Error(), string(out))
++	}
++
++	return values, nil
++}
++
++// GetCurrentVersionForHelmRelease gets the current version of helmrelease chart from helmrelease
++func GetCurrentVersionForHelmRelease(name string, namespace string) (string, error) {
++	var runner runner.CLIRunner
++	out, err := runner.Run("kubectl", "get", "helmrelease", name, "-n", namespace, "-o", "jsonpath=\"{.spec.chart.spec.version}\"")
++	if err != nil {
++		return "", fmt.Errorf("%s%s", err.Error(), string(out))
++	}
++
++	return string(out[1 : len(out)-1]), nil
++}
+diff --git a/cmd/gitops/app/bootstrap/utils/flux_test.go b/cmd/gitops/app/bootstrap/utils/flux_test.go
+new file mode 100644
+index 000000000..e3c8e2fa3
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/utils/flux_test.go
+@@ -0,0 +1,110 @@
++package utils
++
++import (
++	"testing"
++	"time"
++
++	"github.com/alecthomas/assert"
++	helmv2 "github.com/fluxcd/helm-controller/api/v2beta1"
++	"github.com/fluxcd/pkg/apis/meta"
++	sourcev1 "github.com/fluxcd/source-controller/api/v1beta2"
++	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++)
++
++func TestCreateHelmReleaseYamlString(t *testing.T) {
++	hr := helmv2.HelmRelease{
++		ObjectMeta: v1.ObjectMeta{
++			Name:      "test-hr",
++			Namespace: "test-ns",
++		},
++		Spec: helmv2.HelmReleaseSpec{
++			Chart: helmv2.HelmChartTemplate{
++				Spec: helmv2.HelmChartTemplateSpec{
++					Chart:             "test-chart",
++					ReconcileStrategy: sourcev1.ReconcileStrategyChartVersion,
++					SourceRef: helmv2.CrossNamespaceObjectReference{
++						Name:      "test-repo",
++						Namespace: "test-ns",
++					},
++					Version: "1.0.0",
++				},
++			},
++			Install: &helmv2.Install{
++				CRDs:            helmv2.Create,
++				CreateNamespace: true,
++			},
++			Upgrade: &helmv2.Upgrade{
++				CRDs: helmv2.Create,
++			},
++			Interval: v1.Duration{
++				Duration: time.Hour,
++			},
++			Values: nil,
++		},
++	}
++
++	expectedYaml := `apiVersion: helm.toolkit.fluxcd.io/v2beta1
++kind: HelmRelease
++metadata:
++  creationTimestamp: null
++  name: test-hr
++  namespace: test-ns
++spec:
++  chart:
++    spec:
++      chart: test-chart
++      reconcileStrategy: ChartVersion
++      sourceRef:
++        kind: HelmRepository
++        name: test-repo
++        namespace: test-ns
++      version: 1.0.0
++  install:
++    crds: Create
++    createNamespace: true
++  interval: 1h0m0s
++  upgrade:
++    crds: Create
++status: {}
++`
++
++	yamlString, err := CreateHelmReleaseYamlString(hr)
++	assert.NoError(t, err, "error creating HelmRelease YAML string")
++	assert.Equal(t, expectedYaml, yamlString, "error creating HelmRelease YAML string")
++}
++
++func TestCreateHelmRepositoryYamlString(t *testing.T) {
++	helmRepo := sourcev1.HelmRepository{
++		ObjectMeta: v1.ObjectMeta{
++			Name:      "test-helm-repo",
++			Namespace: "test-ns",
++		},
++		Spec: sourcev1.HelmRepositorySpec{
++			URL: "https://charts.example.com",
++			SecretRef: &meta.LocalObjectReference{
++				Name: "test-secret",
++			},
++			Interval: v1.Duration{
++				Duration: time.Minute * 10,
++			},
++		},
++	}
++
++	expectedYaml := `apiVersion: source.toolkit.fluxcd.io/v1beta2
++kind: HelmRepository
++metadata:
++  creationTimestamp: null
++  name: test-helm-repo
++  namespace: test-ns
++spec:
++  interval: 10m0s
++  secretRef:
++    name: test-secret
++  url: https://charts.example.com
++status: {}
++`
++
++	yamlString, err := CreateHelmRepositoryYamlString(helmRepo)
++	assert.NoError(t, err, "error creating HelmRepository YAML string")
++	assert.Equal(t, expectedYaml, yamlString, "doesn't match expected YAML")
++}
+diff --git a/cmd/gitops/app/bootstrap/utils/git.go b/cmd/gitops/app/bootstrap/utils/git.go
+new file mode 100644
+index 000000000..57ffdd71c
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/utils/git.go
+@@ -0,0 +1,192 @@
++package utils
++
++import (
++	"context"
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"time"
++
++	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
++	"github.com/fluxcd/source-controller/api/v1beta2"
++	"github.com/go-git/go-git/v5"
++	"github.com/go-git/go-git/v5/plumbing/object"
++	"github.com/weaveworks/weave-gitops/cmd/gitops/config"
++	"github.com/weaveworks/weave-gitops/pkg/runner"
++	"k8s.io/client-go/tools/clientcmd"
++	"sigs.k8s.io/controller-runtime/pkg/client"
++)
++
++const (
++	RepoCleanupMsg = "Cleaning up repo ..."
++)
++
++const (
++	workingDir      = "/tmp/bootstrap-flux"
++	fluxGitUserName = "Flux Bootstrap CLI"
++	fluxGitEmail    = "bootstrap@weave.works"
++)
++
++func getGitRepository(opts config.Options) (*v1beta2.GitRepository, error) {
++	config, err := clientcmd.BuildConfigFromFlags("", opts.Kubeconfig)
++	if err != nil {
++		return nil, err
++	}
++	cl, err := client.New(config, client.Options{})
++	if err != nil {
++		return nil, err
++	}
++
++	ctx := context.Background()
++
++	// Get the GitRepository custom resource
++	gitRepo := &v1beta2.GitRepository{}
++	if err := cl.Get(ctx, client.ObjectKey{
++		Namespace: "flux-system",
++		Name:      "flux-system",
++	}, gitRepo); err != nil {
++		return nil, err
++	}
++
++	return gitRepo, nil
++}
++
++// GetRepoUrl get the default repo url for flux installation (flux-system) GitRepository.
++func GetRepoUrl(opts config.Options) (string, error) {
++	gitRepo, err := getGitRepository(opts)
++	if err != nil {
++		return "", err
++	}
++
++	// Parse the URL
++	repoUrlParsed := gitRepo.Spec.URL
++	if strings.Contains(repoUrlParsed, "ssh://") {
++		repoUrlParsed = strings.TrimPrefix(repoUrlParsed, "ssh://")
++		repoUrlParsed = strings.Replace(repoUrlParsed, "/", ":", 1)
++	}
++
++	return repoUrlParsed, nil
++}
++
++// GetRepoBranch get the branch for flux installation (flux-system) GitRepository.
++func GetRepoBranch(opts config.Options) (string, error) {
++	gitRepo, err := getGitRepository(opts)
++	if err != nil {
++		return "", err
++	}
++
++	// Extract the branch
++	return gitRepo.Spec.Reference.Branch, nil
++}
++
++// GetRepoPath get the path for flux installation (flux-system) Kustomization.
++func GetRepoPath(opts config.Options) (string, error) {
++
++	config, err := clientcmd.BuildConfigFromFlags("", opts.Kubeconfig)
++	if err != nil {
++		return "", err
++	}
++	cl, err := client.New(config, client.Options{})
++	if err != nil {
++		return "", err
++	}
++
++	ctx := context.Background()
++
++	kustomization := &kustomizev1.Kustomization{}
++
++	if err := cl.Get(ctx, client.ObjectKey{
++		Namespace: "flux-system",
++		Name:      "flux-system",
++	}, kustomization); err != nil {
++		return "", err
++	}
++
++	repoPath := kustomization.Spec.Path
++
++	repoPathParsed := strings.TrimPrefix(string(repoPath[1:len(repoPath)-1]), "./")
++
++	return repoPathParsed, nil
++}
++
++// CloneRepo shallow clones the user repo's branch under temp and returns the current path.
++func CloneRepo() (string, error) {
++	if err := CleanupRepo(); err != nil {
++		return "", err
++	}
++
++	var runner runner.CLIRunner
++
++	repoUrlParsed, err := GetRepoUrl(config.Options{})
++	if err != nil {
++		return "", err
++	}
++
++	repoBranchParsed, err := GetRepoBranch(config.Options{})
++	if err != nil {
++		return "", err
++	}
++
++	repoPathParsed, err := GetRepoPath(config.Options{})
++	if err != nil {
++		return "", err
++	}
++
++	out, err := runner.Run("git", "clone", repoUrlParsed, workingDir, "--depth", "1", "-b", repoBranchParsed)
++	if err != nil {
++		return "", fmt.Errorf("%s%s", err.Error(), string(out))
++	}
++
++	return repoPathParsed, nil
++}
++
++// CreateFileToRepo create a file and add to the repo.
++func CreateFileToRepo(filename string, filecontent string, path string, commitmsg string) error {
++	repo, err := git.PlainOpen(workingDir)
++	if err != nil {
++		return err
++	}
++
++	worktree, err := repo.Worktree()
++	if err != nil {
++		return err
++	}
++
++	filePath := filepath.Join(workingDir, path, filename)
++
++	file, err := os.Create(filePath)
++	if err != nil {
++		return err
++	}
++
++	defer file.Close()
++	if _, err := file.WriteString(filecontent); err != nil {
++		return err
++	}
++
++	if _, err := worktree.Add(filepath.Join(path, filename)); err != nil {
++		return err
++	}
++
++	if _, err := worktree.Commit(commitmsg, &git.CommitOptions{
++		Author: &object.Signature{
++			Name:  fluxGitUserName,
++			Email: fluxGitEmail,
++			When:  time.Now(),
++		},
++	}); err != nil {
++		return err
++	}
++
++	if err := repo.Push(&git.PushOptions{}); err != nil {
++		return err
++	}
++
++	return nil
++}
++
++// CleanupRepo delete the temp repo.
++func CleanupRepo() error {
++	return os.RemoveAll(workingDir)
++}
+diff --git a/cmd/gitops/app/bootstrap/utils/input.go b/cmd/gitops/app/bootstrap/utils/input.go
+new file mode 100644
+index 000000000..9fac46933
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/utils/input.go
+@@ -0,0 +1,111 @@
++package utils
++
++import (
++	"errors"
++	"fmt"
++
++	"github.com/manifoldco/promptui"
++)
++
++const (
++	passwordErrorMsg  = "password must have more than 6 characters"
++	inputStringErrMsg = "value can't be empty"
++)
++
++// GetPasswordInput prompt to enter password.
++func GetPasswordInput(msg string) (string, error) {
++	validate := func(input string) error {
++		if len(input) < 6 {
++			return errors.New(passwordErrorMsg)
++		}
++		return nil
++	}
++	prompt := promptui.Prompt{
++		Label:    msg,
++		Validate: validate,
++		Mask:     '*',
++	}
++
++	result, err := prompt.Run()
++	if err != nil {
++		return "", err
++	}
++
++	return result, nil
++}
++
++// GetSelectInput get option from multiple choices.
++func GetSelectInput(msg string, items []string) (string, error) {
++	index := -1
++	var result string
++	var err error
++
++	for index < 0 {
++		prompt := promptui.Select{
++			Label: msg,
++			Items: items,
++		}
++
++		index, result, err = prompt.Run()
++
++		if index == -1 {
++			items = append(items, result)
++		}
++	}
++
++	if err != nil {
++		return "", err
++	}
++
++	Info("Selected: %s\n", result)
++
++	return result, nil
++}
++
++// GetStringInput prompt to get string input.
++func GetStringInput(msg string, defaultValue string) (string, error) {
++	validate := func(input string) error {
++		if input == "" {
++			return errors.New(inputStringErrMsg)
++		}
++		return nil
++	}
++
++	prompt := promptui.Prompt{
++		Label:    msg,
++		Validate: validate,
++		Default:  defaultValue,
++	}
++
++	result, err := prompt.Run()
++	if err != nil {
++		return "", err
++	}
++
++	return result, nil
++}
++
++// GetConfirmInput prompt to get yes or no input.
++func GetConfirmInput(msg string) string {
++	prompt := promptui.Prompt{
++		Label:     msg,
++		IsConfirm: true,
++	}
++
++	result, err := prompt.Run()
++	if err != nil {
++		return "n"
++	}
++
++	return result
++}
++
++// Info should be used to describe the example commands that are about to run.
++func Info(msg string, args ...interface{}) {
++	fmt.Printf("\x1b[34;1m✔  %s\x1b[0m\n", fmt.Sprintf(msg, args...))
++}
++
++// Warning should be used to display a warning.
++func Warning(msg string, args ...interface{}) {
++	fmt.Printf("%s\n", fmt.Sprintf(msg, args...))
++}
+diff --git a/cmd/gitops/app/bootstrap/utils/k8s.go b/cmd/gitops/app/bootstrap/utils/k8s.go
+new file mode 100644
+index 000000000..6baaa76e3
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/utils/k8s.go
+@@ -0,0 +1,75 @@
++package utils
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++
++	corev1 "k8s.io/api/core/v1"
++	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/client-go/kubernetes"
++	"k8s.io/client-go/tools/clientcmd"
++)
++
++// GetKubernetesClient creates a kuberentes client from the default kubeconfig.
++func GetKubernetesClient(kubeconfig string) (*kubernetes.Clientset, error) {
++	if kubeconfig == "" {
++		home, err := os.UserHomeDir()
++		if err != nil {
++			return nil, err
++		}
++		kubeconfig = filepath.Join(home, ".kube", "config")
++	}
++
++	config, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
++	if err != nil {
++		return nil, err
++	}
++
++	clientset, err := kubernetes.NewForConfig(config)
++	if err != nil {
++		return nil, err
++	}
++
++	return clientset, nil
++}
++
++// GetSecret get secret values from kubernetes.
++func GetSecret(name string, namespace string, clientset kubernetes.Interface) (*corev1.Secret, error) {
++	secret, err := clientset.CoreV1().Secrets(namespace).Get(context.Background(), name, v1.GetOptions{})
++	if err != nil {
++		return nil, err
++	}
++
++	return secret, nil
++}
++
++// CreateSecret create a kubernetes secret.
++func CreateSecret(name string, namespace string, data map[string][]byte, clientset kubernetes.Interface) error {
++	secret := &corev1.Secret{
++		ObjectMeta: v1.ObjectMeta{
++			Name:      name,
++			Namespace: namespace,
++		},
++		Data: data,
++	}
++
++	if _, err := clientset.CoreV1().Secrets(namespace).Create(context.Background(), secret, v1.CreateOptions{
++		TypeMeta: secret.TypeMeta,
++	}); err != nil {
++		return err
++	}
++
++	return nil
++}
++
++// DeleteSecret delete a kubernetes secret.
++func DeleteSecret(name string, namespace string, clientset kubernetes.Interface) error {
++	if err := clientset.CoreV1().Secrets(namespace).Delete(context.Background(), name, v1.DeleteOptions{
++		TypeMeta: v1.TypeMeta{},
++	}); err != nil {
++		return err
++	}
++
++	return nil
++}
+diff --git a/cmd/gitops/app/bootstrap/utils/k8s_test.go b/cmd/gitops/app/bootstrap/utils/k8s_test.go
+new file mode 100644
+index 000000000..0569c6cfb
+--- /dev/null
++++ b/cmd/gitops/app/bootstrap/utils/k8s_test.go
+@@ -0,0 +1,122 @@
++package utils
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/alecthomas/assert"
++	"github.com/loft-sh/vcluster/pkg/util/random"
++	v1 "k8s.io/api/core/v1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/client-go/kubernetes/fake"
++)
++
++// TestGetSecret test TestGetSecret
++func TestGetSecret(t *testing.T) {
++	secretName := "test-secret"
++	secretNamespace := "flux-system"
++	invalidSecretName := "invalid-secret"
++
++	clientset := fake.NewSimpleClientset(&v1.Secret{
++		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: secretNamespace},
++		Type:       "Opaque",
++		Data: map[string][]byte{
++			"username": []byte("test-username"),
++			"password": []byte("test-password"),
++		},
++	})
++
++	secret, err := GetSecret(invalidSecretName, secretNamespace, clientset)
++	assert.Error(t, err, "error fetching secret: %v", err)
++	assert.Nil(t, secret, "error fetching secret: %v", err)
++
++	secret, err = GetSecret(secretName, secretNamespace, clientset)
++
++	expectedUsername := "test-username"
++	expectedPassword := "test-password"
++	assert.NoError(t, err, "error fetching secret: %v", err)
++	assert.Equal(t, expectedUsername, string(secret.Data["username"]), "Expected username %s, but got %s", expectedUsername, string(secret.Data["username"]))
++	assert.Equal(t, expectedPassword, string(secret.Data["password"]), "Expected password %s, but got %s", expectedPassword, string(secret.Data["password"]))
++
++}
++
++// TestCreateSecret test TestCreateSecret
++func TestCreateSecret(t *testing.T) {
++	secretName := "test-secret"
++	secretNamespace := "flux-system"
++	secretData := map[string][]byte{
++		"username": []byte("test-username"),
++		"password": []byte("test-password"),
++	}
++
++	clientset := fake.NewSimpleClientset()
++	err := CreateSecret(secretName, secretNamespace, secretData, clientset)
++	assert.NoError(t, err, "error creating secret: %v", err)
++
++	secret, err := GetSecret(secretName, secretNamespace, clientset)
++	expectedUsername := "test-username"
++	expectedPassword := "test-password"
++
++	assert.NoError(t, err, "error fetching secret: %v", err)
++	assert.Equal(t, expectedUsername, string(secret.Data["username"]), "Expected username %s, but got %s", expectedUsername, string(secret.Data["username"]))
++	assert.Equal(t, expectedPassword, string(secret.Data["password"]), "Expected password %s, but got %s", expectedPassword, string(secret.Data["password"]))
++
++}
++
++// TestDeleteSecret test TestDeleteSecret
++func TestDeleteSecret(t *testing.T) {
++	secretName := "test-secret"
++	secretNamespace := "flux-system"
++	secretData := map[string][]byte{
++		"username": []byte("test-username"),
++		"password": []byte("test-password"),
++	}
++
++	clientset := fake.NewSimpleClientset()
++	err := CreateSecret(secretName, secretNamespace, secretData, clientset)
++	assert.NoError(t, err, "error creating secret: %v", err)
++
++	err = DeleteSecret(secretName, secretNamespace, clientset)
++	assert.NoError(t, err, "error deleting secret: %v", err)
++
++	_, err = GetSecret(secretName, secretNamespace, clientset)
++	assert.Error(t, err, "an error was expected")
++
++}
++
++// TestGetKubernetesClient test TestGetKubernetesClient
++func TestGetKubernetesClient(t *testing.T) {
++	kubeConfigFileContent := `apiVersion: v1
++kind: Config
++clusters:
++- cluster:
++    server: http://example.com
++  name: my-cluster
++contexts:
++- context:
++    cluster: my-cluster
++    user: my-user
++  name: my-context
++current-context: my-context
++users:
++- name: my-user
++  user:
++    username: test
++    password: test
++`
++	fakeKubeconfigfile := filepath.Join(os.TempDir(), fmt.Sprintf("test-kubeconfig-%s.yaml", random.RandomString(6)))
++	file, err := os.Create(fakeKubeconfigfile)
++	assert.NoError(t, err, "error creating file")
++
++	defer file.Close()
++	defer os.Remove(fakeKubeconfigfile)
++
++	_, err = file.WriteString(kubeConfigFileContent)
++	assert.NoError(t, err, "error creating to file")
++
++	client, err := GetKubernetesClient(fakeKubeconfigfile)
++	assert.NoError(t, err, "error getting Kubernetes client")
++	assert.NotNil(t, client, "expected a non-nil clientset")
++}
+diff --git a/cmd/gitops/app/root/cmd.go b/cmd/gitops/app/root/cmd.go
+index 7e237ddc1..fabc67742 100644
+--- a/cmd/gitops/app/root/cmd.go
++++ b/cmd/gitops/app/root/cmd.go
+@@ -10,6 +10,7 @@ import (
+ 	"github.com/spf13/cobra"
+ 	"github.com/spf13/viper"
+ 	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/add"
++	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap"
+ 	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/connect"
+ 	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/create"
+ 	"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/delete"
+@@ -139,6 +140,7 @@ func Command(client *adapters.HTTPClient) *cobra.Command {
+ 	rootCmd.AddCommand(beta.GetCommand(options))
+ 	rootCmd.AddCommand(set.SetCommand(options))
+ 	rootCmd.AddCommand(generate.Command())
++	rootCmd.AddCommand(bootstrap.Command(options))
+ 	rootCmd.AddCommand(connect.Command(options))
+ 
+ 	return rootCmd
+diff --git a/go.mod b/go.mod
+index 353c06fd3..22c49eaa8 100644
+--- a/go.mod
++++ b/go.mod
+@@ -92,7 +92,6 @@ require (
+ 	github.com/fluxcd/pkg/tar v0.2.0 // indirect
+ 	github.com/gitops-tools/pkg v0.1.0 // indirect
+ 	github.com/google/go-containerregistry v0.12.0 // indirect
+-	golang.org/x/exp v0.0.0-20230315142452-642cacee5cc0 // indirect
+ )
+ 
+ require (
+@@ -121,6 +120,7 @@ require (
+ 	github.com/mschoch/smat v0.2.0 // indirect
+ 	go.etcd.io/bbolt v1.3.7 // indirect
+ 	go.opentelemetry.io/otel/metric v0.37.0 // indirect
++	golang.org/x/exp v0.0.0-20230315142452-642cacee5cc0 // indirect
+ 	google.golang.org/api v0.117.0 // indirect
+ 	gopkg.in/urfave/cli.v1 v1.20.0 // indirect
+ 	k8s.io/component-helpers v0.26.3 // indirect
+@@ -220,12 +220,12 @@ require (
+ 
+ require (
+ 	github.com/bufbuild/connect-go v0.2.0 // indirect
+-	github.com/chzyer/readline v1.5.0 // indirect
++	github.com/chzyer/readline v1.5.1 // indirect
+ 	github.com/containerd/typeurl v1.0.2 // indirect
+ 	github.com/cpuguy83/go-md2man/v2 v2.0.2 // indirect
+ 	github.com/dustin/go-humanize v1.0.0 // indirect
+ 	github.com/go-chi/chi/v5 v5.0.7 // indirect
+-	github.com/go-logr/stdr v1.2.2 // indirect
++	github.com/go-logr/stdr v1.2.2
+ 	github.com/gofrs/uuid v4.2.0+incompatible // indirect
+ 	github.com/grpc-ecosystem/go-grpc-middleware v1.3.0 // indirect
+ 	github.com/jdxcode/netrc v0.0.0-20210204082910-926c7f70242a // indirect
+@@ -233,7 +233,7 @@ require (
+ 	github.com/jhump/protoreflect v1.12.1-0.20220721211354-060cc04fc18b // indirect
+ 	github.com/klauspost/cpuid v1.3.1 // indirect
+ 	github.com/klauspost/pgzip v1.2.5 // indirect
+-	github.com/manifoldco/promptui v0.9.0 // indirect
++	github.com/manifoldco/promptui v0.9.0
+ 	github.com/minio/md5-simd v1.1.0 // indirect
+ 	github.com/minio/minio-go/v7 v7.0.31 // indirect
+ 	github.com/minio/sha256-simd v1.0.0 // indirect
+@@ -388,7 +388,7 @@ require (
+ 	go.uber.org/zap v1.24.0
+ 	golang.org/x/net v0.10.0
+ 	golang.org/x/sync v0.2.0
+-	golang.org/x/sys v0.8.0 // indirect
++	golang.org/x/sys v0.11.0 // indirect
+ 	golang.org/x/term v0.8.0 // indirect
+ 	golang.org/x/text v0.9.0
+ 	golang.org/x/time v0.3.0 // indirect
+@@ -398,7 +398,7 @@ require (
+ 	gopkg.in/ini.v1 v1.67.0 // indirect
+ 	gopkg.in/square/go-jose.v2 v2.6.0 // indirect
+ 	gopkg.in/warnings.v0 v0.1.2 // indirect
+-	gopkg.in/yaml.v2 v2.4.0 // indirect
++	gopkg.in/yaml.v2 v2.4.0
+ 	gorm.io/driver/sqlite v1.4.4
+ 	k8s.io/apiserver v0.26.3
+ 	k8s.io/component-base v0.27.3 // indirect
+diff --git a/go.sum b/go.sum
+index 6528a233b..15eea3a29 100644
+--- a/go.sum
++++ b/go.sum
+@@ -290,14 +290,14 @@ github.com/charmbracelet/lipgloss v0.6.0/go.mod h1:tHh2wr34xcHjC2HCXIlGSG1jaDF0S
+ github.com/cheshir/ttlcache v1.0.1-0.20220504185148-8ceeff21b789 h1:eWRC5oPQ3G4BtSv0hsHTB777h7iCZct8RCm6jrsozsg=
+ github.com/cheshir/ttlcache v1.0.1-0.20220504185148-8ceeff21b789/go.mod h1:B9qWHhPE7FnRG2HNiPajGzOFX9NYcObDTkg3Ixh9Fzk=
+ github.com/chzyer/logex v1.1.10/go.mod h1:+Ywpsq7O8HXn0nuIou7OrIPyXbp3wmkHB+jjWRnGsAI=
+-github.com/chzyer/logex v1.2.0 h1:+eqR0HfOetur4tgnC8ftU5imRnhi4te+BadWS95c5AM=
+-github.com/chzyer/logex v1.2.0/go.mod h1:9+9sk7u7pGNWYMkh0hdiL++6OeibzJccyQU4p4MedaY=
++github.com/chzyer/logex v1.2.1 h1:XHDu3E6q+gdHgsdTPH6ImJMIp436vR6MPtH8gP05QzM=
++github.com/chzyer/logex v1.2.1/go.mod h1:JLbx6lG2kDbNRFnfkgvh4eRJRPX1QCoOIWomwysCBrQ=
+ github.com/chzyer/readline v0.0.0-20180603132655-2972be24d48e/go.mod h1:nSuG5e5PlCu98SY8svDHJxuZscDgtXS6KTTbou5AhLI=
+-github.com/chzyer/readline v1.5.0 h1:lSwwFrbNviGePhkewF1az4oLmcwqCZijQ2/Wi3BGHAI=
+-github.com/chzyer/readline v1.5.0/go.mod h1:x22KAscuvRqlLoK9CsoYsmxoXZMMFVyOl86cAH8qUic=
++github.com/chzyer/readline v1.5.1 h1:upd/6fQk4src78LMRzh5vItIt361/o4uq553V8B5sGI=
++github.com/chzyer/readline v1.5.1/go.mod h1:Eh+b79XXUwfKfcPLepksvw2tcLE/Ct21YObkaSkeBlk=
+ github.com/chzyer/test v0.0.0-20180213035817-a1ea475d72b1/go.mod h1:Q3SI9o4m/ZMnBNeIyt5eFwwo7qiLfzFZmjNmxjkiQlU=
+-github.com/chzyer/test v0.0.0-20210722231415-061457976a23 h1:dZ0/VyGgQdVGAss6Ju0dt5P0QltE0SFY5Woh6hbIfiQ=
+-github.com/chzyer/test v0.0.0-20210722231415-061457976a23/go.mod h1:Q3SI9o4m/ZMnBNeIyt5eFwwo7qiLfzFZmjNmxjkiQlU=
++github.com/chzyer/test v1.0.0 h1:p3BQDXSxOhOG0P9z6/hGnII4LGiEPOYBhs8asl/fC04=
++github.com/chzyer/test v1.0.0/go.mod h1:2JlltgoNkt4TW/z9V/IzDdFaMTM2JPIi26O1pF38GC8=
+ github.com/circonus-labs/circonus-gometrics v2.3.1+incompatible/go.mod h1:nmEj6Dob7S7YxXgwXpfOuvO54S+tGdZdw9fuRZt25Ag=
+ github.com/circonus-labs/circonusllhist v0.1.3/go.mod h1:kMXHVDlOchFAehlya5ePtbp5jckzBHf4XRpQvBOLI+I=
+ github.com/clbanning/mxj/v2 v2.3.3-0.20201214204241-e937bdee5a3e h1:h0bq6tdJcD7OQPQRJ0oInvx6//C04Vzeddt2kiJAD8Y=
+@@ -1665,8 +1665,8 @@ golang.org/x/sys v0.3.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+ golang.org/x/sys v0.4.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+ golang.org/x/sys v0.5.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+ golang.org/x/sys v0.6.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+-golang.org/x/sys v0.8.0 h1:EBmGv8NaZBZTWvrbjNoL6HVt+IVy3QDQpJs7VRIw3tU=
+-golang.org/x/sys v0.8.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
++golang.org/x/sys v0.11.0 h1:eG7RXZHdqOJ1i+0lgLgCpSXAp6M3LYlAo6osgSi0xOM=
++golang.org/x/sys v0.11.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+ golang.org/x/term v0.0.0-20201126162022-7de9c90e9dd1/go.mod h1:bj7SfCRtBDWHUb9snDiAeCFNEtKQo2Wmx5Cou7ajbmo=
+ golang.org/x/term v0.0.0-20210927222741-03fcf44c2211/go.mod h1:jbD1KX2456YbFQfuXm/mYQcufACuNUgVhRMnK/tPxf8=
+ golang.org/x/term v0.0.0-20220526004731-065cf7ba2467/go.mod h1:jbD1KX2456YbFQfuXm/mYQcufACuNUgVhRMnK/tPxf8=

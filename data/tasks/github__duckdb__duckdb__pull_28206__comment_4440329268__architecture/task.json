@@ -1,0 +1,16 @@
+{
+  "id": "github__duckdb__duckdb__pull_28206__comment_4440329268__architecture",
+  "repo": "duckdb/duckdb",
+  "start_sha": "38190688c57552142f1af69696764bc7c9357670",
+  "locality": {
+    "diff_hunk": "@@ -897,20 +897,58 @@ void ColumnData::FetchBaseRows(const QueryContext &context, const idx_t *offsets\n \t}\n }\n \n-idx_t ColumnData::FetchUpdateData(ColumnScanState &state, row_t *row_ids, Vector &base_vector, idx_t row_group_start) {\n-\tif (row_ids[0] < UnsafeNumericCast<row_t>(row_group_start)) {\n-\t\tthrow InternalException(\"ColumnData::FetchUpdateData out of range\");\n+void ColumnData::FetchUpdateData(ColumnScanState &state, row_t *row_ids, idx_t update_count, Vector &base_vector,",
+    "line": 900,
+    "path": "src/storage/table/column_data.cpp",
+    "start_line": 900,
+    "comment_scope": "line",
+    "comment_side": "RIGHT"
+  },
+  "category": "modularity",
+  "task_instruction": "This seems to be doing a lot of complex work - it would be great if we could remove `FetchUpdateData` entirely and just use `ColumnData::Fetch` with the specified row ids instead, then fix the downstream usage (in `UpdateSegment`) to deal with the shape that that produces.",
+  "inferred_language": "C++"
+}

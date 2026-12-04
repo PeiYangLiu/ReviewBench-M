@@ -1,0 +1,25 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "src/*.cc",
+    "src/*.h",
+    "src/**/*.cc",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "include/*.hpp",
+    "include/**/*.hpp",
+    "include/**/*.h",
+    "src/**/*.cpp",
+    "src/*.cpp"
+  ],
+  "test_files": [],
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\nmkdir -p build-oracle && g++-11 -std=c++20 -O0 -g --coverage -fPIC -mcx16 -pthread -Isrc -c src/snmalloc/override/new.cc -o build-oracle/new.o && g++-11 -std=c++20 -O0 -g --coverage -fPIC -mcx16 -pthread -Isrc -include cstddef -c src/snmalloc/override/malloc-extensions.cc -o build-oracle/malloc-extensions.o && g++-11 -shared --coverage -pthread build-oracle/new.o build-oracle/malloc-extensions.o -latomic -o build-oracle/libsnmalloc-oracle.so && g++-11 -std=c++20 -O0 -g --coverage -Isrc '/opt/oracle/harnesses/snmalloc_public_stats.cpp' -Lbuild-oracle -lsnmalloc-oracle -Wl,-rpath,'$ORIGIN' -pthread -latomic -o build-oracle/snmalloc-public-stats\nenv LD_PRELOAD=\"$PWD/build-oracle/libsnmalloc-oracle.so\" ./build-oracle/snmalloc-public-stats",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++ 11, CMake and Ninja are installed. Work in /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

@@ -1,0 +1,14 @@
+{
+  "id": "github__mongodb__mongodb-atlas-cli__pull_1010__comment_819752977__testability",
+  "repo": "mongodb/mongodb-atlas-cli",
+  "start_sha": "8fa1e8533bb94af229d15493353f5eaae560d734",
+  "locality": {
+    "diff_hunk": "@@ -61,11 +56,10 @@ func Builder(profile *string, argsWithoutProg []string) *cobra.Command {\n \t\t\tif shouldSkipPrintNewVersion(w) {\n \t\t\t\treturn\n \t\t\t}\n-\t\t\topts := &BuilderOpts{\n-\t\t\t\tstore: latestrelease.NewPrinter(context.Background()),\n-\t\t\t}\n \n-\t\t\t_ = opts.store.PrintNewVersionAvailable(w, version.Version, config.ToolName, config.BinName())\n+\t\t\tprinter := latestrelease.NewPrinter(w, config.ToolName, config.BinName())\n+\t\t\tchecker := latestrelease.NewChecker(version.Version, config.ToolName, printer)\n+\t\t\t_ = checker.CheckAvailable()",
+    "line": 62,
+    "path": "internal/cli/root/mongocli/builder.go",
+    "start_line": 60
+  },
+  "category": "testability",
+  "task_instruction": "definitely getting closer but here's my train of thought, if I see `printer := latestrelease.NewPrinter(w, config.ToolName, config.BinName())` that's fine, it's a printer, taking a couple of arguments but then I see `checker := latestrelease.NewChecker(version.Version, config.ToolName, printer)` questions come to mind, why does a \"checker\" need a printer? 👃 then I see `checker.CheckAvailable()` and you lost me there what does `CheckAvailable` do, how does it use a printer, you go and see it's an interface so who knows what it does and why it needs a printer for some reason Keep the boundaries between your functions small, `CheckAvailable` does too much, it checks the cached state, fetches from github, updates the cache state, then prints a message The problems of `CheckAvailable` are also how much internal knowledge it has on how to do some of those things, it directly calls a bunch of `NewSomething` inside `latestVersion` which makes the code harder to test and with a secret dependency on all those `NewSomething`, all of those dependencies should be injected, or refer to the original point, `CheckAvailable` does too much, reducing responsibilities will reduce the number of things you need to inject",
+  "inferred_language": "Go"
+}

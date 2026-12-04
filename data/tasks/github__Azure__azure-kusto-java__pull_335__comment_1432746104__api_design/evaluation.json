@@ -1,0 +1,36 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "data/src/main/java/*.java",
+    "data/src/main/java/*.kt",
+    "data/src/main/java/**/*.java",
+    "data/pom.xml"
+  ],
+  "test_files": [
+    "**/*Spec.scala",
+    "**/*Suite.scala",
+    "**/*Test.java",
+    "**/*Test.kt",
+    "**/*Test.scala",
+    "**/*Tests.java",
+    "**/fixtures/**",
+    "**/src/androidTest/**",
+    "**/src/integrationTest/**",
+    "**/src/test/**",
+    "**/src/testFixtures/**",
+    "**/test/**",
+    "**/testdata/**",
+    "**/tests/**",
+    "test/**",
+    "tests/**"
+  ],
+  "allow_test_callsite_sync_files": [
+    "data/src/test/java/**/*.java"
+  ],
+  "test_command": "cp /opt/oracle/session-setup/data-pom.xml data/pom.xml && rm -rf data/src/test/java && mkdir -p data/src/test/java/com/microsoft/azure/kusto/data && cp /opt/oracle/session-tests/KustoClientPublicBehaviorTest.java data/src/test/java/com/microsoft/azure/kusto/data/ && /opt/maven/bin/mvn -B -ntp -Dstyle.color=never -Djacoco.skip=true -pl data -am -Dtest=KustoClientPublicBehaviorTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false test",
+  "test_timeout_seconds": 7200,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "JDK 8; maven; fresh git 0cc1c22eeee7793d8657b2013b56856633972f70 at /workspace. Oracle fixtures are grader-only at /opt/oracle.",
+  "apply_oracle_repairs": true
+}

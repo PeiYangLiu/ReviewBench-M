@@ -1,0 +1,19 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "snomed/com.b2international.snowowl.snomed.datastore.tests/src/com/b2international/snowowl/snomed/core/request/SnomedQueryOptimizerTest.java"
+  ],
+  "allow_test_callsite_sync_files": [
+    "snomed/com.b2international.snowowl.snomed.datastore.tests/src/com/b2international/snowowl/snomed/core/request/SnomedQueryOptimizerTest.java"
+  ],
+  "test_command": "mvn -o -B -ntp -T 2 -PskipFrontend -s /opt/reviewbench-settings.xml -pl commons/com.b2international.collections.api,commons/com.b2international.collections.jackson,commons/com.b2international.collections.fastutil,commons/com.b2international.commons,commons/com.b2international.groovy,commons/com.b2international.index,commons/com.b2international.index.es8,commons/com.b2international.index.test.tools,commons/com.b2international.mapdb,core/com.b2international.snowowl.core,core/com.b2international.snowowl.core.rest,netty/com.b2international.snowowl.eventbus,cis/com.b2international.snowowl.snomed.cis,snomed/com.b2international.snowowl.snomed.common,snomed/com.b2international.snowowl.snomed.datastore,snomed/com.b2international.snowowl.snomed.datastore.tests,snomed/com.b2international.snowowl.snomed.icons,tests/com.b2international.snowowl.test.commons,tests/com.b2international.snowowl.test.dependencies,tests/com.b2international.hamcrest,releng/target-platform -am -Dtest=SnomedQueryOptimizerTest -DfailIfNoTests=false -DtestHeapSize=256m verify",
+  "test_timeout_seconds": 1800,
+  "min_executed_tests": 6,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline Java repository at /workspace (base image: maven:3.8.6-eclipse-temurin-17); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

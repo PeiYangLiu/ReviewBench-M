@@ -1,0 +1,14 @@
+{
+  "id": "github__hashicorp__go-azure-sdk__pull_753__comment_1409055185__modularity",
+  "repo": "hashicorp/go-azure-sdk",
+  "start_sha": "2a5500eff5cefa0c2676acb9b4e5ffe7e1a0daf0",
+  "locality": {
+    "diff_hunk": "@@ -145,7 +176,6 @@ func (a *AzureCliAuthorizer) AuxiliaryTokens(_ context.Context, _ *http.Request)\n \n const (\n \tAzureCliMinimumVersion   = \"2.0.81\"",
+    "line": 178,
+    "path": "sdk/auth/azure_cli_authorizer.go",
+    "start_line": 178
+  },
+  "category": "modularity",
+  "task_instruction": "Perhaps we should move this into `azurecli` so that the only place this is checked is in `CheckAzVersion`?",
+  "inferred_language": "Go"
+}

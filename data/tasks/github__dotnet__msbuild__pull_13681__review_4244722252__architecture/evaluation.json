@@ -1,0 +1,16 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "src/Build.UnitTests/Instance/ProjectInstance_ImportedProjectItems_Tests.cs"
+  ],
+  "test_command": "dotnet build src/Build.UnitTests/Microsoft.Build.Engine.UnitTests.csproj -c Debug -f net10.0 --no-restore -p:CreateBootstrap=false -m:2 && artifacts/bin/Microsoft.Build.Engine.UnitTests/Debug/net10.0/Microsoft.Build.Engine.UnitTests --filter-class '*ProjectInstance_ImportedProjectItems_Tests' --no-progress",
+  "test_timeout_seconds": 1800,
+  "min_executed_tests": 7,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C# repository at /workspace (base image: mcr.microsoft.com/dotnet/sdk:10.0.404-noble); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

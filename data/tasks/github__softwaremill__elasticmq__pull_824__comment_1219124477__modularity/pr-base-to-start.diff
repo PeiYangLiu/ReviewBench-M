@@ -1,0 +1,169 @@
+diff --git a/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/Action.scala b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/Action.scala
+index 3b6462b5..c2570c36 100644
+--- a/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/Action.scala
++++ b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/Action.scala
+@@ -9,12 +9,14 @@ object Action extends Enumeration {
+   val DeleteMessage = Value("DeleteMessage")
+   val DeleteQueue = Value("DeleteQueue")
+   val GetQueueUrl = Value("GetQueueUrl")
++  val ListDeadLetterSourceQueues = Value("ListDeadLetterSourceQueues")
+   val ListQueueTags = Value("ListQueueTags")
+   val ListQueues = Value("ListQueues")
+   val PurgeQueue = Value("PurgeQueue")
+   val GetQueueAttributes = Value("GetQueueAttributes")
+   val SetQueueAttributes = Value("SetQueueAttributes")
+   val ReceiveMessage = Value("ReceiveMessage")
++  val RemovePermission = Value("RemovePermission")
+   val SendMessageBatch = Value("SendMessageBatch")
+   val SendMessage = Value("SendMessage")
+   val TagQueue = Value("TagQueue")
+diff --git a/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/ListDeadLetterSourceQueuesDirectives.scala b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/ListDeadLetterSourceQueuesDirectives.scala
+new file mode 100644
+index 00000000..e7cb93c8
+--- /dev/null
++++ b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/ListDeadLetterSourceQueuesDirectives.scala
+@@ -0,0 +1,80 @@
++package org.elasticmq.rest.sqs
++
++import org.elasticmq.actor.reply._
++import org.elasticmq.msg.{GetQueueData, ListQueues, LookupQueue}
++import org.elasticmq.rest.sqs.Action.ListDeadLetterSourceQueues
++import org.elasticmq.rest.sqs.Constants._
++import org.elasticmq.rest.sqs.directives.ElasticMQDirectives
++import org.elasticmq.rest.sqs.model.RequestPayload
++import spray.json.DefaultJsonProtocol._
++import spray.json.RootJsonFormat
++import scala.concurrent.Future
++import scala.xml.Elem
++
++trait ListDeadLetterSourceQueuesDirectives { this: ElasticMQDirectives with QueueURLModule with ResponseMarshaller =>
++  def listDeadLetterSourceQueues(p: RequestPayload)(implicit marshallerDependencies: MarshallerDependencies) = {
++    p.action(ListDeadLetterSourceQueues) {
++      rootPath {
++        val payload = p.as[ListDeadLetterSourceQueuesActionRequest]
++        (getQueueNameFromQueueUrl(payload.QueueUrl) & baseQueueURL).tmap { params =>
++          val (deadLetterQueueName, baseURL) = params
++          (queueManagerActor ? ListQueues())
++            .flatMap { allQueueNames =>
++              Future.traverse(allQueueNames) { queueName =>
++                for {
++                  maybeQueueActor <- queueManagerActor ? LookupQueue(queueName)
++                  queueActor = maybeQueueActor.getOrElse(throw SQSException.nonExistentQueue)
++                  queueData <- queueActor ? GetQueueData()
++                } yield (queueName -> queueData.deadLettersQueue.exists(_.name == deadLetterQueueName))
++              }
++            }
++            .map(_.collect {
++              case (name, true) => name
++            })
++            .map { queueNames =>
++              complete(ListDeadLetterSourceQueuesResponse(queueNames.map(queueName => s"$baseURL/$queueName").toList))
++            }
++        }.tapply(f => f._1)
++      }
++    }
++  }
++}
++
++case class ListDeadLetterSourceQueuesActionRequest(
++    MaxResults: Option[Int],
++    NextToken: Option[String],
++    QueueUrl: String
++)
++object ListDeadLetterSourceQueuesActionRequest {
++  implicit val requestJsonFormat: RootJsonFormat[ListDeadLetterSourceQueuesActionRequest] = jsonFormat3(ListDeadLetterSourceQueuesActionRequest.apply)
++
++  implicit val requestParamReader: FlatParamsReader[ListDeadLetterSourceQueuesActionRequest] =
++    new FlatParamsReader[ListDeadLetterSourceQueuesActionRequest] {
++      override def read(params: Map[String, String]): ListDeadLetterSourceQueuesActionRequest = {
++        new ListDeadLetterSourceQueuesActionRequest(
++          params.get(MaxResultsParameter).map(_.toInt),
++          params.get(NextTokenParameter),
++          requiredParameter(params)(QueueUrlParameter)
++        )
++      }
++    }
++}
++
++case class ListDeadLetterSourceQueuesResponse(queueUrls: List[String])
++object ListDeadLetterSourceQueuesResponse {
++  implicit val format: RootJsonFormat[ListDeadLetterSourceQueuesResponse] = jsonFormat1(ListDeadLetterSourceQueuesResponse.apply)
++
++  implicit val xmlSerializer: XmlSerializer[ListDeadLetterSourceQueuesResponse] = new XmlSerializer[ListDeadLetterSourceQueuesResponse] {
++    override def toXml(t: ListDeadLetterSourceQueuesResponse): Elem = {
++
++      <ListDeadLetterSourceQueuesResponse>
++        <ListDeadLetterSourceQueuesResult>
++          {t.queueUrls.map(queueUrl => <QueueUrl>{queueUrl}</QueueUrl>)}
++        </ListDeadLetterSourceQueuesResult>
++        <ResponseMetadata>
++          <RequestId>{EmptyRequestId}</RequestId>
++        </ResponseMetadata>
++      </ListDeadLetterSourceQueuesResponse>
++    }
++  }
++}
+diff --git a/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/RemovePermissionDirectives.scala b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/RemovePermissionDirectives.scala
+new file mode 100644
+index 00000000..8959a5e2
+--- /dev/null
++++ b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/RemovePermissionDirectives.scala
+@@ -0,0 +1,13 @@
++package org.elasticmq.rest.sqs
++
++import org.elasticmq.rest.sqs.Action.RemovePermission
++import org.elasticmq.rest.sqs.directives.ElasticMQDirectives
++import org.elasticmq.rest.sqs.model.RequestPayload
++
++trait RemovePermissionDirectives { this: ElasticMQDirectives with QueueURLModule with ResponseMarshaller =>
++  def removePermission(p: RequestPayload)(implicit marshallerDependencies: MarshallerDependencies) = {
++    p.action(RemovePermission) {
++      emptyResponse("RemovePermissionResponse")
++    }
++  }
++}
+diff --git a/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/SQSRestServerBuilder.scala b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/SQSRestServerBuilder.scala
+index eaed1c5a..231890fa 100644
+--- a/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/SQSRestServerBuilder.scala
++++ b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/SQSRestServerBuilder.scala
+@@ -158,12 +158,14 @@ case class TheSQSRestServerBuilder(
+       with GetQueueUrlDirectives
+       with PurgeQueueDirectives
+       with AddPermissionDirectives
++      with RemovePermissionDirectives
+       with AttributesModule
+       with TagQueueDirectives
+       with TagsModule
+       with UnmatchedActionRoutes
+       with ResponseMarshaller
+-      with QueueAttributesOps {
++      with QueueAttributesOps
++      with ListDeadLetterSourceQueuesDirectives {
+ 
+       def serverAddress = currentServerAddress.get()
+ 
+@@ -199,9 +201,11 @@ case class TheSQSRestServerBuilder(
+         getQueueAttributes(p) ~
+         setQueueAttributes(p) ~
+         addPermission(p) ~
++        removePermission(p) ~
+         tagQueue(p) ~
+         untagQueue(p) ~
+         listQueueTags(p) ~
++        listDeadLetterSourceQueues(p) ~
+         //4. Unmatched action
+         unmatchedAction(p)
+ 
+diff --git a/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/directives/QueueDirectives.scala b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/directives/QueueDirectives.scala
+index 8cfebf78..d88c1123 100644
+--- a/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/directives/QueueDirectives.scala
++++ b/rest/rest-sqs/src/main/scala/org/elasticmq/rest/sqs/directives/QueueDirectives.scala
+@@ -36,7 +36,7 @@ trait QueueDirectives {
+     getQueueNameFromQueueUrl(queueUrl)(queueName => queueActor(queueName, qa => queueData(qa, qd => body(qa, qd))))
+   }
+ 
+-  private def getQueueNameFromQueueUrl(queueUrl: String): Directive1[String] = {
++  protected def getQueueNameFromQueueUrl(queueUrl: String): Directive1[String] = {
+ 
+     val matcher =
+       if (contextPath.nonEmpty) {

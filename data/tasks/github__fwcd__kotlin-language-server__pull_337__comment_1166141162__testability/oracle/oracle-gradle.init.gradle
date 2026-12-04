@@ -1,0 +1,10 @@
+allprojects {
+    pluginManager.withPlugin("jacoco") {
+        tasks.configureEach { task ->
+            def jacocoExtension = task.extensions.findByName("jacoco")
+            if (jacocoExtension != null && jacocoExtension.hasProperty("enabled")) {
+                jacocoExtension.enabled = false
+            }
+        }
+    }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "github__graphql-dotnet__graphql-dotnet__pull_2999__comment_820505856__api_design",
+  "repo": "graphql-dotnet/graphql-dotnet",
+  "start_sha": "95812da2c7b6637ef2e41868b14f6acefb2495cf",
+  "locality": {
+    "diff_hunk": "@@ -681,6 +696,17 @@ private object GetGraphType(Type clrType, bool input, List<(Type clr, Type graph\n                 }\n             }\n \n+            // then an available IGraphTypeMapping instance\n+            if (_graphTypeMappings != null)",
+    "line": 700,
+    "path": "src/GraphQL/Types/Collections/SchemaTypes.cs",
+    "start_line": 700
+  },
+  "category": "api_design",
+  "task_instruction": "I have a feeling that we may merge new API with `TypeMappings`. I mean delete `TypeMappings` and stop passing it down the `SchemaTypes` here to **unify** API. So `Schema.RegisterTypeMapping` registers another `IGraphTypeMapping` and then code works only with `IGraphTypeMapping` instances here. Drawback - someone may want to know what types are registered via `public Schema.TypeMappings` property. On the other hand, how will he find out that some type is also registered now, but \"implicitly\" through `AutoRegisteringGraphTypeMapping`? I don't like that adding this feature can cause additional questions, although it works itself. Need to document such behavior - that `Schema.TypeMappings` does not reflect autoregistration added by new extension methods.",
+  "inferred_language": "C#"
+}

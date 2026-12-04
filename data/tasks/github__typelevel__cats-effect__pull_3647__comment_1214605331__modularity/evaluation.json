@@ -1,0 +1,31 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "std/jvm/src/main/scala/*.scala"
+  ],
+  "test_files": [
+    "**/*Spec.scala",
+    "**/*Suite.scala",
+    "**/*Test.java",
+    "**/*Test.kt",
+    "**/*Test.scala",
+    "**/*Tests.java",
+    "**/fixtures/**",
+    "**/src/androidTest/**",
+    "**/src/integrationTest/**",
+    "**/src/test/**",
+    "**/src/testFixtures/**",
+    "**/test/**",
+    "**/testdata/**",
+    "**/tests/**",
+    "test/**",
+    "tests/**",
+    "tests/shared/src/test/scala/cats/effect/std/SecureRandomSpec.scala"
+  ],
+  "test_command": "/opt/sbt/bin/sbt -batch 'rootJVM/Test/testOnly *.SecureRandomSpec'",
+  "test_timeout_seconds": 7200,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "JDK 17; sbt; fresh git 5a9259c6aa053f76cbd2fb7a7997cb34430803e3 at /workspace. Oracle fixtures are grader-only at /opt/oracle.",
+  "apply_oracle_repairs": true
+}

@@ -1,0 +1,126 @@
+diff --git a/bigtable/admin.go b/bigtable/admin.go
+index 8b318ce409f1..882129fd5b90 100644
+--- a/bigtable/admin.go
++++ b/bigtable/admin.go
+@@ -245,7 +245,7 @@ func (ac *AdminClient) CreateTableFromConf(ctx context.Context, conf *TableConf)
+ 	if conf.Families != nil {
+ 		tbl.ColumnFamilies = make(map[string]*btapb.ColumnFamily)
+ 		for fam, policy := range conf.Families {
+-			tbl.ColumnFamilies[fam] = &btapb.ColumnFamily{GcRule: policy.proto()}
++			tbl.ColumnFamilies[fam] = &btapb.ColumnFamily{GcRule: policy.Proto()}
+ 		}
+ 	}
+ 	prefix := ac.instancePrefix()
+@@ -367,7 +367,7 @@ func (ac *AdminClient) SetGCPolicy(ctx context.Context, table, family string, po
+ 		Name: prefix + "/tables/" + table,
+ 		Modifications: []*btapb.ModifyColumnFamiliesRequest_Modification{{
+ 			Id:  family,
+-			Mod: &btapb.ModifyColumnFamiliesRequest_Modification_Update{Update: &btapb.ColumnFamily{GcRule: policy.proto()}},
++			Mod: &btapb.ModifyColumnFamiliesRequest_Modification_Update{Update: &btapb.ColumnFamily{GcRule: policy.Proto()}},
+ 		}},
+ 	}
+ 	_, err := ac.tClient.ModifyColumnFamilies(ctx, req)
+diff --git a/bigtable/gc.go b/bigtable/gc.go
+index 0c3efbddf25a..910e31a370ce 100644
+--- a/bigtable/gc.go
++++ b/bigtable/gc.go
+@@ -35,7 +35,7 @@ const (
+ // A GCPolicy represents a rule that determines which cells are eligible for garbage collection.
+ type GCPolicy interface {
+ 	String() string
+-	proto() *bttdpb.GcRule
++	Proto() *bttdpb.GcRule
+ }
+ 
+ // IntersectionPolicy returns a GC policy that only applies when all its sub-policies apply.
+@@ -53,10 +53,10 @@ func (ip intersectionPolicy) String() string {
+ 	return "(" + strings.Join(ss, " && ") + ")"
+ }
+ 
+-func (ip intersectionPolicy) proto() *bttdpb.GcRule {
++func (ip intersectionPolicy) Proto() *bttdpb.GcRule {
+ 	inter := &bttdpb.GcRule_Intersection{}
+ 	for _, sp := range ip.sub {
+-		inter.Rules = append(inter.Rules, sp.proto())
++		inter.Rules = append(inter.Rules, sp.Proto())
+ 	}
+ 	return &bttdpb.GcRule{
+ 		Rule: &bttdpb.GcRule_Intersection_{Intersection: inter},
+@@ -78,10 +78,10 @@ func (up unionPolicy) String() string {
+ 	return "(" + strings.Join(ss, " || ") + ")"
+ }
+ 
+-func (up unionPolicy) proto() *bttdpb.GcRule {
++func (up unionPolicy) Proto() *bttdpb.GcRule {
+ 	union := &bttdpb.GcRule_Union{}
+ 	for _, sp := range up.sub {
+-		union.Rules = append(union.Rules, sp.proto())
++		union.Rules = append(union.Rules, sp.Proto())
+ 	}
+ 	return &bttdpb.GcRule{
+ 		Rule: &bttdpb.GcRule_Union_{Union: union},
+@@ -96,7 +96,7 @@ type maxVersionsPolicy int
+ 
+ func (mvp maxVersionsPolicy) String() string { return fmt.Sprintf("versions() > %d", int(mvp)) }
+ 
+-func (mvp maxVersionsPolicy) proto() *bttdpb.GcRule {
++func (mvp maxVersionsPolicy) Proto() *bttdpb.GcRule {
+ 	return &bttdpb.GcRule{Rule: &bttdpb.GcRule_MaxNumVersions{MaxNumVersions: int32(mvp)}}
+ }
+ 
+@@ -125,7 +125,7 @@ func (ma maxAgePolicy) String() string {
+ 	return fmt.Sprintf("age() > %d", d/time.Microsecond)
+ }
+ 
+-func (ma maxAgePolicy) proto() *bttdpb.GcRule {
++func (ma maxAgePolicy) Proto() *bttdpb.GcRule {
+ 	// This doesn't handle overflows, etc.
+ 	// Fix this if people care about GC policies over 290 years.
+ 	ns := time.Duration(ma).Nanoseconds()
+@@ -141,7 +141,7 @@ type noGCPolicy struct{}
+ 
+ func (n noGCPolicy) String() string { return "" }
+ 
+-func (n noGCPolicy) proto() *bttdpb.GcRule { return &bttdpb.GcRule{Rule: nil} }
++func (n noGCPolicy) Proto() *bttdpb.GcRule { return &bttdpb.GcRule{Rule: nil} }
+ 
+ // NoGcPolicy applies to all cells setting maxage and maxversions to nil implies no gc policies
+ func NoGcPolicy() GCPolicy { return noGCPolicy{} }
+diff --git a/bigtable/gc_test.go b/bigtable/gc_test.go
+index 81e80bef2d06..749d8f18da88 100644
+--- a/bigtable/gc_test.go
++++ b/bigtable/gc_test.go
+@@ -30,10 +30,10 @@ func TestGcRuleToString(t *testing.T) {
+ 		proto *bttdpb.GcRule
+ 		want  string
+ 	}{
+-		{MaxAgePolicy(72 * time.Hour).proto(), "age() > 3d"},
+-		{MaxVersionsPolicy(5).proto(), "versions() > 5"},
+-		{intersection.proto(), "(versions() > 5 && versions() > 10 && age() > 16h)"},
+-		{UnionPolicy(intersection, MaxAgePolicy(72*time.Hour)).proto(),
++		{MaxAgePolicy(72 * time.Hour).Proto(), "age() > 3d"},
++		{MaxVersionsPolicy(5).Proto(), "versions() > 5"},
++		{intersection.Proto(), "(versions() > 5 && versions() > 10 && age() > 16h)"},
++		{UnionPolicy(intersection, MaxAgePolicy(72*time.Hour)).Proto(),
+ 			"((versions() > 5 && versions() > 10 && age() > 16h) || age() > 3d)"},
+ 	}
+ 
+@@ -50,13 +50,13 @@ func TestGCRuleToPolicy(t *testing.T) {
+ 		proto *bttdpb.GcRule
+ 		want  string
+ 	}{
+-		{MaxAgePolicy(72 * time.Hour).proto(), "age() > 3d"},
+-		{MaxVersionsPolicy(5).proto(), "versions() > 5"},
+-		{IntersectionPolicy(MaxAgePolicy(5*time.Hour), MaxVersionsPolicy(4)).proto(),
++		{MaxAgePolicy(72 * time.Hour).Proto(), "age() > 3d"},
++		{MaxVersionsPolicy(5).Proto(), "versions() > 5"},
++		{IntersectionPolicy(MaxAgePolicy(5*time.Hour), MaxVersionsPolicy(4)).Proto(),
+ 			"(age() > 5h && versions() > 4)"},
+-		{UnionPolicy(MaxAgePolicy(5*time.Hour), MaxVersionsPolicy(4)).proto(),
++		{UnionPolicy(MaxAgePolicy(5*time.Hour), MaxVersionsPolicy(4)).Proto(),
+ 			"(age() > 5h || versions() > 4)"},
+-		{IntersectionPolicy(UnionPolicy(MaxAgePolicy(5*time.Hour), MaxVersionsPolicy(4)), MaxVersionsPolicy(8)).proto(),
++		{IntersectionPolicy(UnionPolicy(MaxAgePolicy(5*time.Hour), MaxVersionsPolicy(4)), MaxVersionsPolicy(8)).Proto(),
+ 			"((age() > 5h || versions() > 4) && versions() > 8)"},
+ 	}
+ 

@@ -1,0 +1,14 @@
+{
+  "id": "github__scalameta__metals__pull_5982__comment_1446082372__naming",
+  "repo": "scalameta/metals",
+  "start_sha": "aa28915308acd136e931989e047df8e60699fdf1",
+  "locality": {
+    "diff_hunk": "@@ -125,20 +132,24 @@ class ShortenedNames(\n               sym: Symbol,\n               prev: List[Symbol],\n               ownersLeft: List[Symbol],\n-          ): Type =\n+          ): WithRenames[Type] =\n             ownersLeft match\n               case Nil =>\n                 val short = ShortName(sym)\n-                if tryShortenName(short) then TypeRef(NoPrefix, sym)\n-                else TypeRef(loop(prefix, Some(short)), sym)\n+                if tryShortenName(short) then\n+                  WithRenames(TypeRef(NoPrefix, sym))\n+                else loop(prefix, Some(short)).map(TypeRef(_, sym))\n               case h :: tl =>\n                 indexedContext.rename(h) match\n                   // case where the completing symbol is renamed in the context\n                   // for example, we have `import java.lang.{Boolean => JBoolean}` and\n                   // complete `java.lang.Boolean`. See `CompletionOverrideSuite`'s `rename'.\n                   case Some(rename) =>\n-                    PrettyType(\n-                      (rename :: prev.map(_.name)).mkString(\".\")\n+                    WithRenames(\n+                      PrettyType(\n+                        (rename :: prev.map(_.name)).mkString(\".\")\n+                      ),\n+                      Map(rename -> h.showName),",
+    "line": 152,
+    "path": "mtags/src/main/scala-3/scala/meta/internal/pc/printer/ShortenedNames.scala",
+    "start_line": 152
+  },
+  "category": "naming",
+  "task_instruction": "Wouldn't it cause less changes to mark in the rename map, what was renamed? To avoid too many changes?",
+  "inferred_language": "Scala"
+}

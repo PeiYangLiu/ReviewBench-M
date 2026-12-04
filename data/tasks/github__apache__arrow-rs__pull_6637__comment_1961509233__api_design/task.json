@@ -1,0 +1,14 @@
+{
+  "id": "github__apache__arrow-rs__pull_6637__comment_1961509233__api_design",
+  "repo": "apache/arrow-rs",
+  "start_sha": "d3df0abd68cb03c4e75854831596d52f46986b8c",
+  "locality": {
+    "diff_hunk": "@@ -127,13 +128,26 @@ impl<F: MetadataFetch> MetadataLoader<F> {\n         let (metadata, remainder) = if length > suffix_len - FOOTER_SIZE {\n             let metadata_start = file_size - length - FOOTER_SIZE;\n             let meta = fetch.fetch(metadata_start..file_size - FOOTER_SIZE).await?;\n-            (ParquetMetaDataReader::decode_metadata(&meta)?, None)\n+            (\n+                ParquetMetaDataReader::decode_metadata(",
+    "line": 132,
+    "path": "parquet/src/arrow/async_reader/metadata.rs",
+    "start_line": 132
+  },
+  "category": "api_design",
+  "task_instruction": "I agree with @tustvold and @etseidl here -- using `#cfg(...)` to change function signatures seems uncommon (I haven't run across it before in Rust) and I don't think there are any precedents in this crate either` I think a more standard API would be to make a structure that has fields which could be controlled. Given there is now more state / options needed to decode the footer we could put the details into the struct Or something 🤔",
+  "inferred_language": "Rust"
+}

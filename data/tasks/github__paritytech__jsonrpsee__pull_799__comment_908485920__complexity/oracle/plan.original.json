@@ -1,0 +1,32 @@
+{
+  "environment_file_replacements": [
+    {
+      "allow_missing": true,
+      "path": "Cargo.lock",
+      "reason": "Pin the narrowed jsonrpsee core/types workspace to the validated Rust 1.64-compatible dependency graph.",
+      "source": "session/073/Cargo.lock",
+      "source_sha256": "eff3b14ba3b660c2240d6e9f60792b8b06926bb3a63714758ad29b317eca9c88"
+    }
+  ],
+  "session_files": [
+    {
+      "content": "use jsonrpsee_core::error::Error;\nuse jsonrpsee_core::server::rpc_module::RpcModule;\nuse jsonrpsee_types::error::{CallError, ErrorObject};\nuse jsonrpsee_types::EmptyParams;\n\n#[tokio::test]\nasync fn rejected_subscription_returns_public_error() {\n    const REJECTED: i32 = -32090;\n    let mut module = RpcModule::new(());\n    module\n        .register_subscription(\"oracle_sub\", \"oracle_event\", \"oracle_unsub\", |_, mut sink, _| {\n            sink.reject(ErrorObject::owned(REJECTED, \"rejected\", None::<()>))?;\n            Ok(())\n        })\n        .unwrap();\n\n    let error = module.subscribe(\"oracle_sub\", EmptyParams::new()).await.unwrap_err();\n    assert!(matches!(\n        error,\n        Error::Call(CallError::Custom(error))\n            if error.code() == REJECTED && error.message() == \"rejected\"\n    ));\n}\n",
+      "path": "core/tests/oracle_session.rs",
+      "purpose": "Verify rejecting through the public subscription sink returns the exact public JSON-RPC error to the subscriber."
+    }
+  ],
+  "environment_replacements": [
+    {
+      "new": "[workspace]\nmembers = [\"core\", \"types\"]\nexclude = [\"jsonrpsee\"]\nresolver = \"2\"\n",
+      "old": "[workspace]\nmembers = [\n\t\"examples\",\n\t\"benches\",\n\t\"http-server\",\n\t\"test-utils\",\n\t\"jsonrpsee\",\n\t\"tests\",\n\t\"types\",\n\t\"core\",\n\t\"ws-server\",\n\t\"client/ws-client\",\n\t\"client/http-client\",\n\t\"client/transport\",\n\t\"client/wasm-client\",\n\t\"proc-macros\",\n\t\"wasm-tests\",\n]\nresolver = \"2\"\n",
+      "path": "Cargo.toml",
+      "reason": "Narrow dependency resolution to the reviewed public core/types production packages."
+    },
+    {
+      "new": "",
+      "old": "jsonrpsee = { path = \"../jsonrpsee\", features = [\"server\", \"macros\"] }\n",
+      "path": "core/Cargo.toml",
+      "reason": "Exclude an unrelated facade dev-dependency; the session target uses core and types public APIs directly."
+    }
+  ]
+}

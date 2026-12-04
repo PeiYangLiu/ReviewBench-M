@@ -1,0 +1,29 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "tests/CMakeLists.txt",
+    "tests/test-llama-archs.cpp",
+    "tests/test-llama-context.cpp",
+    "tests/llama-context/test-case.h",
+    "tests/llama-context/test-case.cpp",
+    "tests/llama-context/test-log.h",
+    "tests/llama-context/test-log.cpp",
+    "tests/llama-context/test-runner.h",
+    "tests/llama-context/test-runner.cpp",
+    "tests/llama-context/test-util.h",
+    "tests/llama-context/test-util.cpp",
+    "tests/llama-context/cases-kv.cpp",
+    "tests/llama-context/cases-rs.cpp",
+    "tests/test-fp8.cpp"
+  ],
+  "test_command": "cd /workspace && cmake --build /opt/llama-build -j2 && TEST_ARG_HARDWARE_CONCURRENCY=4 TEST_ARG_PARALLEL_WORKERS=2 ctest --test-dir /opt/llama-build --no-tests=error --output-on-failure --verbose -j1 -R '^(test-llama-context|test-fp8-requantize|test-fp8-kv)$'",
+  "test_timeout_seconds": 1800,
+  "min_executed_tests": 5,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C++ repository at /workspace (base image: gcc:14.3.0-bookworm); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

@@ -1,0 +1,73 @@
+{
+  "command": [
+    "bash",
+    "{task_dir}/run_oracle.sh",
+    "{coverage_out}",
+    "{task_dir}/dependency-stubs/enterprise-credentials"
+  ],
+  "compiler_version": "1.22.2",
+  "cwd": "",
+  "historical_production_overlay": false,
+  "kind": "local-replace-test",
+  "module_cwd": "",
+  "provenance": [
+    {
+      "path": "/workspace",
+      "role": "original-session-spec",
+      "sha256": "aaecd4647f48f588633d1a1f9c2da4aad3be9c85706f179125466287c15a94c5"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-run",
+      "sha256": "d08084610f766a592023c1e2ccf05fe76ba61768aded159e5399485ff70b6b70"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-run",
+      "sha256": "5666a382f8100e952a73e2b922339adfd7ab23c219eb89058e47a0baaac43266"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-run",
+      "sha256": "9744c9421a401cec0f6862b3d6bddf127a4b4b57af2e8dda3cd005953b91309c"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-run",
+      "sha256": "51162a500a257e69ae1b9c07a5820db091e0822413b198cd74312880831b8e98"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-run",
+      "sha256": "ad923188033a3a43f3c068bab03d1169bce6e9d626bdcf812c3d99b343c3f839"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-run",
+      "sha256": "8410d3f16aac9c545d03e48716b1c85a445b5b477e397e567e3a508d2c526bf8"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-injection",
+      "sha256": "bfa9ed329dd77ed8c7a4a8361be450bdbfb17d8c7310c372dbb0a9a88da06cc9"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-shell-wrapper",
+      "sha256": "a826ed1b644c64edf55183a0681ac1562dcc86555dafa2008cdbb725bbd71b53"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-boundary-or-tool",
+      "sha256": "96b4996ddbad96f1bb00cd8297514dbbb7cc1e95d2794a9a15eae44180b11add"
+    },
+    {
+      "path": "/workspace",
+      "role": "original-boundary-or-tool",
+      "sha256": "6a8a3072f2a3111ed085601413342e9c2baaf401dcdca590d2acf77defb47fc9"
+    }
+  ],
+  "schema_version": "reviewbench-fixed-go-contract/v1",
+  "transport_changes": [],
+  "whole_candidate_packages": true
+}

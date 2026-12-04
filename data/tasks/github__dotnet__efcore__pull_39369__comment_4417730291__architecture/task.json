@@ -1,0 +1,14 @@
+{
+  "id": "github__dotnet__efcore__pull_39369__comment_4417730291__architecture",
+  "repo": "dotnet/efcore",
+  "start_sha": "a796669bbac7dda880a4f312f3c013e78a593ee2",
+  "locality": {
+    "diff_hunk": "@@ -1838,7 +1839,7 @@ public void ApplyGrouping(Expression keySelector)\n             _identifier.Clear();\n             if (_groupBy.All(e => e is ColumnExpression))\n             {\n-                _identifier.AddRange(_groupBy.Select(e => ((ColumnExpression)e, e.TypeMapping!.KeyComparer)));\n+                _identifier.AddRange(_groupBy.Select(e => ((ColumnExpression)e, GetIdentifierComparer(e.TypeMapping!))));",
+    "line": 1842,
+    "path": "src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs",
+    "start_line": 1842
+  },
+  "category": "modularity",
+  "task_instruction": "A cleaner, but more involved approach would be to read identifier values **before conversion**, pair them with `TypeMapping.ProviderValueComparer`, and keep normal conversion for the projected results. That would eliminate the dynamically constructed comparer, reflection-based equality detection, and the extra conversion, including its problems with nondeterministic write converters.\nThis would require introducing a new expression type for the projected unconverted provider value. It would also carry the type mapping and the value converter. Both identifier-accessor paths and their shaper handling would need updating.",
+  "inferred_language": "C#"
+}

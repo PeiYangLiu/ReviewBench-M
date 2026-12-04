@@ -1,0 +1,14 @@
+{
+  "id": "github__nucypher__ferveo__pull_139__comment_1259717965__api_design",
+  "repo": "nucypher/ferveo",
+  "start_sha": "fbb97be59d991a263233a0b876da982143b2cbf2",
+  "locality": {
+    "diff_hunk": "@@ -268,21 +268,28 @@ pub fn decrypt_with_shared_secret(\n }\n \n #[pyclass(module = \"ferveo\")]\n-struct FerveoVariant {}\n+pub struct FerveoVariant {}\n \n #[pymethods]\n impl FerveoVariant {\n-    #[staticmethod]\n+    #[classattr]\n     fn precomputed() -> &'static str {",
+    "line": 276,
+    "path": "ferveo/src/bindings_python.rs",
+    "start_line": 276
+  },
+  "category": "api_design",
+  "task_instruction": "Remind me why we need to deal with `str` values (to/from) at all as opposed to continuing to use the `api::FerveoVariant::<Simple|Precomputed>` enum directly?",
+  "inferred_language": "Rust"
+}

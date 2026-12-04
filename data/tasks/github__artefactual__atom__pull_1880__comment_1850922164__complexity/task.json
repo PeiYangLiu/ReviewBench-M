@@ -1,0 +1,13 @@
+{
+  "id": "github__artefactual__atom__pull_1880__comment_1850922164__complexity",
+  "repo": "artefactual/atom",
+  "start_sha": "bc54543cd5233ddf68e7179b0941b7165bbd4929",
+  "locality": {
+    "line": 547,
+    "path": "plugins/arElasticSearchPlugin/lib/arElasticSearchPlugin.class.php",
+    "start_line": 547
+  },
+  "category": "complexity",
+  "task_instruction": "I think you don't need the prefix in the wrapper ...\n\n... it may only be needed here. Removing it from the wrapper will simplify things a bit, just using the default index names internally.",
+  "inferred_language": "PHP"
+}

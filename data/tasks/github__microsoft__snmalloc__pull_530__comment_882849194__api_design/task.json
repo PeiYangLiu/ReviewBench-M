@@ -1,0 +1,14 @@
+{
+  "id": "github__microsoft__snmalloc__pull_530__comment_882849194__api_design",
+  "repo": "microsoft/snmalloc",
+  "start_sha": "8bbedf94feb82dcca15d4b51dc9a4b95c05a8fcf",
+  "locality": {
+    "diff_hunk": "@@ -110,8 +109,7 @@ namespace snmalloc\n   template<typename Globals>\n   concept ConceptBackendGlobals =",
+    "line": 110,
+    "path": "src/snmalloc/mem/backend_concept.h",
+    "start_line": 110
+  },
+  "category": "api_design",
+  "task_instruction": "Should the Backend inner class and its methods be captured here? Especially regarding the interfaces that are needed by the other layers to work.",
+  "inferred_language": "C/C++"
+}

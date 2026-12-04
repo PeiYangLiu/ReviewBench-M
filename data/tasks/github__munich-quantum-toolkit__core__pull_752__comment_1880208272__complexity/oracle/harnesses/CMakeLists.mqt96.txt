@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.20)
+project(mqt_dcx_oracle LANGUAGES CXX)
+
+set(BUILD_MQT_CORE_BINDINGS OFF CACHE BOOL "" FORCE)
+set(BUILD_MQT_CORE_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_MQT_CORE_BENCHMARKS OFF CACHE BOOL "" FORCE)
+set(MQT_CORE_INSTALL OFF CACHE BOOL "" FORCE)
+
+add_subdirectory("${PRODUCTION_ROOT}" production)
+
+add_executable(mqt-dcx-oracle "${ORACLE_SOURCE}")
+target_link_libraries(mqt-dcx-oracle PRIVATE MQT::CoreDD)
+target_compile_features(mqt-dcx-oracle PRIVATE cxx_std_17)
+target_compile_options(mqt-dcx-oracle PRIVATE -O0 -g --coverage)
+target_link_options(mqt-dcx-oracle PRIVATE --coverage)

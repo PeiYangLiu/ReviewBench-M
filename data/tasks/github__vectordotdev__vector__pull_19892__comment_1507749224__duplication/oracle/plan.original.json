@@ -1,0 +1,9 @@
+{
+  "session_files": [
+    {
+      "content": "use vector::config::LogNamespace;\nuse vector::sources::dnstap::DnstapConfig;\nuse vector_lib::event::{Event, LogEvent};\n\n#[test]\nfn default_dnstap_schema_accepts_a_real_event() {\n    let record = r#\"{\"dataType\":\"Message\",\"dataTypeId\":1,\"messageType\":\"ClientQuery\",\"messageTypeId\":5,\"requestData\":{\"fullRcode\":0,\"header\":{\"aa\":false,\"ad\":true,\"anCount\":0,\"arCount\":1,\"cd\":false,\"id\":38339,\"nsCount\":0,\"opcode\":0,\"qdCount\":1,\"qr\":0,\"ra\":false,\"rcode\":0,\"rd\":true,\"tc\":false},\"opt\":{\"do\":false,\"ednsVersion\":0,\"extendedRcode\":0,\"options\":[{\"optCode\":10,\"optName\":\"Cookie\",\"optValue\":\"5JiWq4VYa7U=\"}],\"udpPayloadSize\":1232},\"question\":[{\"class\":\"IN\",\"domainName\":\"whoami.example.org.\",\"questionType\":\"A\",\"questionTypeId\":1}],\"rcodeName\":\"NoError\",\"time\":1667909880863224758,\"timePrecision\":\"ns\"},\"serverId\":\"oracle\",\"serverVersion\":\"CoreDNS-1.10.0\",\"socketFamily\":\"INET\",\"socketProtocol\":\"UDP\",\"sourceAddress\":\"0.0.0.0\",\"sourcePort\":54782,\"time\":1667909880863224758,\"timePrecision\":\"ns\"}\"#;\n    let json: serde_json::Value = serde_json::from_str(record).unwrap();\n    let event = Event::from(LogEvent::from(vrl::value::Value::from(json)));\n\n    DnstapConfig::default()\n        .schema_definition(LogNamespace::Legacy)\n        .assert_valid_for_event(&event);\n}\n",
+      "path": "tests/oracle_dnstap.rs",
+      "purpose": "Validate the default source configuration produces a schema accepting a representative real dnstap event."
+    }
+  ]
+}

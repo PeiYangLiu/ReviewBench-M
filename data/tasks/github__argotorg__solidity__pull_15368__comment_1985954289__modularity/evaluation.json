@@ -1,0 +1,27 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "libevmasm/**",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "configure_command": "set -e; git submodule update --init deps/nlohmann-json deps/range-v3 deps/fmtlib; cmake -S . -B build-oracle -GNinja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++-11 -DCMAKE_CXX_FLAGS='-O0 -g --coverage' -DCMAKE_EXE_LINKER_FLAGS='--coverage' -DTESTS=OFF -DTOOLS=OFF -DPEDANTIC=OFF",
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\nset -e; cmake --build build-oracle --target evmasm langutil -j12; g++-11 -std=c++20 -O0 -g --coverage -I. -Ideps/nlohmann-json/include -Ideps/range-v3/include '/opt/oracle/harnesses/solidity_assembly_legacy.cpp' build-oracle/libevmasm/libevmasm.a build-oracle/liblangutil/liblangutil.a build-oracle/libsolutil/libsolutil.a -lfmt -lboost_filesystem -lboost_system --coverage -pthread -o build-oracle/solidity_assembly_legacy\nset -e; out=$(./build-oracle/solidity_assembly_legacy); printf '%s\\n' \"$out\"; test \"$out\" = '5b60016002018060005600'",
+  "test_timeout_seconds": 2400,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++/gcov 11.4, CMake/Ninja, system Boost, vendored fmt/nlohmann-json/range-v3 submodules; repository is /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

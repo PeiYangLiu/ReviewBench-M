@@ -1,0 +1,14 @@
+{
+  "id": "github__SciCompMod__memilio__pull_690__comment_1394151706__complexity",
+  "repo": "SciCompMod/memilio",
+  "start_sha": "ce15427d0294e5cd2c862704515df707323d25f6",
+  "locality": {
+    "diff_hunk": "@@ -43,21 +43,31 @@ constexpr size_t index_templ_pack()\n }\n } // namespace details\n \n-struct LogOnce {\n+/* These are the base classes for Loggers. They are used to determine when a logger is called. \n+* LogOnceStart is only passed to Writer on the first call to History::log, LogAlways on all calls.\n+* LogIf is only logging to Writer if the should_log is true. This needs to be implemented, e.g. for logging only the last step.\n+*/\n+struct LogOnceStart {\n };\n \n struct LogAlways {\n };\n \n+template <typename Cond>\n+struct LogIf {",
+    "line": 57,
+    "path": "cpp/memilio/io/history.h",
+    "start_line": 57
+  },
+  "category": "complexity",
+  "task_instruction": "This is a great addition to the feature and opens many possibilities! With this, I imagine we could get rid of the classes `LogOnceStart`, `LogAlways` and `LogIf` and always use the should_log function which is defaulted to return true. `LogOnceStart` could be made available by an explicitly written class in the common_loggers, for example. It would further reduce the complexity of the private part of the history class. This is just an idea for improvement. What do you think about this?",
+  "inferred_language": "C/C++"
+}

@@ -1,0 +1,1274 @@
+diff --git a/cpp/examples/abm_history_object.cpp b/cpp/examples/abm_history_object.cpp
+index f84af49b10..afd6e3096b 100644
+--- a/cpp/examples/abm_history_object.cpp
++++ b/cpp/examples/abm_history_object.cpp
+@@ -175,7 +175,7 @@ int main()
+             return sim.get_time().hours();
+         }
+     };
+-    struct LogLocationIds : mio::LogOnce {
++    struct LogLocationIds : mio::LogOnceStart {
+         using Type = std::vector<std::tuple<mio::abm::LocationType, uint32_t>>;
+         static Type log(const mio::abm::Simulation& sim)
+         {
+diff --git a/cpp/examples/abm_minimal.cpp b/cpp/examples/abm_minimal.cpp
+index 5a449e0037..ad9edf33d3 100644
+--- a/cpp/examples/abm_minimal.cpp
++++ b/cpp/examples/abm_minimal.cpp
+@@ -23,25 +23,28 @@
+ #include <fstream>
+ #include <string>
+ #include <iostream>
++#include "abm/common_abm_loggers.h"
+ 
+-void write_results_to_file(const mio::abm::Simulation& sim)
++template <typename T>
++void write_results_to_file(const T& history)
+ {
++    auto logg = std::get<0>(history.get_log());
+     // The results are saved in a table with 9 rows.
+     // The first row is t = time, the others correspond to the number of people with a certain infection state at this time:
+     // S = Susceptible, E = Exposed, I_NS = InfectedNoSymptoms, I_Sy = InfectedSymptoms, I_Sev = InfectedSevere,
+     // I_Crit = InfectedCritical, R = Recovered, D = Dead
+     std::ofstream myfile("abm_minimal.txt", std::ios::out);
+     myfile << "# t S E I_NS I_Sy I_Sev I_Crit R D\n";
+-    for (auto i = 0; i < sim.get_result().get_num_time_points(); ++i) {
+-        myfile << sim.get_result().get_time(i);
+-        auto v = sim.get_result().get_value(i);
++    for (auto i = 0; i < logg.get_num_time_points(); ++i) {
++        myfile << logg.get_time(i);
++        auto v = logg.get_value(i);
+         for (auto j = 0; j < v.size(); ++j) {
+             myfile << v[j];
+             if (j < v.size() - 1) {
+                 myfile << " ";
+             }
+         }
+-        if (i < sim.get_result().get_num_time_points() - 1) {
++        if (i < logg.get_num_time_points() - 1) {
+             myfile << "\n";
+         }
+     }
+@@ -168,7 +171,9 @@ int main()
+     auto tmax = mio::abm::TimePoint(0) + mio::abm::days(30);
+     auto sim  = mio::abm::Simulation(t0, std::move(world));
+ 
+-    sim.advance(tmax);
++    mio::History<mio::abm::TimeSeriesWriter, mio::abm::LogInfectionState> historyTimeSeries{
++        Eigen::Index(mio::abm::InfectionState::Count)};
++    sim.advance(tmax, historyTimeSeries);
+ 
+-    write_results_to_file(sim);
++    write_results_to_file(historyTimeSeries);
+ }
+\ No newline at end of file
+diff --git a/cpp/memilio/io/history.h b/cpp/memilio/io/history.h
+index fa891c8894..40dc6d6f36 100644
+--- a/cpp/memilio/io/history.h
++++ b/cpp/memilio/io/history.h
+@@ -43,21 +43,31 @@ constexpr size_t index_templ_pack()
+ }
+ } // namespace details
+ 
+-struct LogOnce {
++/* These are the base classes for Loggers. They are used to determine when a logger is called. 
++* LogOnceStart is only passed to Writer on the first call to History::log, LogAlways on all calls.
++* LogIf is only logging to Writer if the should_log is true. This needs to be implemented, e.g. for logging only the last step.
++*/
++struct LogOnceStart {
+ };
+ 
+ struct LogAlways {
+ };
+ 
++template <typename Cond>
++struct LogIf {
++    bool should_log(const Cond& cond);
++};
++
+ /*
+ * @brief This class writes data retrieved from loggers to memory. It can be used as the Writer template parameter for the History class.
+ * @tparam Loggers The loggers that are used to log data.
+ */
++
+ template <class... Loggers>
+ struct DataWriterToMemory {
+     using Data = std::tuple<std::vector<typename Loggers::Type>...>;
+     template <class Logger>
+-    static void write_this(const typename Logger::Type& t, Data& data)
++    static void log_this(const typename Logger::Type& t, Data& data)
+     {
+         std::get<details::index_templ_pack<Logger, Loggers...>()>(data).push_back(t);
+     }
+@@ -68,9 +78,9 @@ struct DataWriterToMemory {
+ * The class provides a log(T t) function to add the current record.
+ * It provides a get_log() function to access the record.
+ * It uses Loggers to retrieve data, and Writer to record it.
+-* A Logger has a type "Type", a function "static Type log(const T&)" and is derived from either LogOnce or LogAlways.
+-* LogOnce is only passed to Writer on the first call to History::log, LogAlways on all calls.
+-* The Writer defines the type "Data" of the record, and defines with "static void write_this(const Logger::Type&, Data&)" how log values are added to it.
++* A Logger has a type "Type", a function "static Type log(const T&)" and is derived from either LogOnceStart or LogAlways.
++* LogOnceStart is only passed to Writer on the first call to History::log, LogAlways on all calls.
++* The Writer defines the type "Data" of the record, and defines with "static void log_this(const Logger::Type&, Data&)" how log values are added to it.
+ * @tparam Writer The writer that is used to handle the data, e.g. store it into an array.
+ * @tparam Loggers The loggers that are used to log data.
+ */
+@@ -81,6 +91,18 @@ class History
+ public:
+     using WriteWrapper = Writer<Loggers...>;
+ 
++    History() = default;
++
++    History(typename WriteWrapper::Data data)
++        : m_data(data)
++    {
++    }
++
++    History(typename Loggers::Type... args)
++        : m_data(std::tie(args...))
++    {
++    }
++
+     template <class T>
+     void log(const T& t)
+     {
+@@ -110,10 +132,10 @@ class History
+     bool logged = false;
+ 
+     template <class T, class logger, class... loggers>
+-    std::enable_if_t<std::is_base_of<LogOnce, logger>::value> log_impl(const T& t)
++    std::enable_if_t<std::is_base_of<LogOnceStart, logger>::value> log_impl(const T& t)
+     {
+         if (!logged) {
+-            WriteWrapper::template write_this<logger>(logger::log(t), m_data);
++            WriteWrapper::template log_this<logger>(logger::log(t), m_data);
+         }
+         log_impl<T, loggers...>(t);
+     }
+@@ -122,7 +144,16 @@ class History
+     std::enable_if_t<std::is_base_of<LogAlways, logger>::value> log_impl(const T& t)
+     {
+         log_impl<T, loggers...>(t);
+-        WriteWrapper::template write_this<logger>(logger::log(t), m_data);
++        WriteWrapper::template log_this<logger>(logger::log(t), m_data);
++    }
++
++    template <class T, class logger, class... loggers>
++    std::enable_if_t<std::is_base_of<LogIf<T>, logger>::value> log_impl(const T& t)
++    {
++        log_impl<T, loggers...>(t);
++        if (logger::should_log(t)) {
++            WriteWrapper::template log_this<logger>(logger::log(t), m_data);
++        }
+     }
+ 
+     template <class T>
+diff --git a/cpp/models/abm/CMakeLists.txt b/cpp/models/abm/CMakeLists.txt
+index 68034ee51a..60cb0b1ed9 100644
+--- a/cpp/models/abm/CMakeLists.txt
++++ b/cpp/models/abm/CMakeLists.txt
+@@ -27,6 +27,7 @@ add_library(abm
+     vaccine.h
+     mask.h
+     mask.cpp
++    common_abm_loggers.h
+ )
+ target_link_libraries(abm PUBLIC memilio)
+ target_include_directories(abm PUBLIC
+diff --git a/cpp/models/abm/common_abm_loggers.h b/cpp/models/abm/common_abm_loggers.h
+new file mode 100644
+index 0000000000..0c6137066f
+--- /dev/null
++++ b/cpp/models/abm/common_abm_loggers.h
+@@ -0,0 +1,182 @@
++/* 
++* Copyright (C) 2020-2023 German Aerospace Center (DLR-SC)
++*
++* Authors: Sascha Korf
++*
++* Contact: Martin J. Kuehn <Martin.Kuehn@DLR.de>
++*
++* Licensed under the Apache License, Version 2.0 (the "License");
++* you may not use this file except in compliance with the License.
++* You may obtain a copy of the License at
++*
++*     http://www.apache.org/licenses/LICENSE-2.0
++*
++* Unless required by applicable law or agreed to in writing, software
++* distributed under the License is distributed on an "AS IS" BASIS,
++* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++* See the License for the specific language governing permissions and
++* limitations under the License.
++*/
++
++#ifndef ABM_COMMON_LOGGERS_H
++#define ABM_COMMON_LOGGERS_H
++
++#include "memilio/io/history.h"
++#include "models/abm/location_type.h"
++#include "abm/movement_data.h"
++#include "abm/abm.h"
++#include "memilio/utils/mioomp.h"
++namespace mio
++{
++namespace abm
++{
++
++struct movement_data {
++    uint32_t agent_id;
++    uint32_t from_id;
++    uint32_t to_id;
++    mio::abm::TimePoint start_time;
++    mio::abm::TimePoint end_time;
++    mio::abm::TransportMode transport_mode;
++    mio::abm::ActivityType activity_type;
++    mio::abm::InfectionState infection_state;
++};
++struct LogLocationInformation : mio::LogOnceStart {
++    using Type = std::vector<std::tuple<uint32_t, mio::abm::LocationType, mio::abm::GeographicalLocation, size_t, int>>;
++    static Type log(const mio::abm::Simulation& sim)
++    {
++        Type location_information{};
++        for (auto&& location : sim.get_world().get_locations()) {
++            auto n_cells     = location.get_cells().size();
++            int loc_capacity = 0;
++            for (int i = 0; i < (int)n_cells; i++) {
++                loc_capacity += location.get_capacity(i).persons;
++            }
++            location_information.push_back(std::make_tuple(location.get_index(), location.get_type(),
++                                                           location.get_geographical_location(), n_cells,
++                                                           loc_capacity));
++        }
++        return location_information;
++    }
++};
++
++struct LogPersonInformation : mio::LogOnceStart {
++    using Type = std::vector<std::tuple<uint32_t, uint32_t, mio::AgeGroup>>;
++    static Type log(const mio::abm::Simulation& sim)
++    {
++        Type person_information{};
++        for (auto&& person : sim.get_world().get_persons()) {
++            person_information.push_back(std::make_tuple(
++                person.get_person_id(), sim.get_world().find_location(mio::abm::LocationType::Home, person).get_index(),
++                person.get_age()));
++        }
++        return person_information;
++    }
++};
++
++mio::abm::ActivityType guess_activity_type(mio::abm::LocationType current_location)
++{
++    switch (current_location) {
++    case mio::abm::LocationType::Home:
++        return mio::abm::ActivityType::Home;
++    case mio::abm::LocationType::Work:
++        return mio::abm::ActivityType::Workplace;
++    case mio::abm::LocationType::School:
++        return mio::abm::ActivityType::Education;
++    case mio::abm::LocationType::SocialEvent:
++        return mio::abm::ActivityType::Leisure;
++    case mio::abm::LocationType::BasicsShop:
++        return mio::abm::ActivityType::Shopping;
++    case mio::abm::LocationType::ICU:
++        return mio::abm::ActivityType::OtherActivity;
++    case mio::abm::LocationType::Hospital:
++        return mio::abm::ActivityType::OtherActivity;
++    case mio::abm::LocationType::Cemetery:
++        return mio::abm::ActivityType::OtherActivity;
++    default:
++        return mio::abm::ActivityType::UnknownActivity;
++    }
++}
++
++struct LogDataForMovement : mio::LogAlways {
++    using Type = std::vector<std::tuple<uint32_t, uint32_t, mio::abm::TimePoint, mio::abm::TransportMode,
++                                        mio::abm::ActivityType, mio::abm::InfectionState>>;
++    static Type log(const mio::abm::Simulation& sim)
++    {
++        Type movement_data{};
++        for (Person p : sim.get_world().get_persons()) {
++            movement_data.push_back(std::make_tuple(
++                p.get_person_id(), p.get_location().get_index(), sim.get_time(), p.get_last_transport_mode(),
++                guess_activity_type(p.get_location().get_type()), p.get_infection_state(sim.get_time())));
++        }
++        return movement_data;
++    }
++};
++
++/*
++* @brief This is like the DataWriterToMemory, but it only logs time series data.
++* @tparam Loggers The loggers that are used to log data. The loggers must return a touple with a TimePoint and a value.
++*/
++template <class... Loggers>
++struct TimeSeriesWriter {
++    using Data = std::tuple<mio::TimeSeries<ScalarType>>;
++    template <class Logger>
++    static void log_this(const typename Logger::Type& t, Data& data)
++    {
++        std::get<details::index_templ_pack<Logger, Loggers...>()>(data).add_time_point(t.first.days(), t.second);
++    }
++};
++
++/*
++* @brief Logger to log the TimeSeries of the number of Person%s in an #InfectionState.
++*/
++struct LogInfectionState : mio::LogAlways {
++    using Type = std::pair<mio::abm::TimePoint, Eigen::VectorXd>;
++    static Type log(const mio::abm::Simulation& sim)
++    {
++
++        Eigen::VectorXd sum = Eigen::VectorXd::Zero(Eigen::Index(mio::abm::InfectionState::Count));
++        PRAGMA_OMP(for)
++        for (auto i = size_t(0); i < sim.get_world().get_locations().size(); ++i) {
++            auto&& location = sim.get_world().get_locations()[i];
++            sum += location.get_subpopulations().get_last_value().cast<ScalarType>();
++        }
++        return std::make_pair(sim.get_time(), sum);
++    }
++};
++
++/*
++* @brief This class writes data retrieved from loggers to memory. It can be used as the Writer template parameter for the History class.
++* Thhis speciializiation just saves the difference to the last saved data. Suitable when one wants to save huge data with a few changes.
++* @tparam Loggers The loggers that are used to log data.
++*/
++
++template <class... Loggers>
++struct DataWriterToMemoryDelta {
++    using Data = std::tuple<std::vector<typename Loggers::Type>...>;
++    template <class Logger>
++    static void log_this(const typename Logger::Type& t, Data& data)
++    {
++
++        if (std::get<details::index_templ_pack<Logger, Loggers...>()>(data).size() > 0) {
++            typename Logger::Type diff_vector{};
++            auto& current_state_vec = std::get<details::index_templ_pack<Logger, Loggers...>()>(data).front();
++            for (auto i = 0; i < (int)current_state_vec.size(); i++) {
++                if (std::get<1>(t[i]) != std::get<1>(current_state_vec[i])) {
++                    std::get<1>(current_state_vec[i]) = std::get<1>(t[i]);
++                    diff_vector.push_back(t[i]);
++                }
++            }
++            std::get<details::index_templ_pack<Logger, Loggers...>()>(data).push_back(diff_vector);
++        }
++        else {
++            std::get<details::index_templ_pack<Logger, Loggers...>()>(data).push_back(
++                t); // We use the first entry as a reference for the current position
++            std::get<details::index_templ_pack<Logger, Loggers...>()>(data).push_back(t);
++        }
++    }
++};
++
++} // namespace abm
++} // namespace mio
++#endif //ABM_COMMON_LOGGERS_H
+diff --git a/cpp/models/abm/movement_data.h b/cpp/models/abm/movement_data.h
+new file mode 100644
+index 0000000000..2369433aed
+--- /dev/null
++++ b/cpp/models/abm/movement_data.h
+@@ -0,0 +1,57 @@
++/* 
++* Copyright (C) 2020-2023 German Aerospace Center (DLR-SC)
++*
++* Authors: Sascha Korf
++*
++* Contact: Martin J. Kuehn <Martin.Kuehn@DLR.de>
++*
++* Licensed under the Apache License, Version 2.0 (the "License");
++* you may not use this file except in compliance with the License.
++* You may obtain a copy of the License at
++*
++*     http://www.apache.org/licenses/LICENSE-2.0
++*
++* Unless required by applicable law or agreed to in writing, software
++* distributed under the License is distributed on an "AS IS" BASIS,
++* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++* See the License for the specific language governing permissions and
++* limitations under the License.
++*/
++
++#ifndef ABM_MOVEMENT_DATA_H
++#define ABM_MOVEMENT_DATA_H
++
++#include "abm/time.h"
++
++namespace mio
++{
++namespace abm
++{
++
++enum class TransportMode : uint32_t
++{
++    Bike = 0,
++    CarDriver,
++    CarPassenger,
++    PublicTransport,
++    Walking,
++    Other,
++    Unknown
++};
++
++enum class ActivityType : uint32_t
++{
++    Workplace = 0,
++    Education,
++    Shopping,
++    Leisure,
++    PrivateMatters,
++    OtherActivity,
++    Home,
++    UnknownActivity
++};
++
++} // namespace abm
++} // namespace mio
++
++#endif //ABM_MOVEMENT_DATA_H
+diff --git a/cpp/models/abm/person.cpp b/cpp/models/abm/person.cpp
+index 51ecc3a5e8..dd493adfc1 100755
+--- a/cpp/models/abm/person.cpp
++++ b/cpp/models/abm/person.cpp
+@@ -43,6 +43,7 @@ Person::Person(mio::RandomNumberGenerator& rng, Location& location, AgeGroup age
+     , m_mask_compliance((uint32_t)LocationType::Count, 0.)
+     , m_person_id(person_id)
+     , m_cells{0}
++    , m_last_transport_mode(TransportMode::Unknown)
+ {
+     m_random_workgroup        = UniformDistribution<double>::get_instance()(rng);
+     m_random_schoolgroup      = UniformDistribution<double>::get_instance()(rng);
+@@ -66,14 +67,15 @@ void Person::interact(RandomNumberGenerator& rng, TimePoint t, TimeSpan dt, cons
+     m_time_at_location += dt;
+ }
+ 
+-void Person::migrate_to(Location& loc_new, const std::vector<uint32_t>& cells)
++void Person::migrate_to(Location& loc_new, mio::abm::TransportMode transport_mode, const std::vector<uint32_t>& cells)
+ {
+     if (*m_location != loc_new) {
+         m_location->remove_person(*this);
+         m_location = &loc_new;
+         m_cells    = cells;
+         loc_new.add_person(*this, cells);
+-        m_time_at_location = TimeSpan(0);
++        m_time_at_location    = TimeSpan(0);
++        m_last_transport_mode = transport_mode;
+     }
+ }
+ 
+diff --git a/cpp/models/abm/person.h b/cpp/models/abm/person.h
+index 8ca7faa323..7624f1a58d 100755
+--- a/cpp/models/abm/person.h
++++ b/cpp/models/abm/person.h
+@@ -30,6 +30,7 @@
+ #include "memilio/epidemiology/age_group.h"
+ #include "memilio/utils/random_number_generator.h"
+ #include "memilio/utils/memory.h"
++#include "abm/movement_data.h"
+ #include <functional>
+ 
+ namespace mio
+@@ -155,10 +156,22 @@ class Person
+ 
+     /** 
+      * @brief Migrate to a different Location.
+-     * @param[in, out] loc_new The new Location of the Person.
++     * @param[in] loc_new The new Location of the Person.
+      * @param[in] cells_new The Cell%s that the Person visits at the new Location.
+      * */
+-    void migrate_to(Location& loc_new, const std::vector<uint32_t>& cells_new = {0});
++    void migrate_to(Location& loc_new, const std::vector<uint32_t>& cells_new = {0})
++    {
++        migrate_to(loc_new, TransportMode::Unknown, cells_new);
++    }
++
++    /** 
++     * @brief Migrate to a different Location.
++     * @param[in] loc_new The new Location of the Person.
++     * @param[in] transport_mode The TransportMode the Person used to get to the new Location.
++     * @param[in] cells_new The Cell%s that the Person visits at the new Location.
++     * */
++    void migrate_to(Location& loc_new, mio::abm::TransportMode transport_mode,
++                    const std::vector<uint32_t>& cells = {0});
+ 
+     /**
+      * @brief Get the latest #Infection of the Person.
+@@ -441,6 +454,15 @@ class Person
+         m_vaccinations.push_back(Vaccination(v, t));
+     }
+ 
++    /**
++     * @brief Get the transport mode the Person used to get to its current Location.
++     * @return TransportMode the Person used to get to its current Location.
++    */
++    mio::abm::TransportMode get_last_transport_mode() const
++    {
++        return m_last_transport_mode;
++    }
++
+     /**
+     * Get this persons RandomNumberGenerator counter.
+     * @see mio::abm::Person::RandomNumberGenerator.
+@@ -506,6 +528,7 @@ class Person
+     std::vector<ScalarType> m_mask_compliance; ///< Vector of Mask compliance values for all #LocationType%s.
+     uint32_t m_person_id; ///< Id of the Person.
+     std::vector<uint32_t> m_cells; ///< Vector with all Cell%s the Person visits at its current Location.
++    mio::abm::TransportMode m_last_transport_mode; ///< TransportMode the Person used to get to its current Location.
+     Counter<uint32_t> m_rng_counter{0}; ///< counter for RandomNumberGenerator
+ };
+ 
+diff --git a/cpp/models/abm/simulation.cpp b/cpp/models/abm/simulation.cpp
+index f85974ac35..e706d5b223 100644
+--- a/cpp/models/abm/simulation.cpp
++++ b/cpp/models/abm/simulation.cpp
+@@ -29,7 +29,6 @@ namespace abm
+ 
+ Simulation::Simulation(TimePoint t, World&& world)
+     : m_world(std::move(world))
+-    , m_result(Eigen::Index(InfectionState::Count))
+     , m_t(t)
+     , m_dt(hours(1))
+ {
+@@ -43,17 +42,6 @@ void Simulation::initialize_locations(TimePoint t)
+     }
+ }
+ 
+-void Simulation::advance(TimePoint tmax)
+-{
+-    //log initial system state
+-    initialize_locations(m_t);
+-    store_result_at(m_t);
+-    while (m_t < tmax) {
+-        evolve_world(tmax);
+-        store_result_at(m_t);
+-    }
+-}
+-
+ void Simulation::evolve_world(TimePoint tmax)
+ {
+     auto dt = std::min(m_dt, tmax - m_t);
+@@ -61,29 +49,5 @@ void Simulation::evolve_world(TimePoint tmax)
+     m_t += m_dt;
+ }
+ 
+-void Simulation::store_result_at(TimePoint t)
+-{
+-    m_result.add_time_point(t.days());
+-    m_result.get_last_value().setZero();
+-
+-    //Use a manual parallel reduction to sum up the subpopulations
+-    //The reduction clause of `omp parallel for` doesn't work well for `Eigen::VectorXd`
+-    PRAGMA_OMP(parallel)
+-    {
+-        //thread local sum of subpopulations, computed in parallel
+-        Eigen::VectorXd sum = Eigen::VectorXd::Zero(m_result.get_num_elements());
+-        PRAGMA_OMP(for)
+-        for (auto i = size_t(0); i < m_world.get_locations().size(); ++i) {
+-            auto&& location = m_world.get_locations()[i];
+-            sum += location.get_subpopulations().get_last_value().cast<ScalarType>();
+-        }
+-        //synchronized total sum
+-        PRAGMA_OMP(critical)
+-        {
+-            m_result.get_last_value() += sum;
+-        }
+-    }
+-}
+-
+ } // namespace abm
+ } // namespace mio
+diff --git a/cpp/models/abm/simulation.h b/cpp/models/abm/simulation.h
+index b494d86971..266e4f94fc 100644
+--- a/cpp/models/abm/simulation.h
++++ b/cpp/models/abm/simulation.h
+@@ -37,7 +37,6 @@ namespace abm
+  */
+ class Simulation
+ {
+-    using ResultVector = Eigen::Matrix<int, Eigen::Index(InfectionState::Count), 1>;
+ 
+ public:
+     /**
+@@ -58,40 +57,23 @@ class Simulation
+     {
+     }
+ 
+-    /** 
+-     * @brief Run the Simulation from the current time to tmax.
+-     * @param[in] tmax Time to stop.
+-     */
+-    void advance(TimePoint tmax);
+-
+     /** 
+      * @brief Run the Simulation from the current time to tmax.
+      * @param[in] tmax Time to stop.
+      * @param[in] history History object to log data of the Simulation.
+      */
+-    template <typename History>
+-    void advance(TimePoint tmax, History& history)
++    template <typename... History>
++    void advance(TimePoint tmax, History&... history)
+     {
+         //log initial system state
+         initialize_locations(m_t);
+-        store_result_at(m_t);
+-        history.log(*this);
++        (history.log(*this), ...);
+         while (m_t < tmax) {
+             evolve_world(tmax);
+-            store_result_at(m_t);
+-            history.log(*this);
++            (history.log(*this), ...);
+         }
+     }
+ 
+-    /**
+-     * @brief Get the result of the Simulation.
+-     * Sum over all Location%s of the number of Person%s in an #InfectionState.
+-     */
+-    const TimeSeries<ScalarType>& get_result() const
+-    {
+-        return m_result;
+-    }
+-
+     /**
+      * @brief Get the current time of the Simulation.
+      */
+@@ -118,7 +100,6 @@ class Simulation
+     void evolve_world(TimePoint tmax);
+ 
+     World m_world; ///< The World to simulate.
+-    TimeSeries<ScalarType> m_result; ///< The result of the Simulation.
+     TimePoint m_t; ///< The current TimePoint of the Simulation.
+     TimeSpan m_dt; ///< The length of the time steps.
+ };
+diff --git a/cpp/models/abm/trip_list.h b/cpp/models/abm/trip_list.h
+index d0afc7cc7b..51ce065667 100644
+--- a/cpp/models/abm/trip_list.h
++++ b/cpp/models/abm/trip_list.h
+@@ -45,6 +45,10 @@ struct Trip {
+     LocationId migration_origin; ///< Location where the Person starts the Trip.
+     std::vector<uint32_t> cells; /**< If migration_destination consists of different Cell%s, this gives the index of the
+     Cell%s the Person migrates to.*/
++    TransportMode
++        trip_mode; ///< Mode of transportation. 1:Bike, 2:Car (Driver), 3:Car (Co-Driver)), 4:Public Transport, 5:Walking, 6:Other/Unknown
++    ActivityType
++        activity_type; ///< Type of activity. 1:Workplace, 2:Education, 3:Shopping, 4:Leisure, 5:Private Matters, 6:Other Activity, 7:Home, 8:Unknown Activity
+ 
+     /**
+      * @brief Construct a new Trip.
+@@ -54,18 +58,28 @@ struct Trip {
+      * @param[in] origin Location where the person starts the Trip.
+      * @param[in] input_cells The index of the Cell%s the Person migrates to.
+      */
+-    Trip(uint32_t id, TimePoint time_new, LocationId destination, LocationId origin,
+-         const std::vector<uint32_t>& input_cells = {})
++    Trip(uint32_t id, TimePoint time_new, LocationId destination, LocationId origin, TransportMode mode_of_transport,
++         ActivityType type_of_activity, const std::vector<uint32_t>& input_cells = {})
++        : person_id(id)
++        , time(mio::abm::TimePoint(time_new.time_since_midnight().seconds()))
++        , migration_destination(destination)
++        , migration_origin(origin)
++        , cells(input_cells)
++        , trip_mode(mode_of_transport)
++        , activity_type(type_of_activity)
+     {
+-        person_id             = id;
+-        time                  = mio::abm::TimePoint(time_new.time_since_midnight().seconds());
+-        migration_destination = destination;
+-        migration_origin      = origin;
+-        cells                 = input_cells;
+     }
+ 
+     Trip(uint32_t id, TimePoint time_new, LocationId destination, const std::vector<uint32_t>& input_cells = {})
+-        : Trip(id, time_new, destination, destination, input_cells)
++        : Trip(id, time_new, destination, destination, mio::abm::TransportMode::Unknown,
++               mio::abm::ActivityType::UnknownActivity, input_cells)
++    {
++    }
++
++    Trip(uint32_t id, TimePoint time_new, LocationId destination, LocationId origin,
++         const std::vector<uint32_t>& input_cells = {})
++        : Trip(id, time_new, destination, origin, mio::abm::TransportMode::Unknown,
++               mio::abm::ActivityType::UnknownActivity, input_cells)
+     {
+     }
+ 
+diff --git a/cpp/models/abm/world.cpp b/cpp/models/abm/world.cpp
+index 95cf10d732..058108271f 100755
+--- a/cpp/models/abm/world.cpp
++++ b/cpp/models/abm/world.cpp
+@@ -136,7 +136,7 @@ void World::migration(TimePoint t, TimeSpan dt)
+                 auto& target_location = get_individualized_location(trip.migration_destination);
+                 if (m_testing_strategy.run_strategy(personal_rng, *person, target_location, t)) {
+                     person->apply_mask_intervention(personal_rng, target_location);
+-                    person->migrate_to(target_location);
++                    person->migrate_to(target_location, trip.trip_mode);
+                 }
+             }
+             m_trip_list.increase_index();
+diff --git a/cpp/simulations/abm.cpp b/cpp/simulations/abm.cpp
+index 3026db655a..8e42e9a019 100644
+--- a/cpp/simulations/abm.cpp
++++ b/cpp/simulations/abm.cpp
+@@ -23,6 +23,7 @@
+ #include "memilio/utils/random_number_generator.h"
+ #include "memilio/utils/uncertain_value.h"
+ #include "boost/filesystem.hpp"
++#include "abm/common_abm_loggers.h"
+ 
+ namespace fs = boost::filesystem;
+ 
+@@ -695,10 +696,13 @@ mio::IOResult<void> run(const fs::path& result_dir, size_t num_runs, bool save_s
+     while (run_idx <= num_runs) {
+         // Make a simulation using a copy from the original world
+         auto sim = mio::abm::Simulation(t0, mio::abm::World(world));
++        // Add a time series writer to the simulation
++        mio::History<mio::abm::TimeSeriesWriter, mio::abm::LogInfectionState> historyTimeSeries{
++            Eigen::Index(mio::abm::InfectionState::Count)};
+         // Advance the world to tmax
+         sim.advance(tmax);
+         // Collect the results from the simulation
+-        ensemble_results.push_back(std::vector<mio::TimeSeries<ScalarType>>{sim.get_result()});
++        ensemble_results.push_back(std::vector<mio::TimeSeries<ScalarType>>{std::get<0>(historyTimeSeries.get_log())});
+         // Increase the run index
+         ++run_idx;
+     }
+diff --git a/cpp/simulations/abm_braunschweig.cpp b/cpp/simulations/abm_braunschweig.cpp
+index e4fdcfc445..5ec6ee2134 100644
+--- a/cpp/simulations/abm_braunschweig.cpp
++++ b/cpp/simulations/abm_braunschweig.cpp
+@@ -28,6 +28,7 @@
+ #include "boost/algorithm/string/split.hpp"
+ #include "boost/algorithm/string/classification.hpp"
+ #include "abm/vaccine.h"
++#include "abm/common_abm_loggers.h"
+ 
+ namespace fs = boost::filesystem;
+ 
+@@ -104,6 +105,12 @@ int stringToMinutes(const std::string& input)
+     int y = std::stoi(yStr);
+     return x * 60 + y;
+ }
++
++int longlattoint(const std::string& input)
++{
++    double y = std::stod(input) * 1e+5; //we want the 5 numbers after digit
++    return (int)y;
++}
+ void split_line(std::string string, std::vector<int32_t>* row)
+ {
+     std::vector<std::string> strings;
+@@ -118,6 +125,9 @@ void split_line(std::string string, std::vector<int32_t>* row)
+         if (s.find(":") != std::string::npos) {
+             return stringToMinutes(s);
+         }
++        else if (s.find(".") != std::string::npos) {
++            return longlattoint(s);
++        }
+         else {
+             return std::stoi(s);
+         }
+@@ -288,14 +298,19 @@ void create_world_from_data(mio::abm::World& world, const std::string& filename,
+         if (person_ids.find(person_id) == person_ids.end())
+             break;
+ 
+-        uint32_t home_id            = row[index["huid"]];
+-        uint32_t target_location_id = std::abs(row[index["loc_id_end"]]);
+-        uint32_t activity_end       = row[index["activity_end"]];
++        uint32_t home_id                                 = row[index["huid"]];
++        uint32_t target_location_id                      = std::abs(row[index["loc_id_end"]]);
++        uint32_t activity_end                            = row[index["activity_end"]];
++        mio::abm::GeographicalLocation location_long_lat = {(double)row[index["lon_end"]] / 1e+5,
++                                                            (double)row[index["lat_end"]] / 1e+5};
+         mio::abm::LocationId home;
+         auto it_home = locations.find(home_id);
+         if (it_home == locations.end()) {
+             home = world.add_location(mio::abm::LocationType::Home, 1);
+             locations.insert({home_id, home});
++            mio::abm::GeographicalLocation location_long_lat_home = {(double)row[index["lon_start"]] / 1e+5,
++                                                                     (double)row[index["lat_start"]] / 1e+5};
++            world.get_individualized_location(home).set_geographical_location(location_long_lat_home);
+         }
+         else {
+             home = it_home->second;
+@@ -309,6 +324,7 @@ void create_world_from_data(mio::abm::World& world, const std::string& filename,
+                 get_location_type(activity_end),
+                 1); // Assume one place has one activity, this may be untrue but not important for now(?)
+             locations.insert({target_location_id, location});
++            world.get_individualized_location(location).set_geographical_location(location_long_lat);
+         }
+     }
+     fin.clear();
+@@ -332,6 +348,8 @@ void create_world_from_data(mio::abm::World& world, const std::string& filename,
+         uint32_t target_location_id = std::abs(row[index["loc_id_end"]]);
+         uint32_t start_location_id  = std::abs(row[index["loc_id_start"]]);
+         uint32_t trip_start         = row[index["start_time"]];
++        uint32_t transport_mode     = row[index["travel_mode"]];
++        uint32_t acticity_end       = row[index["activity_end"]];
+ 
+         // Add the trip to the trip list person and location must exist at this point
+         auto target_location = locations.find(target_location_id)->second;
+@@ -362,9 +380,9 @@ void create_world_from_data(mio::abm::World& world, const std::string& filename,
+             start_location = {it_person->second.get_assigned_location_index(mio::abm::LocationType::Home),
+                               mio::abm::LocationType::Home};
+         }
+-        world.get_trip_list().add_trip(mio::abm::Trip(it_person->second.get_person_id(),
+-                                                      mio::abm::TimePoint(0) + mio::abm::minutes(trip_start),
+-                                                      target_location, start_location));
++        world.get_trip_list().add_trip(mio::abm::Trip(
++            it_person->second.get_person_id(), mio::abm::TimePoint(0) + mio::abm::minutes(trip_start), target_location,
++            start_location, mio::abm::TransportMode(transport_mode), mio::abm::ActivityType(acticity_end)));
+     }
+     world.get_trip_list().use_weekday_trips_on_weekend();
+ }
+@@ -888,38 +906,90 @@ mio::abm::Simulation create_sampled_simulation(const std::string& input_file, co
+     auto sim = mio::abm::Simulation(t0, std::move(world));
+     return sim;
+ }
+-struct LogLocationInformation : mio::LogOnce {
+-    using Type = std::vector<std::tuple<uint32_t, mio::abm::GeographicalLocation>>;
+-    static Type log(const mio::abm::Simulation& sim)
+-    {
+-        Type location_information{};
+-        for (auto&& location : sim.get_world().get_locations()) {
+-            location_information.push_back(std::make_tuple(location.get_index(), location.get_geographical_location()));
+-        }
+-        return location_information;
++
++template <typename T>
++void write_log_to_file_person_and_location_data(const T& history)
++{
++    auto logg     = history.get_log();
++    auto loc_id   = std::get<0>(logg)[0];
++    auto agent_id = std::get<1>(logg)[0];
++    // Write lo to a text file.
++    std::ofstream myfile("locations_lookup.txt");
++    myfile << "location_id, location_type, latitude, longitude\n";
++    for (uint32_t loc_id_index = 0; loc_id_index < loc_id.size(); ++loc_id_index) {
++        auto id            = std::get<0>(loc_id[loc_id_index]);
++        auto location_type = (int)std::get<1>(loc_id[loc_id_index]);
++        auto id_longitute  = std::get<2>(loc_id[loc_id_index]).longitude;
++        auto id_latitude   = std::get<2>(loc_id[loc_id_index]).latitude;
++        myfile << id << ", " << location_type << ", " << id_longitute << ", " << id_latitude << "\n";
++    }
++    myfile.close();
++
++    std::ofstream myfile2("agents_lookup.txt");
++    myfile2 << "agent_id, home_id, age\n";
++    for (uint32_t agent_id_index = 0; agent_id_index < agent_id.size(); ++agent_id_index) {
++        auto id      = std::get<0>(agent_id[agent_id_index]);
++        auto home_id = std::get<1>(agent_id[agent_id_index]);
++        auto age     = std::get<2>(agent_id[agent_id_index]);
++        myfile2 << id << ", " << home_id << ", " << age << "\n";
+     }
+-};
+-
+-struct LogPersonInformation : mio::LogOnce {
+-    using Type = std::vector<std::tuple<uint32_t, uint32_t, mio::AgeGroup>>;
+-    static Type log(const mio::abm::Simulation& sim)
+-    {
+-        Type person_information{};
+-        for (auto&& person : sim.get_world().get_persons()) {
+-            person_information.push_back(std::make_tuple(
+-                person.get_person_id(), sim.get_world().find_location(mio::abm::LocationType::Home, person).get_index(),
+-                person.get_age()));
++    myfile2.close();
++}
++
++template <typename T>
++void write_log_to_file_trip_data(const T& history)
++{
++
++    auto movement_data = std::get<0>(history.get_log());
++    std::ofstream myfile3("movement_data.txt");
++    myfile3 << "agent_id, trip_id, start_location, end_location, start_time, end_time, transport_mode, activity, "
++               "infection_state \n";
++    int trips_id = 0;
++    for (uint32_t movement_data_index = 2; movement_data_index < movement_data.size(); ++movement_data_index) {
++        myfile3 << "timestep Nr.: " << movement_data_index - 1 << "\n";
++        for (uint32_t trip_index = 0; trip_index < movement_data[movement_data_index].size(); trip_index++) {
++            auto agent_id = (int)std::get<0>(movement_data[movement_data_index][trip_index]);
++
++            int start_index = movement_data_index - 1;
++            using Type      = std::tuple<uint32_t, uint32_t, mio::abm::TimePoint, mio::abm::TransportMode,
++                                    mio::abm::ActivityType, mio::abm::InfectionState>;
++            while (!std::binary_search(std::begin(movement_data[start_index]), std::end(movement_data[start_index]),
++                                       movement_data[movement_data_index][trip_index],
++                                       [](const Type& v1, const Type& v2) {
++                                           return std::get<0>(v1) < std::get<0>(v2);
++                                       })) {
++                start_index--;
++            }
++            auto start_location_pointer =
++                std::lower_bound(std::begin(movement_data[start_index]), std::end(movement_data[start_index]),
++                                 movement_data[movement_data_index][trip_index], [](const Type& v1, const Type& v2) {
++                                     return std::get<0>(v1) < std::get<0>(v2);
++                                 });
++            int start_location = (int)std::get<1>(*start_location_pointer);
++
++            auto end_location = (int)std::get<1>(movement_data[movement_data_index][trip_index]);
++
++            auto start_time = (int)std::get<2>(movement_data[movement_data_index][trip_index]).seconds();
++            auto end_time   = (int)std::get<2>(movement_data[movement_data_index][trip_index]).seconds();
++
++            auto transport_mode  = (int)std::get<3>(movement_data[movement_data_index][trip_index]);
++            auto activity        = (int)std::get<4>(movement_data[movement_data_index][trip_index]);
++            auto infection_state = (int)std::get<5>(movement_data[movement_data_index][trip_index]);
++            myfile3 << agent_id << ", " << trips_id << ", " << start_location << " , " << end_location << " , "
++                    << start_time << " , " << end_time << " , " << transport_mode << " , " << activity << " , "
++                    << infection_state << "\n";
++            trips_id++;
+         }
+-        return person_information;
+     }
+-};
++    myfile3.close();
++}
+ 
+ mio::IOResult<void> run(const std::string& input_file, const fs::path& result_dir, size_t num_runs,
+                         bool save_single_runs = true)
+ {
+ 
+     auto t0               = mio::abm::TimePoint(0); // Start time per simulation
+-    auto tmax             = mio::abm::TimePoint(0) + mio::abm::days(10); // End time per simulation
++    auto tmax             = mio::abm::TimePoint(0) + mio::abm::days(2); // End time per simulation
+     auto ensemble_results = std::vector<std::vector<mio::TimeSeries<ScalarType>>>{}; // Vector of collected results
+     ensemble_results.reserve(size_t(num_runs));
+     auto run_idx            = size_t(1); // The run index
+@@ -932,16 +1002,21 @@ mio::IOResult<void> run(const std::string& input_file, const fs::path& result_di
+         // Create the sampled simulation with start time t0.
+         auto sim = create_sampled_simulation(input_file, t0, max_num_persons);
+         //output object
+-        mio::History<mio::DataWriterToMemory, LogLocationInformation, LogPersonInformation> history;
++        mio::History<mio::DataWriterToMemory, mio::abm::LogLocationInformation, mio::abm::LogPersonInformation,
++                     mio::abm::LogDataForMovement>
++            historyPersonInf;
++        mio::History<mio::abm::TimeSeriesWriter, mio::abm::LogInfectionState> historyTimeSeries{
++            Eigen::Index(mio::abm::InfectionState::Count)};
++        mio::History<mio::abm::DataWriterToMemoryDelta, mio::abm::LogDataForMovement> historyPersonInfDelta;
+         // Collect the id of location in world.
+         std::vector<int> loc_ids;
+         for (auto& location : sim.get_world().get_locations()) {
+             loc_ids.push_back(location.get_index());
+         }
+         // Advance the world to tmax
+-        sim.advance(tmax, history);
++        sim.advance(tmax, historyPersonInf, historyTimeSeries, historyPersonInfDelta);
+         // TODO: update result of the simulation to be a vector of location result.
+-        auto temp_sim_result = std::vector<mio::TimeSeries<ScalarType>>{sim.get_result()};
++        auto temp_sim_result = std::vector<mio::TimeSeries<ScalarType>>{std::get<0>(historyTimeSeries.get_log())};
+         // Push result of the simulation back to the result vector
+         ensemble_results.push_back(temp_sim_result);
+         // Option to save the current run result to file
+@@ -949,6 +1024,8 @@ mio::IOResult<void> run(const std::string& input_file, const fs::path& result_di
+             auto result_dir_run = result_dir / ("abm_result_run_" + std::to_string(run_idx) + ".h5");
+             BOOST_OUTCOME_TRY(save_result(ensemble_results.back(), loc_ids, 1, result_dir_run.string()));
+         }
++        write_log_to_file_person_and_location_data(historyPersonInf);
++        write_log_to_file_trip_data(historyPersonInfDelta);
+         ++run_idx;
+     }
+     BOOST_OUTCOME_TRY(save_result_result);
+@@ -960,7 +1037,7 @@ int main(int argc, char** argv)
+     mio::set_log_level(mio::LogLevel::warn);
+ 
+     std::string result_dir = ".";
+-    std::string input_file = "C:/Users/korf_sa/Documents/rep/data/mobility/bs_sorted.csv";
++    std::string input_file = "";
+     size_t num_runs;
+     bool save_single_runs = true;
+ 
+diff --git a/cpp/tests/test_abm_person.cpp b/cpp/tests/test_abm_person.cpp
+index 768d076613..fd14098de8 100644
+--- a/cpp/tests/test_abm_person.cpp
++++ b/cpp/tests/test_abm_person.cpp
+@@ -67,21 +67,24 @@ TEST(TestPerson, migrate)
+     ASSERT_EQ(loc1.get_subpopulation(t, mio::abm::InfectionState::Recovered), 1);
+     ASSERT_EQ(home.get_subpopulation(t, mio::abm::InfectionState::Recovered), 0);
+     ASSERT_EQ(loc1.get_cells()[0].m_persons.size(), 1u);
++    ASSERT_EQ(person.get_last_transport_mode(), mio::abm::TransportMode::Unknown);
+ 
+-    person.migrate_to(loc2);
++    person.migrate_to(loc2, mio::abm::TransportMode::Walking);
+ 
+     ASSERT_EQ(person.get_location(), loc2);
+     ASSERT_EQ(loc2.get_subpopulation(t, mio::abm::InfectionState::Recovered), 1);
+     ASSERT_EQ(loc1.get_subpopulation(t, mio::abm::InfectionState::Recovered), 0);
+     ASSERT_EQ(loc1.get_cells()[0].m_persons.size(), 0u);
++    ASSERT_EQ(person.get_last_transport_mode(), mio::abm::TransportMode::Walking);
+ 
+-    person.migrate_to(loc3, {0, 1});
++    person.migrate_to(loc3, mio::abm::TransportMode::Bike, {0, 1});
+ 
+     ASSERT_EQ(loc3.get_cells()[0].m_persons.size(), 1u);
+     ASSERT_EQ(loc3.get_cells()[1].m_persons.size(), 1u);
+     ASSERT_EQ(person.get_cells().size(), 2);
+     ASSERT_EQ(person.get_cells()[0], 0u);
+     ASSERT_EQ(person.get_cells()[1], 1u);
++    ASSERT_EQ(person.get_last_transport_mode(), mio::abm::TransportMode::Bike);
+ }
+ 
+ TEST(TestPerson, setGetAssignedLocation)
+diff --git a/cpp/tests/test_abm_simulation.cpp b/cpp/tests/test_abm_simulation.cpp
+index fa869ce85d..02ba9ef7c0 100644
+--- a/cpp/tests/test_abm_simulation.cpp
++++ b/cpp/tests/test_abm_simulation.cpp
+@@ -18,16 +18,9 @@
+ * limitations under the License.
+ */
+ #include "abm_helpers.h"
++#include "abm/common_abm_loggers.h"
+ #include "memilio/io/history.h"
+ 
+-struct LogTimePoint : mio::LogAlways {
+-    using Type = double;
+-    static Type log(const mio::abm::Simulation& sim)
+-    {
+-        return sim.get_time().hours();
+-    }
+-};
+-
+ TEST(TestSimulation, advance_random)
+ {
+     auto world     = mio::abm::World(NUM_AGE_GROUPS);
+@@ -44,10 +37,14 @@ TEST(TestSimulation, advance_random)
+ 
+     auto sim = mio::abm::Simulation(mio::abm::TimePoint(0), std::move(world));
+ 
+-    sim.advance(mio::abm::TimePoint(0) + mio::abm::hours(50));
+-    ASSERT_EQ(sim.get_result().get_num_time_points(), 51);
+-    ASSERT_THAT(sim.get_result().get_times(), ElementsAreLinspace(0.0, 50.0 / 24.0, 51));
+-    for (auto&& v : sim.get_result()) {
++    mio::History<mio::abm::TimeSeriesWriter, mio::abm::LogInfectionState> historyTimeSeries{
++        Eigen::Index(mio::abm::InfectionState::Count)};
++
++    sim.advance(mio::abm::TimePoint(0) + mio::abm::hours(50), historyTimeSeries);
++    auto log = std::get<0>(historyTimeSeries.get_log());
++    ASSERT_EQ(log.get_num_time_points(), 51);
++    ASSERT_THAT(log.get_times(), ElementsAreLinspace(0.0, 50.0 / 24.0, 51));
++    for (auto&& v : log) {
+         ASSERT_EQ(v.sum(), 4);
+     }
+ }
+@@ -103,16 +100,75 @@ TEST(TestSimulation, getWorldAndTimeConst)
+     EXPECT_EQ(world_test.get_locations().size(), 1);
+ }
+ 
+-TEST(TestSimulation, advanceWithHistory)
++TEST(TestSimulation, advanceWithCommonHistory)
+ {
+-    auto world = mio::abm::World(NUM_AGE_GROUPS);
+-    auto sim   = mio::abm::Simulation(mio::abm::TimePoint(0), std::move(world));
+-    mio::HistoryWithMemoryWriter<LogTimePoint> history;
+-
+-    sim.advance(mio::abm::TimePoint(0) + mio::abm::hours(2), history);
+-    ASSERT_EQ(std::get<0>(history.get_log()).size(), 3);
+-    ASSERT_NEAR(std::get<0>(history.get_log())[0], 0.0, 1e-14);
+-    ASSERT_NEAR(std::get<0>(history.get_log())[1], 1.0, 1e-14);
+-    auto test_get_templ_log = history.get_log<LogTimePoint>();
+-    ASSERT_NEAR(test_get_templ_log[2], 2.0, 1e-14);
++    auto world       = mio::abm::World(NUM_AGE_GROUPS);
++    auto home_id     = world.add_location(mio::abm::LocationType::Home);
++    auto work_id     = world.add_location(mio::abm::LocationType::Work);
++    auto icu_id      = world.add_location(mio::abm::LocationType::ICU);
++    auto hospital_id = world.add_location(mio::abm::LocationType::Hospital);
++    auto school_id   = world.add_location(mio::abm::LocationType::School);
++    auto social_id   = world.add_location(mio::abm::LocationType::SocialEvent);
++    auto basics_id   = world.add_location(mio::abm::LocationType::BasicsShop);
++    auto public_id   = world.add_location(mio::abm::LocationType::PublicTransport);
++
++    auto& person1 = add_test_person(world, home_id, AGE_GROUP_5_TO_14, mio::abm::InfectionState::Exposed);
++    auto& person2 = add_test_person(world, home_id, AGE_GROUP_15_TO_34, mio::abm::InfectionState::Exposed);
++    auto& person3 = add_test_person(world, home_id, AGE_GROUP_35_TO_59, mio::abm::InfectionState::Dead);
++    person1.set_assigned_location(home_id);
++    person2.set_assigned_location(home_id);
++    person3.set_assigned_location(home_id);
++    person1.set_assigned_location(school_id);
++    person2.set_assigned_location(work_id);
++    person2.set_assigned_location(icu_id);
++    person2.set_assigned_location(hospital_id);
++    person1.set_assigned_location(social_id);
++    person2.set_assigned_location(social_id);
++    person3.set_assigned_location(social_id);
++    person1.set_assigned_location(basics_id);
++    person2.set_assigned_location(basics_id);
++    person3.set_assigned_location(basics_id);
++    person2.set_assigned_location(public_id);
++
++    mio::abm::TripList& trip_list = world.get_trip_list();
++
++    mio::abm::Trip trip1(person2.get_person_id(), mio::abm::TimePoint(0) + mio::abm::hours(2), work_id);
++    mio::abm::Trip trip2(person2.get_person_id(), mio::abm::TimePoint(0) + mio::abm::hours(3), icu_id);
++    mio::abm::Trip trip3(person2.get_person_id(), mio::abm::TimePoint(0) + mio::abm::hours(4), hospital_id);
++    mio::abm::Trip trip4(person2.get_person_id(), mio::abm::TimePoint(0) + mio::abm::hours(5), social_id);
++    mio::abm::Trip trip5(person2.get_person_id(), mio::abm::TimePoint(0) + mio::abm::hours(6), basics_id);
++    mio::abm::Trip trip6(person2.get_person_id(), mio::abm::TimePoint(0) + mio::abm::hours(7), public_id);
++    mio::abm::Trip trip7(person2.get_person_id(), mio::abm::TimePoint(0) + mio::abm::hours(8), home_id);
++
++    trip_list.add_trip(trip1);
++    trip_list.add_trip(trip2);
++    trip_list.add_trip(trip3);
++    trip_list.add_trip(trip4);
++    trip_list.add_trip(trip5);
++    trip_list.add_trip(trip6);
++    trip_list.add_trip(trip7);
++
++    mio::History<mio::DataWriterToMemory, mio::abm::LogLocationInformation, mio::abm::LogPersonInformation,
++                 mio::abm::LogDataForMovement>
++        historyPersonInf;
++    mio::History<mio::abm::TimeSeriesWriter, mio::abm::LogInfectionState> historyTimeSeries{
++        Eigen::Index(mio::abm::InfectionState::Count)};
++    mio::History<mio::abm::DataWriterToMemoryDelta, mio::abm::LogDataForMovement> historyPersonInfDelta;
++    auto sim = mio::abm::Simulation(mio::abm::TimePoint(0), std::move(world));
++    sim.advance(mio::abm::TimePoint(0) + mio::abm::hours(24), historyPersonInf, historyTimeSeries,
++                historyPersonInfDelta);
++
++    auto logLocationInfo      = std::get<0>(historyPersonInf.get_log());
++    auto logPersonInfo        = std::get<1>(historyPersonInf.get_log());
++    auto logMovementInfo      = std::get<2>(historyPersonInf.get_log());
++    auto logTimeSeries        = std::get<0>(historyTimeSeries.get_log());
++    auto logMovementInfoDelta = std::get<0>(historyPersonInfDelta.get_log());
++
++    ASSERT_EQ(logLocationInfo[0].size(), 9);
++    ASSERT_EQ(logPersonInfo[0].size(), 3);
++    ASSERT_EQ(logMovementInfo.size(), 25);
++    ASSERT_EQ(logTimeSeries.get_num_time_points(), 25);
++    ASSERT_EQ(logMovementInfoDelta.size(), 26);
++    ASSERT_EQ(logMovementInfoDelta[0].size(), 3);
++    ASSERT_EQ(logMovementInfoDelta[1].size(), 3);
+ }
+diff --git a/cpp/tests/test_abm_world.cpp b/cpp/tests/test_abm_world.cpp
+index 0936d15770..cd58a66eab 100644
+--- a/cpp/tests/test_abm_world.cpp
++++ b/cpp/tests/test_abm_world.cpp
+@@ -324,12 +324,12 @@ TEST(TestWorld, evolveMigration)
+         EXPECT_EQ(home.get_number_persons(), 2);
+ 
+         bool weekend = true;
+-        mio::abm::Trip tripweekend1(
+-            p1.get_person_id(), mio::abm::TimePoint(0) + mio::abm::days(6) + mio::abm::hours(10), event_id, work_id);
+-        mio::abm::Trip tripweekend2(
+-            p2.get_person_id(), mio::abm::TimePoint(0) + mio::abm::days(6) + mio::abm::hours(10), home_id, event_id);
+-        mio::abm::Trip tripweekend3(
+-            p5.get_person_id(), mio::abm::TimePoint(0) + mio::abm::days(6) + mio::abm::hours(10), work_id, event_id);
++        mio::abm::Trip tripweekend1(p1.get_person_id(),
++                                    mio::abm::TimePoint(0) + mio::abm::days(6) + mio::abm::hours(10), event_id);
++        mio::abm::Trip tripweekend2(p2.get_person_id(),
++                                    mio::abm::TimePoint(0) + mio::abm::days(6) + mio::abm::hours(10), home_id);
++        mio::abm::Trip tripweekend3(p5.get_person_id(),
++                                    mio::abm::TimePoint(0) + mio::abm::days(6) + mio::abm::hours(10), work_id);
+         data.add_trip(tripweekend1, weekend);
+         data.add_trip(tripweekend2, weekend);
+         data.add_trip(tripweekend3, weekend);
+diff --git a/cpp/tests/test_graph_simulation.cpp b/cpp/tests/test_graph_simulation.cpp
+index a08d7aac36..3d84b50e8c 100644
+--- a/cpp/tests/test_graph_simulation.cpp
++++ b/cpp/tests/test_graph_simulation.cpp
+@@ -309,10 +309,10 @@ namespace
+ 
+ struct MoveOnly {
+     MoveOnly();
+-    MoveOnly(const MoveOnly&) = delete;
++    MoveOnly(const MoveOnly&)            = delete;
+     MoveOnly& operator=(const MoveOnly&) = delete;
+     MoveOnly(MoveOnly&&)                 = default;
+-    MoveOnly& operator=(MoveOnly&&) = default;
++    MoveOnly& operator=(MoveOnly&&)      = default;
+ };
+ using MoveOnlyGraph    = mio::Graph<MoveOnly, MoveOnly>;
+ using MoveOnlyGraphSim = mio::GraphSimulation<MoveOnlyGraph>;
+diff --git a/cpp/tests/test_history.cpp b/cpp/tests/test_history.cpp
+index f8494ea530..555c9fc3d7 100644
+--- a/cpp/tests/test_history.cpp
++++ b/cpp/tests/test_history.cpp
+@@ -5,8 +5,9 @@
+ class example
+ {
+ public:
+-    int a = 1;
+-    int b = 2;
++    int a            = 1;
++    int b            = 2;
++    int current_time = 0;
+ };
+ 
+ struct LogPair : mio::LogAlways {
+@@ -16,7 +17,7 @@ struct LogPair : mio::LogAlways {
+         return {ex.a, ex.b};
+     }
+ };
+-struct LogAOnce : mio::LogOnce {
++struct LogAOnce : mio::LogOnceStart {
+     using Type = int;
+     static Type log(const example& ex)
+     {
+@@ -24,6 +25,18 @@ struct LogAOnce : mio::LogOnce {
+     }
+ };
+ 
++struct LogStepIf : mio::LogIf<example> {
++    using Type = int;
++    static bool log(const example& ex)
++    {
++        return ex.current_time;
++    }
++    static bool should_log(const example& ex)
++    {
++        return ex.current_time == 0;
++    }
++};
++
+ template <class... Loggers>
+ struct Dummy {
+     template <class T>
+@@ -36,9 +49,10 @@ struct Dummy {
+ TEST(HistoryObject, log)
+ {
+     example ex;
+-    mio::HistoryWithMemoryWriter<LogPair, LogAOnce> history;
++    mio::HistoryWithMemoryWriter<LogPair, LogAOnce, LogStepIf> history;
+     int n_runs = 2;
+     for (int i = 0; i < n_runs; i++) {
++        ex.current_time = i;
+         history.log(ex);
+     }
+     auto data = history.get_log();
+@@ -47,4 +61,5 @@ TEST(HistoryObject, log)
+     ASSERT_EQ(std::get<0>(data)[0], std::get<0>(data)[1]);
+     ASSERT_EQ(std::get<0>(data)[0], std::make_pair(ex.a, ex.b));
+     ASSERT_EQ(std::get<1>(data)[0], ex.a);
++    ASSERT_EQ(std::get<2>(data)[0], 0);
+ }
+diff --git a/pycode/memilio-simulation/memilio/simulation/abm.cpp b/pycode/memilio-simulation/memilio/simulation/abm.cpp
+index 38c759f553..a1d31f6c9a 100644
+--- a/pycode/memilio-simulation/memilio/simulation/abm.cpp
++++ b/pycode/memilio-simulation/memilio/simulation/abm.cpp
+@@ -218,7 +218,6 @@ PYBIND11_MODULE(_simulation_abm, m)
+         .def("advance",
+              static_cast<void (mio::abm::Simulation::*)(mio::abm::TimePoint)>(&mio::abm::Simulation::advance),
+              py::arg("tmax"))
+-        .def_property_readonly("result", &mio::abm::Simulation::get_result)
+         .def_property_readonly("world", py::overload_cast<>(&mio::abm::Simulation::get_world));
+ }
+ 
+diff --git a/pycode/memilio-simulation/memilio/simulation_test/test_abm.py b/pycode/memilio-simulation/memilio/simulation_test/test_abm.py
+index 850fbd2cbc..227b738147 100644
+--- a/pycode/memilio-simulation/memilio/simulation_test/test_abm.py
++++ b/pycode/memilio-simulation/memilio/simulation_test/test_abm.py
+@@ -36,7 +36,6 @@ def test_world(self):
+         world = sim.world
+         self.assertEqual(len(world.persons), 0)
+         self.assertEqual(len(world.locations), 1)
+-        self.assertEqual(len(sim.result), 0)
+ 
+     def test_locations(self):
+         t0 = abm.TimePoint(0)
+@@ -128,7 +127,6 @@ def test_simulation(self):
+         # run
+         t1 = t0 + abm.days(1)
+         sim.advance(t1)
+-        self.assertEqual(sim.result.get_num_time_points(), 25)
+ 
+ 
+ if __name__ == '__main__':

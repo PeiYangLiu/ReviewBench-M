@@ -1,0 +1,38 @@
+{
+  "session_files": [
+    {
+      "content": "[package]\nname = \"sentry-oracle-session\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nsentry-core = { path = \"../../sentry-core\", features = [\"client\", \"profiling\", \"test\"] }\n",
+      "path": "tests/oracle-session/Cargo.toml",
+      "purpose": "Declare the isolated public-API session harness as a temporary workspace member."
+    },
+    {
+      "content": "#[cfg(test)]\nmod tests {\n    use sentry_core::{start_transaction, TransactionContext};\n\n    #[test]\n    fn distributed_trace_header_survives_a_child_span() {\n        let trace_id = \"09e04486820349518ac7b5d2adbf6ba5\";\n        let headers = [(\n            \"SenTrY-TRAce\",\n            \"09e04486820349518ac7b5d2adbf6ba5-9cf635fa5b870b3a-1\",\n        )];\n        let transaction = start_transaction(TransactionContext::continue_from_headers(\n            \"oracle\", \"oracle\", headers,\n        ));\n        let span = transaction.start_child(\"oracle\", \"oracle\");\n        let (name, value) = span.iter_headers().next().unwrap();\n\n        assert_eq!(name, \"sentry-trace\");\n        assert!(value.starts_with(trace_id));\n        assert!(value.ends_with(\"-1\"));\n    }\n}\n",
+      "path": "tests/oracle-session/src/lib.rs",
+      "purpose": "Verify distributed trace propagation through a real transaction and child span without inspecting source or target behavior."
+    },
+    {
+      "path": "tests/oracle-session/Cargo.lock",
+      "purpose": "Pin the complete Rust-1.60-compatible dependency graph used by both source variants.",
+      "source": "session/041/Cargo.lock"
+    },
+    {
+      "path": "tests/oracle-session/Cargo.golden.lock",
+      "purpose": "Pin the Rust-1.60-compatible dependency graph after the source-only golden removes obsolete profiling dependencies.",
+      "source": "session/041/Cargo.golden.lock"
+    }
+  ],
+  "environment_replacements": [
+    {
+      "new": "members = [\n    \"sentry-core\",\n    \"sentry-types\",\n    \"tests/oracle-session\",\n]",
+      "old": "members = [\n    \"sentry\",\n    \"sentry-actix\",\n    \"sentry-anyhow\",\n    \"sentry-backtrace\",\n    \"sentry-contexts\",\n    \"sentry-core\",\n    \"sentry-debug-images\",\n    \"sentry-log\",\n    \"sentry-panic\",\n    \"sentry-slog\",\n    \"sentry-tower\",\n    \"sentry-tracing\",\n    \"sentry-types\",\n]",
+      "path": "Cargo.toml",
+      "reason": "Narrow the temporary workspace to the real production crates under coverage plus the session harness."
+    },
+    {
+      "new": "",
+      "old": "[dev-dependencies]\n# Because we re-export all the public API in `sentry`, we actually run all the\n# doctests using the `sentry` crate. This also takes care of the doctest\n# limitation documented in https://github.com/rust-lang/rust/issues/45599.\nsentry = { path = \"../sentry\", default-features = false, features = [\"test\", \"transport\"] }\nthiserror = \"1.0.15\"\nanyhow = \"1.0.30\"\ntokio = { version = \"1.0\", features = [\"rt\", \"rt-multi-thread\", \"macros\"] }\ncriterion = \"0.3\"\n",
+      "path": "sentry-core/Cargo.toml",
+      "reason": "Exclude unrelated sentry-core dev-only test dependencies; the session harness uses only public production APIs."
+    }
+  ]
+}

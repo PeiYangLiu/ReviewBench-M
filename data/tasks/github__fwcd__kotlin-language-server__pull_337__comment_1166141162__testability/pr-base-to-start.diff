@@ -1,0 +1,526 @@
+diff --git a/gradle/platform/build.gradle.kts b/gradle/platform/build.gradle.kts
+index cda9ba038..acfcb3306 100644
+--- a/gradle/platform/build.gradle.kts
++++ b/gradle/platform/build.gradle.kts
+@@ -39,5 +39,6 @@ dependencies {
+         api("org.jetbrains.kotlin:kotlin-scripting-jvm-host:$kotlinVersion")
+         api("org.jetbrains.kotlin:kotlin-scripting-jvm-host:$kotlinVersion")
+         api("org.openjdk.jmh:jmh-generator-annprocess:1.20")
++        api("org.xerial:sqlite-jdbc:3.41.2.1")
+     }
+ }
+diff --git a/server/build.gradle.kts b/server/build.gradle.kts
+index a8ba130ce..bb1faa1e5 100644
+--- a/server/build.gradle.kts
++++ b/server/build.gradle.kts
+@@ -62,6 +62,7 @@ dependencies {
+     implementation("com.h2database:h2")
+     implementation("com.github.fwcd.ktfmt:ktfmt")
+     implementation("com.beust:jcommander")
++    implementation("org.xerial:sqlite-jdbc")
+ 
+     testImplementation("org.hamcrest:hamcrest-all")
+     testImplementation("junit:junit")
+diff --git a/server/src/main/kotlin/org/javacs/kt/CompilerClassPath.kt b/server/src/main/kotlin/org/javacs/kt/CompilerClassPath.kt
+index 0f1659098..0f22560d9 100644
+--- a/server/src/main/kotlin/org/javacs/kt/CompilerClassPath.kt
++++ b/server/src/main/kotlin/org/javacs/kt/CompilerClassPath.kt
+@@ -4,6 +4,7 @@ import org.javacs.kt.classpath.ClassPathEntry
+ import org.javacs.kt.classpath.defaultClassPathResolver
+ import org.javacs.kt.compiler.Compiler
+ import org.javacs.kt.util.AsyncExecutor
++import org.jetbrains.exposed.sql.Database
+ import java.io.Closeable
+ import java.io.File
+ import java.nio.file.FileSystems
+@@ -20,6 +21,7 @@ class CompilerClassPath(private val config: CompilerConfiguration) : Closeable {
+     private val javaSourcePath = mutableSetOf<Path>()
+     private val buildScriptClassPath = mutableSetOf<Path>()
+     val classPath = mutableSetOf<ClassPathEntry>()
++    var db: Database? = null
+     val outputDirectory: File = Files.createTempDirectory("klsBuildOutput").toFile()
+     val javaHome: String? = System.getProperty("java.home", null)
+ 
+@@ -39,7 +41,7 @@ class CompilerClassPath(private val config: CompilerConfiguration) : Closeable {
+         updateJavaSourcePath: Boolean = true
+     ): Boolean {
+         // TODO: Fetch class path and build script class path concurrently (and asynchronously)
+-        val resolver = defaultClassPathResolver(workspaceRoots)
++        val resolver = defaultClassPathResolver(workspaceRoots, db)
+         var refreshCompiler = updateJavaSourcePath
+ 
+         if (updateClassPath) {
+diff --git a/server/src/main/kotlin/org/javacs/kt/Configuration.kt b/server/src/main/kotlin/org/javacs/kt/Configuration.kt
+index ecf687f76..0ff031a3f 100644
+--- a/server/src/main/kotlin/org/javacs/kt/Configuration.kt
++++ b/server/src/main/kotlin/org/javacs/kt/Configuration.kt
+@@ -1,5 +1,18 @@
+ package org.javacs.kt
+ 
++import com.google.gson.GsonBuilder
++import com.google.gson.JsonDeserializationContext
++import com.google.gson.JsonDeserializer
++import com.google.gson.JsonElement
++import com.google.gson.JsonParseException
++import org.eclipse.lsp4j.InitializeParams
++import org.jetbrains.exposed.sql.Database
++import java.lang.reflect.Type
++import java.nio.file.Files
++import java.nio.file.InvalidPathException
++import java.nio.file.Path
++import java.nio.file.Paths
++
+ public data class SnippetsConfiguration(
+     /** Whether code completion should return VSCode-style snippets. */
+     var enabled: Boolean = true
+@@ -35,6 +48,39 @@ public data class ExternalSourcesConfiguration(
+     var autoConvertToKotlin: Boolean = false
+ )
+ 
++
++fun setupServerDatabase(params: InitializeParams): Database? {
++    val dbName = "kls_database"
++
++    params.initializationOptions?.let { initializationOptions ->
++        val gson = GsonBuilder().registerTypeHierarchyAdapter(Path::class.java, GsonPathConverter()).create()
++        val options = gson.fromJson(initializationOptions as JsonElement, InitializationOptions::class.java)
++
++        options.storagePath?.let { storagePath ->
++            if (Files.isDirectory(storagePath)) {
++                return Database.connect("jdbc:sqlite:${Path.of(storagePath.toString(), dbName)}.db")
++            }
++        }
++    }
++
++    return null
++}
++
++data class InitializationOptions(val storagePath: Path?)
++
++class GsonPathConverter : JsonDeserializer<Path?> {
++
++    @Throws(JsonParseException::class)
++    override fun deserialize(json: JsonElement, type: Type?, context: JsonDeserializationContext?): Path? {
++        return try {
++            Paths.get(json.asString)
++        } catch (ex: InvalidPathException) {
++            LOG.printStackTrace(ex)
++            null
++        }
++    }
++}
++
+ public data class Configuration(
+     val compiler: CompilerConfiguration = CompilerConfiguration(),
+     val completion: CompletionConfiguration = CompletionConfiguration(),
+diff --git a/server/src/main/kotlin/org/javacs/kt/KotlinLanguageServer.kt b/server/src/main/kotlin/org/javacs/kt/KotlinLanguageServer.kt
+index 3da4e6ec6..acd68b5ed 100644
+--- a/server/src/main/kotlin/org/javacs/kt/KotlinLanguageServer.kt
++++ b/server/src/main/kotlin/org/javacs/kt/KotlinLanguageServer.kt
+@@ -8,13 +8,14 @@ import org.eclipse.lsp4j.services.LanguageClientAware
+ import org.eclipse.lsp4j.services.LanguageServer
+ import org.eclipse.lsp4j.services.NotebookDocumentService
+ import org.javacs.kt.command.ALL_COMMANDS
+-import org.javacs.kt.externalsources.*
++import org.javacs.kt.progress.LanguageClientProgress
++import org.javacs.kt.progress.Progress
++import org.javacs.kt.semantictokens.semanticTokensLegend
+ import org.javacs.kt.util.AsyncExecutor
+ import org.javacs.kt.util.TemporaryDirectory
+ import org.javacs.kt.util.parseURI
+-import org.javacs.kt.progress.Progress
+-import org.javacs.kt.progress.LanguageClientProgress
+-import org.javacs.kt.semantictokens.semanticTokensLegend
++import org.javacs.kt.externalsources.*
++import org.javacs.kt.index.SymbolIndex
+ import java.io.Closeable
+ import java.nio.file.Paths
+ import java.util.concurrent.CompletableFuture
+@@ -89,6 +90,11 @@ class KotlinLanguageServer : LanguageServer, LanguageClientAware, Closeable {
+         serverCapabilities.executeCommandProvider = ExecuteCommandOptions(ALL_COMMANDS)
+         serverCapabilities.documentHighlightProvider = Either.forLeft(true)
+ 
++        val db = setupServerDatabase(params)
++
++        sourcePath.index = if (db != null) SymbolIndex(db) else SymbolIndex()
++        classPath.db = db
++
+         val clientCapabilities = params.capabilities
+         config.completion.snippets.enabled = clientCapabilities?.textDocument?.completion?.completionItem?.snippetSupport ?: false
+ 
+diff --git a/server/src/main/kotlin/org/javacs/kt/SourcePath.kt b/server/src/main/kotlin/org/javacs/kt/SourcePath.kt
+index 150696195..f5ebef0d3 100644
+--- a/server/src/main/kotlin/org/javacs/kt/SourcePath.kt
++++ b/server/src/main/kotlin/org/javacs/kt/SourcePath.kt
+@@ -29,7 +29,7 @@ class SourcePath(
+ 
+     private val indexAsync = AsyncExecutor()
+     var indexEnabled: Boolean by indexingConfig::enabled
+-    val index = SymbolIndex()
++    lateinit var index: SymbolIndex
+ 
+     var beforeCompileCallback: () -> Unit = {}
+ 
+diff --git a/server/src/main/kotlin/org/javacs/kt/index/SymbolIndex.kt b/server/src/main/kotlin/org/javacs/kt/index/SymbolIndex.kt
+index 656ee31cd..0648cd95d 100644
+--- a/server/src/main/kotlin/org/javacs/kt/index/SymbolIndex.kt
++++ b/server/src/main/kotlin/org/javacs/kt/index/SymbolIndex.kt
+@@ -80,14 +80,14 @@ class PositionEntity(id: EntityID<Int>) : IntEntity(id) {
+ /**
+  * A global view of all available symbols across all packages.
+  */
+-class SymbolIndex {
+-    private val db = Database.connect("jdbc:h2:mem:symbolindex;DB_CLOSE_DELAY=-1", "org.h2.Driver")
+-
++class SymbolIndex(
++    private val db: Database = Database.connect("jdbc:h2:mem:symbolindex;DB_CLOSE_DELAY=-1", "org.h2.Driver")
++) {
+     var progressFactory: Progress.Factory = Progress.Factory.None
+ 
+     init {
+         transaction(db) {
+-            SchemaUtils.create(Symbols, Locations, Ranges, Positions)
++            SchemaUtils.createMissingTablesAndColumns(Symbols, Locations, Ranges, Positions)
+         }
+     }
+ 
+@@ -99,6 +99,9 @@ class SymbolIndex {
+         progressFactory.create("Indexing").thenApplyAsync { progress ->
+             try {
+                 transaction(db) {
++                    // Remove everything first.
++                    Symbols.deleteAll()
++                    // Add new ones.
+                     addDeclarations(allDescriptors(module, exclusions))
+ 
+                     val finished = System.currentTimeMillis()
+diff --git a/shared/build.gradle.kts b/shared/build.gradle.kts
+index f0f0fe125..7e79a9079 100644
+--- a/shared/build.gradle.kts
++++ b/shared/build.gradle.kts
+@@ -31,6 +31,8 @@ dependencies {
+     implementation(platform("dev.fwcd.kotlin-language-server:platform"))
+ 
+     implementation(kotlin("stdlib"))
++    implementation("org.jetbrains.exposed:exposed-core")
++    implementation("org.jetbrains.exposed:exposed-dao")
+     testImplementation("org.hamcrest:hamcrest-all")
+     testImplementation("junit:junit")
+ }
+diff --git a/shared/src/main/kotlin/org/javacs/kt/classpath/CachedClassPathResolver.kt b/shared/src/main/kotlin/org/javacs/kt/classpath/CachedClassPathResolver.kt
+new file mode 100644
+index 000000000..8eae7dd4b
+--- /dev/null
++++ b/shared/src/main/kotlin/org/javacs/kt/classpath/CachedClassPathResolver.kt
+@@ -0,0 +1,176 @@
++package org.javacs.kt.classpath
++
++import org.javacs.kt.LOG
++import org.jetbrains.exposed.dao.IntEntity
++import org.jetbrains.exposed.dao.IntEntityClass
++import org.jetbrains.exposed.dao.id.EntityID
++import org.jetbrains.exposed.dao.id.IntIdTable
++import org.jetbrains.exposed.sql.Database
++import org.jetbrains.exposed.sql.SchemaUtils
++import org.jetbrains.exposed.sql.deleteAll
++import org.jetbrains.exposed.sql.transactions.transaction
++import java.nio.file.Path
++import java.nio.file.Paths
++
++private const val MAX_PATH_LENGTH = 255
++
++private object ClassPathMetadataCache : IntIdTable() {
++    val includesSources = bool("includessources")
++    val buildFileVersion = long("buidlfileversion").nullable()
++}
++
++private object ClassPathCacheEntry : IntIdTable() {
++    val compiledJar = varchar("compiledjar", length = MAX_PATH_LENGTH)
++    val sourceJar = varchar("sourcejar", length = MAX_PATH_LENGTH).nullable()
++}
++
++private object BuildScriptClassPathCacheEntry : IntIdTable() {
++    val jar = varchar("jar", length = MAX_PATH_LENGTH)
++}
++
++class ClassPathMetadataCacheEntity(id: EntityID<Int>) : IntEntity(id) {
++    companion object : IntEntityClass<ClassPathMetadataCacheEntity>(ClassPathMetadataCache)
++
++    var includesSources by ClassPathMetadataCache.includesSources
++    var buildFileVersion by ClassPathMetadataCache.buildFileVersion
++}
++
++class ClassPathCacheEntryEntity(id: EntityID<Int>) : IntEntity(id) {
++    companion object : IntEntityClass<ClassPathCacheEntryEntity>(ClassPathCacheEntry)
++
++    var compiledJar by ClassPathCacheEntry.compiledJar
++    var sourceJar by ClassPathCacheEntry.sourceJar
++}
++
++class BuildScriptClassPathCacheEntryEntity(id: EntityID<Int>) : IntEntity(id) {
++    companion object : IntEntityClass<BuildScriptClassPathCacheEntryEntity>(BuildScriptClassPathCacheEntry)
++
++    var jar by BuildScriptClassPathCacheEntry.jar
++}
++
++/** A classpath resolver that caches another resolver */
++internal class CachedClassPathResolver(
++    private val wrapped: ClassPathResolver,
++    private val db: Database
++) : ClassPathResolver {
++    override val resolverType: String get() = "Cached + ${wrapped.resolverType}"
++
++    private var cachedClassPathEntries: Set<ClassPathEntry>
++        get() = transaction(db) {
++            ClassPathCacheEntryEntity.all().map {
++                ClassPathEntry(
++                    compiledJar = Paths.get(it.compiledJar),
++                    sourceJar = if (it.sourceJar != null) Paths.get(it.sourceJar) else null
++                )
++            }.toSet()
++        }
++        set(newEntries) = transaction(db) {
++            ClassPathCacheEntry.deleteAll()
++            newEntries.map {
++                ClassPathCacheEntryEntity.new {
++                    compiledJar = it.compiledJar.toString()
++                    sourceJar = it.sourceJar.toString()
++                }
++            }
++        }
++
++    private var cachedBuildScriptClassPathEntries: Set<Path>
++        get() = transaction(db) { BuildScriptClassPathCacheEntryEntity.all().map { Paths.get(it.jar) }.toSet() }
++        set(newEntries) = transaction(db) {
++            BuildScriptClassPathCacheEntry.deleteAll()
++            newEntries.map { BuildScriptClassPathCacheEntryEntity.new { jar = it.toString() } }
++        }
++
++    private var cachedClassPathMetadata
++        get() = transaction(db) {
++            ClassPathMetadataCacheEntity.all().map {
++                ClasspathMetadata(
++                    includesSources = it.includesSources,
++                    buildFileVersion = it.buildFileVersion
++                )
++            }.firstOrNull()
++        }
++        set(newClassPathMetadata) = transaction(db) {
++            ClassPathMetadataCache.deleteAll()
++            val newClassPathMetadataRow = newClassPathMetadata ?: ClasspathMetadata()
++            ClassPathMetadataCacheEntity.new {
++                includesSources = newClassPathMetadataRow.includesSources
++                buildFileVersion = newClassPathMetadataRow.buildFileVersion
++            }
++        }
++
++    init {
++        transaction(db) {
++            SchemaUtils.createMissingTablesAndColumns(
++                ClassPathMetadataCache, ClassPathCacheEntry, BuildScriptClassPathCacheEntry
++            )
++        }
++    }
++
++    override val classpath: Set<ClassPathEntry> get() {
++        cachedClassPathEntries.let { if (!dependenciesChanged()) {
++            LOG.info("Classpath has not changed. Fetching from cache")
++            return it
++        } }
++
++        LOG.info("Cached classpath is outdated or not found. Resolving again")
++
++        val newClasspath = wrapped.classpath
++        updateClasspathCache(newClasspath, false)
++
++        return newClasspath
++    }
++
++    override val buildScriptClasspath: Set<Path> get() {
++        if (!dependenciesChanged()) {
++            LOG.info("Build script classpath has not changed. Fetching from cache")
++            return cachedBuildScriptClassPathEntries
++        }
++
++        LOG.info("Cached build script classpath is outdated or not found. Resolving again")
++
++        val newBuildScriptClasspath = wrapped.buildScriptClasspath
++
++        updateBuildScriptClasspathCache(newBuildScriptClasspath)
++        return newBuildScriptClasspath
++    }
++
++    override val classpathWithSources: Set<ClassPathEntry> get() {
++        cachedClassPathMetadata?.let { if (!dependenciesChanged() && it.includesSources) return cachedClassPathEntries }
++
++        val newClasspath = wrapped.classpathWithSources
++        updateClasspathCache(newClasspath, true)
++
++        return newClasspath
++    }
++
++    override val currentBuildFileVersion: Long get() = wrapped.currentBuildFileVersion
++
++    private fun updateClasspathCache(newClasspathEntries: Set<ClassPathEntry>, includesSources: Boolean) {
++        transaction(db) {
++            cachedClassPathEntries = newClasspathEntries
++            cachedClassPathMetadata = cachedClassPathMetadata?.copy(
++                includesSources = includesSources,
++                buildFileVersion = currentBuildFileVersion
++            ) ?: ClasspathMetadata()
++        }
++    }
++
++    private fun updateBuildScriptClasspathCache(newClasspath: Set<Path>) {
++        transaction(db) {
++            cachedBuildScriptClassPathEntries = newClasspath
++            cachedClassPathMetadata = cachedClassPathMetadata?.copy(
++                buildFileVersion = currentBuildFileVersion
++            ) ?: ClasspathMetadata()
++        }
++    }
++
++    private fun dependenciesChanged(): Boolean {
++        return (cachedClassPathMetadata?.buildFileVersion ?: 0) < wrapped.currentBuildFileVersion
++    }
++}
++
++private data class ClasspathMetadata(
++    val includesSources: Boolean = false,
++    val buildFileVersion: Long? = null
++)
+diff --git a/shared/src/main/kotlin/org/javacs/kt/classpath/ClassPathResolver.kt b/shared/src/main/kotlin/org/javacs/kt/classpath/ClassPathResolver.kt
+index 015f4bfe9..d7641f102 100644
+--- a/shared/src/main/kotlin/org/javacs/kt/classpath/ClassPathResolver.kt
++++ b/shared/src/main/kotlin/org/javacs/kt/classpath/ClassPathResolver.kt
+@@ -2,6 +2,7 @@ package org.javacs.kt.classpath
+ 
+ import org.javacs.kt.LOG
+ import java.nio.file.Path
++import kotlin.math.max
+ 
+ /** A source for creating class paths */
+ interface ClassPathResolver {
+@@ -28,6 +29,16 @@ interface ClassPathResolver {
+ 
+     val classpathWithSources: Set<ClassPathEntry> get() = classpath
+ 
++    /**
++     * This should return the current build file version.
++     * It usually translates to the file's lastModified time.
++     * Resolvers that don't have a build file use the default (i.e., 1).
++     * We use 1, because this will prevent any attempt to cache non cacheable resolvers
++     * (see [CachedClassPathResolver.dependenciesChanged]).
++     */
++    val currentBuildFileVersion: Long
++        get() = 1L
++
+     companion object {
+         /** A default empty classpath implementation */
+         val empty = object : ClassPathResolver {
+@@ -54,7 +65,8 @@ internal class UnionClassPathResolver(val lhs: ClassPathResolver, val rhs: Class
+     override val classpathOrEmpty get() = lhs.classpathOrEmpty + rhs.classpathOrEmpty
+     override val buildScriptClasspath get() = lhs.buildScriptClasspath + rhs.buildScriptClasspath
+     override val buildScriptClasspathOrEmpty get() = lhs.buildScriptClasspathOrEmpty + rhs.buildScriptClasspathOrEmpty
+-    override val classpathWithSources = lhs.classpathWithSources + rhs.classpathWithSources
++    override val classpathWithSources get() = lhs.classpathWithSources + rhs.classpathWithSources
++    override val currentBuildFileVersion: Long get() = max(lhs.currentBuildFileVersion, rhs.currentBuildFileVersion)
+ }
+ 
+ internal class FirstNonEmptyClassPathResolver(val lhs: ClassPathResolver, val rhs: ClassPathResolver) : ClassPathResolver {
+@@ -63,5 +75,8 @@ internal class FirstNonEmptyClassPathResolver(val lhs: ClassPathResolver, val rh
+     override val classpathOrEmpty get() = lhs.classpathOrEmpty.takeIf { it.isNotEmpty() } ?: rhs.classpathOrEmpty
+     override val buildScriptClasspath get() = lhs.buildScriptClasspath.takeIf { it.isNotEmpty() } ?: rhs.buildScriptClasspath
+     override val buildScriptClasspathOrEmpty get() = lhs.buildScriptClasspathOrEmpty.takeIf { it.isNotEmpty() } ?: rhs.buildScriptClasspathOrEmpty
+-    override val classpathWithSources = lhs.classpathWithSources.takeIf { it.isNotEmpty() } ?: rhs.classpathWithSources
++    override val classpathWithSources get() = lhs.classpathWithSources.takeIf {
++        it.isNotEmpty()
++    } ?: rhs.classpathWithSources
++    override val currentBuildFileVersion: Long get() = max(lhs.currentBuildFileVersion, rhs.currentBuildFileVersion)
+ }
+diff --git a/shared/src/main/kotlin/org/javacs/kt/classpath/DefaultClassPathResolver.kt b/shared/src/main/kotlin/org/javacs/kt/classpath/DefaultClassPathResolver.kt
+index b9e2a9af0..fa662dc8c 100644
+--- a/shared/src/main/kotlin/org/javacs/kt/classpath/DefaultClassPathResolver.kt
++++ b/shared/src/main/kotlin/org/javacs/kt/classpath/DefaultClassPathResolver.kt
+@@ -1,16 +1,20 @@
+ package org.javacs.kt.classpath
+ 
+ import org.javacs.kt.LOG
++import org.jetbrains.exposed.sql.Database
+ import java.nio.file.Path
+ import java.nio.file.PathMatcher
+ import java.nio.file.FileSystems
+ 
+-fun defaultClassPathResolver(workspaceRoots: Collection<Path>): ClassPathResolver =
+-    WithStdlibResolver(
++fun defaultClassPathResolver(workspaceRoots: Collection<Path>, db: Database? = null): ClassPathResolver {
++    val childResolver = WithStdlibResolver(
+         ShellClassPathResolver.global(workspaceRoots.firstOrNull())
+-            .or(workspaceRoots.asSequence().flatMap(::workspaceResolvers).joined)
++            .or(workspaceRoots.asSequence().flatMap { workspaceResolvers(it) }.joined)
+     ).or(BackupClassPathResolver)
+ 
++    return if (db != null) CachedClassPathResolver(childResolver, db) else childResolver
++}
++
+ /** Searches the workspace for all files that could provide classpath info. */
+ private fun workspaceResolvers(workspaceRoot: Path): Sequence<ClassPathResolver> {
+     val ignored: List<PathMatcher> = ignoredPathPatterns(workspaceRoot, workspaceRoot.resolve(".gitignore"))
+diff --git a/shared/src/main/kotlin/org/javacs/kt/classpath/GradleClassPathResolver.kt b/shared/src/main/kotlin/org/javacs/kt/classpath/GradleClassPathResolver.kt
+index 60c1b8eed..1e0cbc7b3 100644
+--- a/shared/src/main/kotlin/org/javacs/kt/classpath/GradleClassPathResolver.kt
++++ b/shared/src/main/kotlin/org/javacs/kt/classpath/GradleClassPathResolver.kt
+@@ -12,7 +12,8 @@ import java.nio.file.Paths
+ 
+ internal class GradleClassPathResolver(private val path: Path, private val includeKotlinDSL: Boolean): ClassPathResolver {
+     override val resolverType: String = "Gradle"
+-    private val projectDirectory: Path get() = path.getParent()
++    private val projectDirectory: Path get() = path.parent
++
+     override val classpath: Set<ClassPathEntry> get() {
+         val scripts = listOf("projectClassPathFinder.gradle")
+         val tasks = listOf("kotlinLSPProjectDeps")
+@@ -33,6 +34,8 @@ internal class GradleClassPathResolver(private val path: Path, private val inclu
+         }
+     }
+ 
++    override val currentBuildFileVersion: Long get() = path.toFile().lastModified()
++
+     companion object {
+         /** Create a Gradle resolver if a file is a pom. */
+         fun maybeCreate(file: Path): GradleClassPathResolver? =
+diff --git a/shared/src/main/kotlin/org/javacs/kt/classpath/MavenClassPathResolver.kt b/shared/src/main/kotlin/org/javacs/kt/classpath/MavenClassPathResolver.kt
+index 3ff7f567a..a22392ca7 100644
+--- a/shared/src/main/kotlin/org/javacs/kt/classpath/MavenClassPathResolver.kt
++++ b/shared/src/main/kotlin/org/javacs/kt/classpath/MavenClassPathResolver.kt
+@@ -13,6 +13,7 @@ internal class MavenClassPathResolver private constructor(private val pom: Path)
+     private var artifacts: Set<Artifact>? = null
+ 
+     override val resolverType: String = "Maven"
++
+     override val classpath: Set<ClassPathEntry> get() {
+         val dependenciesOutput = generateMavenDependencyList(pom)
+         val artifacts = readMavenDependencyList(dependenciesOutput)
+@@ -53,6 +54,8 @@ internal class MavenClassPathResolver private constructor(private val pom: Path)
+         }.toSet()
+     }
+ 
++    override val currentBuildFileVersion: Long get() = pom.toFile().lastModified()
++
+     companion object {
+         /** Create a maven resolver if a file is a pom. */
+         fun maybeCreate(file: Path): MavenClassPathResolver? =
+diff --git a/shared/src/main/kotlin/org/javacs/kt/classpath/WithStdlibResolver.kt b/shared/src/main/kotlin/org/javacs/kt/classpath/WithStdlibResolver.kt
+index 9d8321145..2e5afae40 100644
+--- a/shared/src/main/kotlin/org/javacs/kt/classpath/WithStdlibResolver.kt
++++ b/shared/src/main/kotlin/org/javacs/kt/classpath/WithStdlibResolver.kt
+@@ -9,7 +9,8 @@ internal class WithStdlibResolver(private val wrapped: ClassPathResolver) : Clas
+     override val classpathOrEmpty: Set<ClassPathEntry> get() = wrapWithStdlibEntries(wrapped.classpathOrEmpty)
+     override val buildScriptClasspath: Set<Path> get() = wrapWithStdlib(wrapped.buildScriptClasspath)
+     override val buildScriptClasspathOrEmpty: Set<Path> get() = wrapWithStdlib(wrapped.buildScriptClasspathOrEmpty)
+-    override val classpathWithSources: Set<ClassPathEntry> = wrapWithStdlibEntries(wrapped.classpathWithSources)
++    override val classpathWithSources: Set<ClassPathEntry> get() = wrapWithStdlibEntries(wrapped.classpathWithSources)
++    override val currentBuildFileVersion: Long get() = wrapped.currentBuildFileVersion
+ }
+ 
+ private fun wrapWithStdlibEntries(paths: Set<ClassPathEntry>): Set<ClassPathEntry> {

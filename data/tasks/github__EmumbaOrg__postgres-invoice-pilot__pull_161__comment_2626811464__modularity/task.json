@@ -1,0 +1,14 @@
+{
+  "id": "github__EmumbaOrg__postgres-invoice-pilot__pull_161__comment_2626811464__modularity",
+  "repo": "EmumbaOrg/postgres-invoice-pilot",
+  "start_sha": "0544f10ab40a218ac9d1997fbb02a466b3638e53",
+  "locality": {
+    "diff_hunk": "",
+    "line": 1,
+    "path": "src/userportal/src/pages/vendors/stepper/stepper.jsx",
+    "start_line": 1
+  },
+  "category": "modularity",
+  "task_instruction": "We can probably clean this code by Extracting SOW/Invoice upload into reusable hook and splitting steps into seperate components",
+  "inferred_language": "JavaScript"
+}

@@ -1,0 +1,2009 @@
+{
+  "files": {
+    "src/Tests/CrossTargeting.targets": {
+      "authority": "exact-start-git",
+      "git_blob": "5b9c666b01252bbda21d14626629c5ddbc1f22bc",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "cd7257ced63ce92dc22ed78db1224b56512078904f836db812cc56cc8b139c88",
+      "retained_differed": false,
+      "retained_sha256": "cd7257ced63ce92dc22ed78db1224b56512078904f836db812cc56cc8b139c88",
+      "sha256": "cd7257ced63ce92dc22ed78db1224b56512078904f836db812cc56cc8b139c88"
+    },
+    "src/Tests/Directory.Build.props": {
+      "authority": "exact-start-git",
+      "git_blob": "672cf750cf1a843cf0b2ac4ddbb750a3caf96ebb",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "895bc6055908da957f4cba4916b2f8049fecdcb6a5ca1befcd92fa09a78ad2b8",
+      "retained_differed": false,
+      "retained_sha256": "895bc6055908da957f4cba4916b2f8049fecdcb6a5ca1befcd92fa09a78ad2b8",
+      "sha256": "895bc6055908da957f4cba4916b2f8049fecdcb6a5ca1befcd92fa09a78ad2b8"
+    },
+    "src/Tests/Directory.Build.targets": {
+      "authority": "exact-start-git",
+      "git_blob": "8af1301e29e46d8adbd607245a47cceeaa2c1a0b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d690cfdd8d1d67738cc83008990a99dadd98fa7ed64c908face21a60c128afa6",
+      "retained_differed": false,
+      "retained_sha256": "d690cfdd8d1d67738cc83008990a99dadd98fa7ed64c908face21a60c128afa6",
+      "sha256": "d690cfdd8d1d67738cc83008990a99dadd98fa7ed64c908face21a60c128afa6"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema.UnitTests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema.UnitTests.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "20e2783b6d66557ee57dbd646d73e39d063e51fc",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "836ff309cd8cc633b0fa07b4dae5c9c8d7683a49eb56b021787b12ea01339dec",
+      "retained_differed": false,
+      "retained_sha256": "836ff309cd8cc633b0fa07b4dae5c9c8d7683a49eb56b021787b12ea01339dec",
+      "sha256": "836ff309cd8cc633b0fa07b4dae5c9c8d7683a49eb56b021787b12ea01339dec"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema.UnitTests/SchemaGenerationTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "7540213983c359d41acad37cad1b3d3fbfc25838",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "3d3ee56b299b5dc6c25b6a1bfc36e811a66c4b0710814d30880eab0e6d1e25eb",
+      "retained_differed": false,
+      "retained_sha256": "3d3ee56b299b5dc6c25b6a1bfc36e811a66c4b0710814d30880eab0e6d1e25eb",
+      "sha256": "3d3ee56b299b5dc6c25b6a1bfc36e811a66c4b0710814d30880eab0e6d1e25eb"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Microsoft.Diagnostics.Monitoring.ConfigurationSchema.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "2292c37535fed07859f6c49939544a2babd9b1a6",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "3158bd2fa5452d518d614cbd66eb9b5c4c8134c0e0061c7c0e32191d69c6505c",
+      "retained_differed": false,
+      "retained_sha256": "3158bd2fa5452d518d614cbd66eb9b5c4c8134c0e0061c7c0e32191d69c6505c",
+      "sha256": "3158bd2fa5452d518d614cbd66eb9b5c4c8134c0e0061c7c0e32191d69c6505c"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Options/ConsoleFormatterOptions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "2c8d329b9363f7dcc762111ec1251b6362d856bb",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "655a088d5171af82fa0841667b04d0f4c4530a89cdefc600e8e817f2953d5043",
+      "retained_differed": false,
+      "retained_sha256": "655a088d5171af82fa0841667b04d0f4c4530a89cdefc600e8e817f2953d5043",
+      "sha256": "655a088d5171af82fa0841667b04d0f4c4530a89cdefc600e8e817f2953d5043"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Options/ConsoleLoggerFormat.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "3782d2543a756c2734b146df033d66623411b35a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "aea82602e89cb53fa086d5f181549756a4f55e3dec775d97088b16f2841f88ee",
+      "retained_differed": false,
+      "retained_sha256": "aea82602e89cb53fa086d5f181549756a4f55e3dec775d97088b16f2841f88ee",
+      "sha256": "aea82602e89cb53fa086d5f181549756a4f55e3dec775d97088b16f2841f88ee"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Options/ConsoleLoggerOptions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "da961a7c4d061731dcc14b212db2b7cd5dff908c",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "0f4df7c8b4f9d501085bab270f285014bfccc13dd2121d90809e7f066418232b",
+      "retained_differed": false,
+      "retained_sha256": "0f4df7c8b4f9d501085bab270f285014bfccc13dd2121d90809e7f066418232b",
+      "sha256": "0f4df7c8b4f9d501085bab270f285014bfccc13dd2121d90809e7f066418232b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Options/JsonConsoleFormatterOptions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "4cd87c9200822833f478413b0d1122e57058ac3f",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "70279e1f6829cde63be03c8f40aeb9ddd41b62a5e2088ce95f7b8648f93cf2da",
+      "retained_differed": false,
+      "retained_sha256": "70279e1f6829cde63be03c8f40aeb9ddd41b62a5e2088ce95f7b8648f93cf2da",
+      "sha256": "70279e1f6829cde63be03c8f40aeb9ddd41b62a5e2088ce95f7b8648f93cf2da"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Options/LogLevelOptions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "b1524e62ff18678b63eb73a1604fdb8f7c66271e",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "045e675b48fc8df212e56dffe446aa72f622fc2176a88e5cef59e1cbe43a2334",
+      "retained_differed": false,
+      "retained_sha256": "045e675b48fc8df212e56dffe446aa72f622fc2176a88e5cef59e1cbe43a2334",
+      "sha256": "045e675b48fc8df212e56dffe446aa72f622fc2176a88e5cef59e1cbe43a2334"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Options/LoggingOptions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "4289447a7f7f78a83ae54a9983d8b36c71cb1a95",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "9354f196924ae63aecac880ba449e2663c2c41bc4249d5ce59485adad24ca8c9",
+      "retained_differed": false,
+      "retained_sha256": "9354f196924ae63aecac880ba449e2663c2c41bc4249d5ce59485adad24ca8c9",
+      "sha256": "9354f196924ae63aecac880ba449e2663c2c41bc4249d5ce59485adad24ca8c9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Options/RootOptions.Logging.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "0856313ad1f9b6bf5e5f8bba6e830d77e6cfb44f",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "4937a6d45158c0f8d9a87f56c8c3b8a014b272d7ebce98ad75230bcb2f31348f",
+      "retained_differed": false,
+      "retained_sha256": "4937a6d45158c0f8d9a87f56c8c3b8a014b272d7ebce98ad75230bcb2f31348f",
+      "sha256": "4937a6d45158c0f8d9a87f56c8c3b8a014b272d7ebce98ad75230bcb2f31348f"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Options/SimpleConsoleFormatterOptions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "582bbf101c52f97fa363bac57e6ace25cf5ef45d",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "95533a33c26485332551a27500d546dd63b1caa3011fbc3a14202b92f738c437",
+      "retained_differed": false,
+      "retained_sha256": "95533a33c26485332551a27500d546dd63b1caa3011fbc3a14202b92f738c437",
+      "sha256": "95533a33c26485332551a27500d546dd63b1caa3011fbc3a14202b92f738c437"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/Program.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "51f21dd5b2ca85f2e319946660f5c9b02316f07b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "82a4ba56fc884c46e24323d04611679b38a14d3123afb7856c97346b87c459c0",
+      "retained_differed": false,
+      "retained_sha256": "82a4ba56fc884c46e24323d04611679b38a14d3123afb7856c97346b87c459c0",
+      "sha256": "82a4ba56fc884c46e24323d04611679b38a14d3123afb7856c97346b87c459c0"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ConfigurationSchema/SchemaGenerator.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "245cd9dac4818db15db29e6af755a652f6cd02d8",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "a2e9bdbe8239e59f024ee766532c831bce69ee495534c3250e9a21f6f6e3d661",
+      "retained_differed": false,
+      "retained_sha256": "a2e9bdbe8239e59f024ee766532c831bce69ee495534c3250e9a21f6f6e3d661",
+      "sha256": "a2e9bdbe8239e59f024ee766532c831bce69ee495534c3250e9a21f6f6e3d661"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ExecuteActionApp/Microsoft.Diagnostics.Monitoring.ExecuteActionApp.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "74c01a46cdc4770c90162f0704dbc8f462fdcdf5",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "fcb36f11a8c826316eed6b398a767afd1b4a5662bf488d65d9a4190f07ad558b",
+      "retained_differed": false,
+      "retained_sha256": "fcb36f11a8c826316eed6b398a767afd1b4a5662bf488d65d9a4190f07ad558b",
+      "sha256": "fcb36f11a8c826316eed6b398a767afd1b4a5662bf488d65d9a4190f07ad558b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.ExecuteActionApp/Program.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f6cc57aee9834bbf87a35728589ce19fa2bd028a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b85b144c32ec0f8981b0aa6ae7689421628bc2cbba74439928c7bf8c0bccb2cd",
+      "retained_differed": false,
+      "retained_sha256": "b85b144c32ec0f8981b0aa6ae7689421628bc2cbba74439928c7bf8c0bccb2cd",
+      "sha256": "b85b144c32ec0f8981b0aa6ae7689421628bc2cbba74439928c7bf8c0bccb2cd"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen.UnitTests/Microsoft.Diagnostics.Monitoring.OpenApiGen.UnitTests.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "f4281c35488ec667ab876c420b52d69cbc16445b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "6710101833a9d697e01163f05710dc36a498f4fc4f9ed2a5e6d6c83049d4e867",
+      "retained_differed": false,
+      "retained_sha256": "6710101833a9d697e01163f05710dc36a498f4fc4f9ed2a5e6d6c83049d4e867",
+      "sha256": "6710101833a9d697e01163f05710dc36a498f4fc4f9ed2a5e6d6c83049d4e867"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen.UnitTests/OpenApiGeneratorTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "24ca743d2d0a77294db93fb912c993aef24012ca",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "675fbddb97437319933d12311ca30ab339ec2178eddbacbc81063b22404b8b03",
+      "retained_differed": false,
+      "retained_sha256": "675fbddb97437319933d12311ca30ab339ec2178eddbacbc81063b22404b8b03",
+      "sha256": "675fbddb97437319933d12311ca30ab339ec2178eddbacbc81063b22404b8b03"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/BadRequestResponseDocumentFilter.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "cf3059d15e1843214889318b45a10a8796616219",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "48791322a0688dd9f020fecc3889197a2921ef4dc07cc7c67c6f68d5f6204907",
+      "retained_differed": false,
+      "retained_sha256": "48791322a0688dd9f020fecc3889197a2921ef4dc07cc7c67c6f68d5f6204907",
+      "sha256": "48791322a0688dd9f020fecc3889197a2921ef4dc07cc7c67c6f68d5f6204907"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/BadRequestResponseOperationFilter.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "1c410ecf51873a6d4226a0fa7125a51afe596896",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d336e48d166463bb5ac364212e10b19435e6da681bb604ce1c0591a41caaa446",
+      "retained_differed": false,
+      "retained_sha256": "d336e48d166463bb5ac364212e10b19435e6da681bb604ce1c0591a41caaa446",
+      "sha256": "d336e48d166463bb5ac364212e10b19435e6da681bb604ce1c0591a41caaa446"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/Microsoft.Diagnostics.Monitoring.OpenApiGen.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "d8d9c0d25eb697aaa5d301e7208722682b0ba27b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "02db58f858cdf68adddc797ea088930690a2c9abf7eb6e4441c4adba50b4a3ed",
+      "retained_differed": false,
+      "retained_sha256": "02db58f858cdf68adddc797ea088930690a2c9abf7eb6e4441c4adba50b4a3ed",
+      "sha256": "02db58f858cdf68adddc797ea088930690a2c9abf7eb6e4441c4adba50b4a3ed"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/Program.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "6ece8ac544ec8e4117cac19a8864e5bd6dca3044",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "ef4777d8a3ccb586a707d6341b7d74d84c64e725e23c388c41e8eb881e6617f5",
+      "retained_differed": false,
+      "retained_sha256": "ef4777d8a3ccb586a707d6341b7d74d84c64e725e23c388c41e8eb881e6617f5",
+      "sha256": "ef4777d8a3ccb586a707d6341b7d74d84c64e725e23c388c41e8eb881e6617f5"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/RemoveFailureContentTypesOperationFilter.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "c137de5b7cd2d9aa5e63b3c33984340d7520b98a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "7a820c2865054f42701f60169eb8bc37f042f5c33d3151f8c1db6469ffa319c9",
+      "retained_differed": false,
+      "retained_sha256": "7a820c2865054f42701f60169eb8bc37f042f5c33d3151f8c1db6469ffa319c9",
+      "sha256": "7a820c2865054f42701f60169eb8bc37f042f5c33d3151f8c1db6469ffa319c9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/ResponseNames.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "3ca18669d4cc219e569a549889f124a4c351740c",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "6d947c0f763d448d934facc23d01acc3ac1d5108f9a74a2062c09ba35a465093",
+      "retained_differed": false,
+      "retained_sha256": "6d947c0f763d448d934facc23d01acc3ac1d5108f9a74a2062c09ba35a465093",
+      "sha256": "6d947c0f763d448d934facc23d01acc3ac1d5108f9a74a2062c09ba35a465093"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/StatusCodeStrings.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "716d5de32479c5acc96d7cf4481f304457f38744",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "54eb0dcd64fda6753a5543fb970534d9a75ae001fa4482598454f610ff78b4ad",
+      "retained_differed": false,
+      "retained_sha256": "54eb0dcd64fda6753a5543fb970534d9a75ae001fa4482598454f610ff78b4ad",
+      "sha256": "54eb0dcd64fda6753a5543fb970534d9a75ae001fa4482598454f610ff78b4ad"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/TooManyRequestsResponseDocumentFilter.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "0903a0d755fc861c987579a3864275de5b072102",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "7739da9306923c78f6dba9266d0cd23bd1e9fe46c25c857e65918cd160ce401f",
+      "retained_differed": false,
+      "retained_sha256": "7739da9306923c78f6dba9266d0cd23bd1e9fe46c25c857e65918cd160ce401f",
+      "sha256": "7739da9306923c78f6dba9266d0cd23bd1e9fe46c25c857e65918cd160ce401f"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/TooManyRequestsResponseOperationFilter.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "21fd6ed54d5dd34c546de9c652ace6e0c4e4a8e7",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "e9ea75b2a792d75897ef5395f8cd625f46d004afbb9e6cac542724fb939e1944",
+      "retained_differed": false,
+      "retained_sha256": "e9ea75b2a792d75897ef5395f8cd625f46d004afbb9e6cac542724fb939e1944",
+      "sha256": "e9ea75b2a792d75897ef5395f8cd625f46d004afbb9e6cac542724fb939e1944"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/UnauthorizedResponseDocumentFilter.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f63e9cf02b9604052044cfd9d594e39bc2dce804",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "6b1202168b1d3b0bec48b74b6af0ab1829cdb38006fa97a7935b639600116e2b",
+      "retained_differed": false,
+      "retained_sha256": "6b1202168b1d3b0bec48b74b6af0ab1829cdb38006fa97a7935b639600116e2b",
+      "sha256": "6b1202168b1d3b0bec48b74b6af0ab1829cdb38006fa97a7935b639600116e2b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.OpenApiGen/UnauthorizedResponseOperationFilter.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "dcd00071b2d44b8dcc01c857e9521edd85d63a69",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b0006d6d5cf8dba2c01f593c494391669a6d602bffbbfa8fbd868fb5e1d74518",
+      "retained_differed": false,
+      "retained_sha256": "b0006d6d5cf8dba2c01f593c494391669a6d602bffbbfa8fbd868fb5e1d74518",
+      "sha256": "b0006d6d5cf8dba2c01f593c494391669a6d602bffbbfa8fbd868fb5e1d74518"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/AssemblyHelper.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "c279d938f9a28780f9c64ea6fb6309338988d49a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "19a92e0a45203f035ea435a12238047d3170d9c2edbaa240cb0c584084327936",
+      "retained_differed": false,
+      "retained_sha256": "19a92e0a45203f035ea435a12238047d3170d9c2edbaa240cb0c584084327936",
+      "sha256": "19a92e0a45203f035ea435a12238047d3170d9c2edbaa240cb0c584084327936"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/CommonTestTimeouts.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ee180365c7de7e35d31b8bba37fd71cdbdfc678d",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "e74c98a7730d1f503e5f92fc42ac56b5e25daf89c11dce4b095b011dc6b17a23",
+      "retained_differed": false,
+      "retained_sha256": "e74c98a7730d1f503e5f92fc42ac56b5e25daf89c11dce4b095b011dc6b17a23",
+      "sha256": "e74c98a7730d1f503e5f92fc42ac56b5e25daf89c11dce4b095b011dc6b17a23"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/DiagnosticPortHelper.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f23482697fb7b474d79e4c67969f67fd6be1a231",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "749babdf8675e23c084066ef09c2f49bd20d32238b92d5e0d9482918095a6e87",
+      "retained_differed": false,
+      "retained_sha256": "749babdf8675e23c084066ef09c2f49bd20d32238b92d5e0d9482918095a6e87",
+      "sha256": "749babdf8675e23c084066ef09c2f49bd20d32238b92d5e0d9482918095a6e87"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/DictionaryExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "3478fe7ea8c43368f521b6e9ccad74752cc2b72a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "60c9df5db4020371f89f77a3bf579d13cf94f60250f4df880b7d33ea54f4c724",
+      "retained_differed": false,
+      "retained_sha256": "60c9df5db4020371f89f77a3bf579d13cf94f60250f4df880b7d33ea54f4c724",
+      "sha256": "60c9df5db4020371f89f77a3bf579d13cf94f60250f4df880b7d33ea54f4c724"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/DistroInformation.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "61739002f5360d0997e0b5486de41925091a0e34",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "a9dc655d69c535e13a8296758e4789d8f03a636183c6437d57a60f7a3abca95b",
+      "retained_differed": false,
+      "retained_sha256": "a9dc655d69c535e13a8296758e4789d8f03a636183c6437d57a60f7a3abca95b",
+      "sha256": "a9dc655d69c535e13a8296758e4789d8f03a636183c6437d57a60f7a3abca95b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/DotNetFrameworkReference.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "86c2ef6db46d6a7e72b66947c399042ba2f093d3",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "679f40a771d89b0be9cd1a2ddcaa4a09e56e0a81db4601f6c3289d2b513dc302",
+      "retained_differed": false,
+      "retained_sha256": "679f40a771d89b0be9cd1a2ddcaa4a09e56e0a81db4601f6c3289d2b513dc302",
+      "sha256": "679f40a771d89b0be9cd1a2ddcaa4a09e56e0a81db4601f6c3289d2b513dc302"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/DotNetHost.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "5d196ccfd30e35ecfa1821b51985b8ae5cd62f6a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "fcde19beb86cf8093a92da9abfe2f7003f69c9d10f59f0f6648b23a71015ec6b",
+      "retained_differed": false,
+      "retained_sha256": "fcde19beb86cf8093a92da9abfe2f7003f69c9d10f59f0f6648b23a71015ec6b",
+      "sha256": "fcde19beb86cf8093a92da9abfe2f7003f69c9d10f59f0f6648b23a71015ec6b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/DotNetHost.cs.template": {
+      "authority": "exact-start-git",
+      "git_blob": "f50f4adc7f8a47bd7bf6f5c07cd9d86491ded428",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "dca3e108a04f2f64fd8312b41ff5a523be788c8e949e9902faf93d92917a60b7",
+      "retained_differed": false,
+      "retained_sha256": "dca3e108a04f2f64fd8312b41ff5a523be788c8e949e9902faf93d92917a60b7",
+      "sha256": "dca3e108a04f2f64fd8312b41ff5a523be788c8e949e9902faf93d92917a60b7"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/DumpTestUtilities.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "fea8b2e3430af93d91d037f818038d908e050ddc",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "90e9fb191c1d4c01d05bcca6a4e4ba150e6c7ad90b1551b1985a5201c464cb79",
+      "retained_differed": false,
+      "retained_sha256": "90e9fb191c1d4c01d05bcca6a4e4ba150e6c7ad90b1551b1985a5201c464cb79",
+      "sha256": "90e9fb191c1d4c01d05bcca6a4e4ba150e6c7ad90b1551b1985a5201c464cb79"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/EnumerableExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "79e4969f20f0d3a7dcf618e0869866afc7755b72",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "52c06cfe508323ff82203855cb85294700f646d3cea4e609fc1c4e3874438430",
+      "retained_differed": false,
+      "retained_sha256": "52c06cfe508323ff82203855cb85294700f646d3cea4e609fc1c4e3874438430",
+      "sha256": "52c06cfe508323ff82203855cb85294700f646d3cea4e609fc1c4e3874438430"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/EnvironmentInformation.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "1714f57d5186a3988f92a742df90e52a9bc6fae2",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "1d49ba04c83c7e4547c2daa9c4a92b5c052031d265ad06414a16c00f2c54f933",
+      "retained_differed": false,
+      "retained_sha256": "1d49ba04c83c7e4547c2daa9c4a92b5c052031d265ad06414a16c00f2c54f933",
+      "sha256": "1d49ba04c83c7e4547c2daa9c4a92b5c052031d265ad06414a16c00f2c54f933"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/GenerateDotNetHost.targets": {
+      "authority": "exact-start-git",
+      "git_blob": "5e6823afdcadb8cf08e127f92ab19f8d7259d81a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "234ce3db1c4947c8c4f1a6944b0f899ac1209f45297c0f8cafa8f257dc2a3c6b",
+      "retained_differed": false,
+      "retained_sha256": "234ce3db1c4947c8c4f1a6944b0f899ac1209f45297c0f8cafa8f257dc2a3c6b",
+      "sha256": "234ce3db1c4947c8c4f1a6944b0f899ac1209f45297c0f8cafa8f257dc2a3c6b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/JsonSerializerOptionsFactory.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "06374f94f4c78fb0ae751a020a1c1acf5caad76a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "0eff1e432b0bdd13b318283af6a036649793d349033492383805b03598a087bc",
+      "retained_differed": false,
+      "retained_sha256": "0eff1e432b0bdd13b318283af6a036649793d349033492383805b03598a087bc",
+      "sha256": "0eff1e432b0bdd13b318283af6a036649793d349033492383805b03598a087bc"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/LogEntry.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "1428265406f7d816610a12813e7535c8fe52174f",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "c27e06606ec4b4db5b4395c3defd75c64fb8d8f9ebe72e1b4b78f4c3e81d6ba7",
+      "retained_differed": false,
+      "retained_sha256": "c27e06606ec4b4db5b4395c3defd75c64fb8d8f9ebe72e1b4b78f4c3e81d6ba7",
+      "sha256": "c27e06606ec4b4db5b4395c3defd75c64fb8d8f9ebe72e1b4b78f4c3e81d6ba7"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/LogsTestUtilities.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "3773eae1fa7a5287134c5946d31fc1467d6cb81c",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d9d70ebe32b587800331a63f384a36981c085e5ca53125191bd0b2db8222f327",
+      "retained_differed": false,
+      "retained_sha256": "d9d70ebe32b587800331a63f384a36981c085e5ca53125191bd0b2db8222f327",
+      "sha256": "d9d70ebe32b587800331a63f384a36981c085e5ca53125191bd0b2db8222f327"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/Microsoft.Diagnostics.Monitoring.TestCommon.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "c32f8f41870aa0f29351dcbacc537dacf4aa3b85",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "5037477e6866c2d5c514ddcbfb4a5f009b0c91ab3736ea8f9106d2297ae1ca3e",
+      "retained_differed": false,
+      "retained_sha256": "5037477e6866c2d5c514ddcbfb4a5f009b0c91ab3736ea8f9106d2297ae1ca3e",
+      "sha256": "5037477e6866c2d5c514ddcbfb4a5f009b0c91ab3736ea8f9106d2297ae1ca3e"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/NativeLibraryHelper.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "957d15158bb2bf297f94dfc0e713a419798486d1",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "0b0aefb07ea5eee94d6bb3598c2d4c112fb904d3b868ec6f6266dcd05fce87bb",
+      "retained_differed": false,
+      "retained_sha256": "0b0aefb07ea5eee94d6bb3598c2d4c112fb904d3b868ec6f6266dcd05fce87bb",
+      "sha256": "0b0aefb07ea5eee94d6bb3598c2d4c112fb904d3b868ec6f6266dcd05fce87bb"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/PrefixedOutputHelper.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "0c158c65e201e82c9d7f373da43dfee2fbf59b75",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "dc4ddeb188d9eae2c3d600228c12b0dc531361f0d9c7558ea1e59cd2a4abfb55",
+      "retained_differed": false,
+      "retained_sha256": "dc4ddeb188d9eae2c3d600228c12b0dc531361f0d9c7558ea1e59cd2a4abfb55",
+      "sha256": "dc4ddeb188d9eae2c3d600228c12b0dc531361f0d9c7558ea1e59cd2a4abfb55"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/Runners/AppRunner.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "819a2a947da6e8f49a15702a56211dac914170c2",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "f6fb192ae006e66f20bff8c7daabf45013fcb775635d8c90eebb7a8456d1d561",
+      "retained_differed": false,
+      "retained_sha256": "f6fb192ae006e66f20bff8c7daabf45013fcb775635d8c90eebb7a8456d1d561",
+      "sha256": "f6fb192ae006e66f20bff8c7daabf45013fcb775635d8c90eebb7a8456d1d561"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/Runners/AppRunnerExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ff8c82dca74db88b6244aaee8d03832c1daec750",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "df5210dbf9983775f8be512e5515666a6c92bdb67f5463495aadc0b5c43356fe",
+      "retained_differed": false,
+      "retained_sha256": "df5210dbf9983775f8be512e5515666a6c92bdb67f5463495aadc0b5c43356fe",
+      "sha256": "df5210dbf9983775f8be512e5515666a6c92bdb67f5463495aadc0b5c43356fe"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/Runners/ConsoleLogEvent.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ee6d84fc0276baf642f795b5c1cd27275a31daaa",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "a819c33ea10ac896c0815f27a23b5f62c1618bbd8cb4c77235d71fab608f2289",
+      "retained_differed": false,
+      "retained_sha256": "a819c33ea10ac896c0815f27a23b5f62c1618bbd8cb4c77235d71fab608f2289",
+      "sha256": "a819c33ea10ac896c0815f27a23b5f62c1618bbd8cb4c77235d71fab608f2289"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/Runners/DotNetRunner.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "8ab09e9292d738b73aab14ff9981d4469f798849",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b989a9ea6a2b896f7deed861a54180d70ffdcfa07e8af0d1f1f4c70df588c79c",
+      "retained_differed": false,
+      "retained_sha256": "b989a9ea6a2b896f7deed861a54180d70ffdcfa07e8af0d1f1f4c70df588c79c",
+      "sha256": "b989a9ea6a2b896f7deed861a54180d70ffdcfa07e8af0d1f1f4c70df588c79c"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/Runners/LoggingRunnerAdapter.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "6da15a4276d9cef5e580bfcc93ad3471a66fe96f",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "10884f3418b130b6f2382f0e74936da2c8eb110a289fba314e147c33fbc47793",
+      "retained_differed": false,
+      "retained_sha256": "10884f3418b130b6f2382f0e74936da2c8eb110a289fba314e147c33fbc47793",
+      "sha256": "10884f3418b130b6f2382f0e74936da2c8eb110a289fba314e147c33fbc47793"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/StreamExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "aee147d848fe32acdc33335012001c684dce5a78",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "0e9ee60facd7593ddad6811f7b1172a26a282d1f6654e41842e8106c165ba32e",
+      "retained_differed": false,
+      "retained_sha256": "0e9ee60facd7593ddad6811f7b1172a26a282d1f6654e41842e8106c165ba32e",
+      "sha256": "0e9ee60facd7593ddad6811f7b1172a26a282d1f6654e41842e8106c165ba32e"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/TargetFrameworkMoniker.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "a76fb258f11cb3d92c66f6d4f3ae50ce23d5f519",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "e56bb63f61511fe7fddf68938de15aa560ae77c417b8dd9132397ec207ffba93",
+      "retained_differed": false,
+      "retained_sha256": "e56bb63f61511fe7fddf68938de15aa560ae77c417b8dd9132397ec207ffba93",
+      "sha256": "e56bb63f61511fe7fddf68938de15aa560ae77c417b8dd9132397ec207ffba93"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/TargetFrameworkMonikerTraitAttribute.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "3b00ef6264102f40a327c01341a05d24dc1c4569",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "c560ac085965e995d0bf069b1bd0460fca71105b31c8068bc7f5b16be613676f",
+      "retained_differed": false,
+      "retained_sha256": "c560ac085965e995d0bf069b1bd0460fca71105b31c8068bc7f5b16be613676f",
+      "sha256": "c560ac085965e995d0bf069b1bd0460fca71105b31c8068bc7f5b16be613676f"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/TargetFrameworkMonikerTraitDiscoverer.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "e46bbdcbb48131a4b92ae028af9cee6462b43618",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "c17555238853f7e9ebbc5412c8e2c10d6902c1e04b76cdf1306a0ebf26b7eb3c",
+      "retained_differed": false,
+      "retained_sha256": "c17555238853f7e9ebbc5412c8e2c10d6902c1e04b76cdf1306a0ebf26b7eb3c",
+      "sha256": "c17555238853f7e9ebbc5412c8e2c10d6902c1e04b76cdf1306a0ebf26b7eb3c"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/TaskTestExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "8ba0306ef244e68ac23b687c05fa405bc9d38a60",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "0957634c8895fc720f3d6a125095bb53e49b388d6a15b08dba7ab89fbcdd50b9",
+      "retained_differed": false,
+      "retained_sha256": "0957634c8895fc720f3d6a125095bb53e49b388d6a15b08dba7ab89fbcdd50b9",
+      "sha256": "0957634c8895fc720f3d6a125095bb53e49b388d6a15b08dba7ab89fbcdd50b9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/TemporaryDirectory.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "2081b61be3d4c6fc411df8c6dda88e9517208b01",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "665807b3536933b90a5f547299fda9b14145c56a8d345bd34350c8cb84d1cb84",
+      "retained_differed": false,
+      "retained_sha256": "665807b3536933b90a5f547299fda9b14145c56a8d345bd34350c8cb84d1cb84",
+      "sha256": "665807b3536933b90a5f547299fda9b14145c56a8d345bd34350c8cb84d1cb84"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/TestAppLogEventIds.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "9c4786e9fb4a5ffdebd3be092ff7f9db39b2350d",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "7f19947ce734539a0351fcb922fb39072530392910d6eaf607fba34809f775d9",
+      "retained_differed": false,
+      "retained_sha256": "7f19947ce734539a0351fcb922fb39072530392910d6eaf607fba34809f775d9",
+      "sha256": "7f19947ce734539a0351fcb922fb39072530392910d6eaf607fba34809f775d9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.TestCommon/TestAppScenarios.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "36f7556494cfb3fcc47da7b364a5ba38dc7d295f",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "fc1662d681303848b36e19f3f4aa8e1689a72e67537be1f754ca86de88c5d3ca",
+      "retained_differed": false,
+      "retained_sha256": "fc1662d681303848b36e19f3f4aa8e1689a72e67537be1f754ca86de88c5d3ca",
+      "sha256": "fc1662d681303848b36e19f3f4aa8e1689a72e67537be1f754ca86de88c5d3ca"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/AuthenticationTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "c29d05ba2548f3147432374b2946c71121056840",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "dd091ff1d12a2213d766726bfbb9df5a8b544297186fad9af7715038b5e7a99d",
+      "retained_differed": false,
+      "retained_sha256": "dd091ff1d12a2213d766726bfbb9df5a8b544297186fad9af7715038b5e7a99d",
+      "sha256": "dd091ff1d12a2213d766726bfbb9df5a8b544297186fad9af7715038b5e7a99d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/CollectionRuleTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ba0cae77ee5daf43d1e01834464ed32df6a9f348",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d4c378cac87f265431db5ab0aedf0408728765c41a11486278754322b4137cc4",
+      "retained_differed": false,
+      "retained_sha256": "d4c378cac87f265431db5ab0aedf0408728765c41a11486278754322b4137cc4",
+      "sha256": "d4c378cac87f265431db5ab0aedf0408728765c41a11486278754322b4137cc4"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Directory.Build.props": {
+      "authority": "exact-start-git",
+      "git_blob": "e1dd85965f73fee56d6fbeab7a219e64adcafef2",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "40b6b27fae2f1074c198b8e11596fca3f429e40ed4dae6bdd4ce1fdf377455f9",
+      "retained_differed": false,
+      "retained_sha256": "40b6b27fae2f1074c198b8e11596fca3f429e40ed4dae6bdd4ce1fdf377455f9",
+      "sha256": "40b6b27fae2f1074c198b8e11596fca3f429e40ed4dae6bdd4ce1fdf377455f9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/DisposableBox.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "14912954817812c6a8564d0307d295a2b5fa1464",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "df48c9cab46b46f5a1c020d1890c9209293830353f8ca5c011e9a1f91dc7e1d7",
+      "retained_differed": false,
+      "retained_sha256": "df48c9cab46b46f5a1c020d1890c9209293830353f8ca5c011e9a1f91dc7e1d7",
+      "sha256": "df48c9cab46b46f5a1c020d1890c9209293830353f8ca5c011e9a1f91dc7e1d7"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/DumpTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "66100a223ddd2e1ea8922a38cce865fa764eb8ed",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "49719a7766f8f5a368605caecfc9b1acfd50d2093cc5f41a4fc54fc991fd6ad2",
+      "retained_differed": false,
+      "retained_sha256": "49719a7766f8f5a368605caecfc9b1acfd50d2093cc5f41a4fc54fc991fd6ad2",
+      "sha256": "49719a7766f8f5a368605caecfc9b1acfd50d2093cc5f41a4fc54fc991fd6ad2"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/EgressTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "3389b5b7d44b973dcd29f8cc89418d3ef5bdfb2a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "403970a52290b15206032237f73a6d78650fa984f6aa4cfda495f441a2cd4020",
+      "retained_differed": false,
+      "retained_sha256": "403970a52290b15206032237f73a6d78650fa984f6aa4cfda495f441a2cd4020",
+      "sha256": "403970a52290b15206032237f73a6d78650fa984f6aa4cfda495f441a2cd4020"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Fixtures/DefaultCollectionFixture.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ab8abf6e18c580588311cad48527f9be2861d527",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "ca8de912adeb5f416c2d8812e05f4a812428d9154143d4216c461ec1ed6854a8",
+      "retained_differed": false,
+      "retained_sha256": "ca8de912adeb5f416c2d8812e05f4a812428d9154143d4216c461ec1ed6854a8",
+      "sha256": "ca8de912adeb5f416c2d8812e05f4a812428d9154143d4216c461ec1ed6854a8"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Fixtures/ServiceProviderFixture.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "3f5265bd9b4410027389a66b53d03652f182ab32",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "46fe8af8efac1ccc0e1bc3917ddd62675336a456f4591c7fd66ae615ccb1d642",
+      "retained_differed": false,
+      "retained_sha256": "46fe8af8efac1ccc0e1bc3917ddd62675336a456f4591c7fd66ae615ccb1d642",
+      "sha256": "46fe8af8efac1ccc0e1bc3917ddd62675336a456f4591c7fd66ae615ccb1d642"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/GenerateKeyTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "b56efd922c3afb289b5821fd18f9196939e9af45",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "4ab9f218e34a2e72d479abb24e12335e9f0c399d035d10a84b1f1e6116aac1f3",
+      "retained_differed": false,
+      "retained_sha256": "4ab9f218e34a2e72d479abb24e12335e9f0c399d035d10a84b1f1e6116aac1f3",
+      "sha256": "4ab9f218e34a2e72d479abb24e12335e9f0c399d035d10a84b1f1e6116aac1f3"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/HttpApi/ApiClient.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "c60d335b211730a4415c57c22ec8fdbd28b494e9",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "7e4bfd42e8ed976786ef9fea8d89d46df2d51dfb52e53013d3d7bc88fe7cb3c0",
+      "retained_differed": false,
+      "retained_sha256": "7e4bfd42e8ed976786ef9fea8d89d46df2d51dfb52e53013d3d7bc88fe7cb3c0",
+      "sha256": "7e4bfd42e8ed976786ef9fea8d89d46df2d51dfb52e53013d3d7bc88fe7cb3c0"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/HttpApi/ApiClientExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "bd74103f6ffc645d6f2813381a0c18c55d858b57",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "38e1359dd2c8f827a21a0385cd610f90e8d53bbc9db2f74946dbf2d4034c2bec",
+      "retained_differed": false,
+      "retained_sha256": "38e1359dd2c8f827a21a0385cd610f90e8d53bbc9db2f74946dbf2d4034c2bec",
+      "sha256": "38e1359dd2c8f827a21a0385cd610f90e8d53bbc9db2f74946dbf2d4034c2bec"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/HttpApi/ApiStatusCodeException.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "bdb96e75d42cc69f4068cf3cad2fd66c1c175d31",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "985e925dae99baaa50a8e728d92baf63478e785f1b397c82c0b5d4bd9fb5e73e",
+      "retained_differed": false,
+      "retained_sha256": "985e925dae99baaa50a8e728d92baf63478e785f1b397c82c0b5d4bd9fb5e73e",
+      "sha256": "985e925dae99baaa50a8e728d92baf63478e785f1b397c82c0b5d4bd9fb5e73e"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/HttpApi/ContentTypes.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "9400e19d2358585a0cd18cbbba6b7e971dc5e167",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "afc058290f864cb675d392a4c9714a697a6896d9227a219a605242a925a0099a",
+      "retained_differed": false,
+      "retained_sha256": "afc058290f864cb675d392a4c9714a697a6896d9227a219a605242a925a0099a",
+      "sha256": "afc058290f864cb675d392a4c9714a697a6896d9227a219a605242a925a0099a"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/HttpApi/OperationResponse.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "0108dac93d4d11a66c04ec0d1da26be00ae0a41e",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "1f7c9fde368f8391afd6ebf224504f4148630f65c1ffbf979a14a06fa0fe1a22",
+      "retained_differed": false,
+      "retained_sha256": "1f7c9fde368f8391afd6ebf224504f4148630f65c1ffbf979a14a06fa0fe1a22",
+      "sha256": "1f7c9fde368f8391afd6ebf224504f4148630f65c1ffbf979a14a06fa0fe1a22"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/HttpApi/OperationStatusResponse.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "213a21fd3c2a75f593103ddb20ff1ecd5f188100",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "e6996c92d7e11e7f5a77d8faad2c8ea976e3b27c0c7253c0f71e5caf27c09789",
+      "retained_differed": false,
+      "retained_sha256": "e6996c92d7e11e7f5a77d8faad2c8ea976e3b27c0c7253c0f71e5caf27c09789",
+      "sha256": "e6996c92d7e11e7f5a77d8faad2c8ea976e3b27c0c7253c0f71e5caf27c09789"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/HttpApi/ResponseStreamHolder.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ab6a1334947bba84177a35eda51ce79118b7d9ee",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "2b63eb5139f7880560d1aec7f4e2f4cc498f76d743b727667d36389b29553933",
+      "retained_differed": false,
+      "retained_sha256": "2b63eb5139f7880560d1aec7f4e2f4cc498f76d743b727667d36389b29553933",
+      "sha256": "2b63eb5139f7880560d1aec7f4e2f4cc498f76d743b727667d36389b29553933"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/HttpApi/ValidationProblemDetailsException.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "1a5e1d329be689cff29b03051cb17dfc2a2bf577",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "c4c95849f9f696f7b1dfd10107bc61495e9a0ae4b69843e31a4416023f669574",
+      "retained_differed": false,
+      "retained_sha256": "c4c95849f9f696f7b1dfd10107bc61495e9a0ae4b69843e31a4416023f669574",
+      "sha256": "c4c95849f9f696f7b1dfd10107bc61495e9a0ae4b69843e31a4416023f669574"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/InfoTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "2c2fecc0d3f75e476abb29f89f31ba9c1af5d5d6",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "6d1a0a0fffa4b8a928601e0472a081769d3e46a02e3ccc517a9f4ab2ec2e534d",
+      "retained_differed": false,
+      "retained_sha256": "6d1a0a0fffa4b8a928601e0472a081769d3e46a02e3ccc517a9f4ab2ec2e534d",
+      "sha256": "6d1a0a0fffa4b8a928601e0472a081769d3e46a02e3ccc517a9f4ab2ec2e534d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/LiveMetricsTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f339052d8d98449ad7e34e5c305f5e1fef21aa85",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "cb921c69581d210d9482b04178c66edef33574d50d1bc74f6adc285ee836c74d",
+      "retained_differed": false,
+      "retained_sha256": "cb921c69581d210d9482b04178c66edef33574d50d1bc74f6adc285ee836c74d",
+      "sha256": "cb921c69581d210d9482b04178c66edef33574d50d1bc74f6adc285ee836c74d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/LogsTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ced51bb3a31fe7d5b890482900ce5c98d02d8a8a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "9c5c98a890d714bfa8d0bcf727eeb50788a54060a7e111943bc955d249899534",
+      "retained_differed": false,
+      "retained_sha256": "9c5c98a890d714bfa8d0bcf727eeb50788a54060a7e111943bc955d249899534",
+      "sha256": "9c5c98a890d714bfa8d0bcf727eeb50788a54060a7e111943bc955d249899534"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/MetricsTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "2f42a8544df3b841c868bd772879dfbc1790cbd5",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "789372d5e6d5a7f07815558c349ef9aa2b4579e25ba0794d628a95ed9f77f4ba",
+      "retained_differed": false,
+      "retained_sha256": "789372d5e6d5a7f07815558c349ef9aa2b4579e25ba0794d628a95ed9f77f4ba",
+      "sha256": "789372d5e6d5a7f07815558c349ef9aa2b4579e25ba0794d628a95ed9f77f4ba"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "a5f8ce7f747039a4ad988fadd5184975f4df8242",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "3681d628dbf643fed4619607fa01b971458eda02f6ac6913e1532e75463c459c",
+      "retained_differed": false,
+      "retained_sha256": "3681d628dbf643fed4619607fa01b971458eda02f6ac6913e1532e75463c459c",
+      "sha256": "3681d628dbf643fed4619607fa01b971458eda02f6ac6913e1532e75463c459c"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Models/CounterPayload.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "8c5cab983eaf8bee88b2ade1d6ae4f0942fde184",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "6cfc6f9fe6d24ba69aaae1a6b2a96404b6802841ca01e61250c885113eac94ae",
+      "retained_differed": false,
+      "retained_sha256": "6cfc6f9fe6d24ba69aaae1a6b2a96404b6802841ca01e61250c885113eac94ae",
+      "sha256": "6cfc6f9fe6d24ba69aaae1a6b2a96404b6802841ca01e61250c885113eac94ae"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Options/OptionsExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "cbadb86f7d4151fcc73d228a6c300e71f69c6a2c",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "0df1d7371c6f1cb58149f2d2e560327b9ff75f08895faee34acf8c127f6b3a83",
+      "retained_differed": false,
+      "retained_sha256": "0df1d7371c6f1cb58149f2d2e560327b9ff75f08895faee34acf8c127f6b3a83",
+      "sha256": "0df1d7371c6f1cb58149f2d2e560327b9ff75f08895faee34acf8c127f6b3a83"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/ProcessTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "99c45ebe192407802d700df15abaa7a8e5f82701",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "6d9c44bb1ef4cb59211c05c30ae216f5fe16fffa00bf35d1354b79a944fa4187",
+      "retained_differed": false,
+      "retained_sha256": "6d9c44bb1ef4cb59211c05c30ae216f5fe16fffa00bf35d1354b79a944fa4187",
+      "sha256": "6d9c44bb1ef4cb59211c05c30ae216f5fe16fffa00bf35d1354b79a944fa4187"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/RootTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "c9ec51e7259ce719e172a6b89d8737c6eacc6f70",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "9469e3d1e877ca0052ad7cddcc55b2b184394338c67fd65c5d50fb7abf87f4f4",
+      "retained_differed": false,
+      "retained_sha256": "9469e3d1e877ca0052ad7cddcc55b2b184394338c67fd65c5d50fb7abf87f4f4",
+      "sha256": "9469e3d1e877ca0052ad7cddcc55b2b184394338c67fd65c5d50fb7abf87f4f4"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Runners/MonitorCollectRunner.CollectionRule.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "13d762af731455879ad3a05db97e51f173208130",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "ae0c778299682cbf5b02fa96cd35615cd12e858e4ffdd789b736037291a000d1",
+      "retained_differed": false,
+      "retained_sha256": "ae0c778299682cbf5b02fa96cd35615cd12e858e4ffdd789b736037291a000d1",
+      "sha256": "ae0c778299682cbf5b02fa96cd35615cd12e858e4ffdd789b736037291a000d1"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Runners/MonitorCollectRunner.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "60a2a7e57dc437a923e1019469745118691f85cb",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "755e426b72cb2f92c9d6ce8f6b380d9639b9471b7e03359ea375ef6775171b89",
+      "retained_differed": false,
+      "retained_sha256": "755e426b72cb2f92c9d6ce8f6b380d9639b9471b7e03359ea375ef6775171b89",
+      "sha256": "755e426b72cb2f92c9d6ce8f6b380d9639b9471b7e03359ea375ef6775171b89"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Runners/MonitorGenerateKeyRunner.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "86449459eded1cbd9b7d3dc3dc2eb0ef922cba64",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "70fdaf50763dceb2e53f5f4a847913c908bcd141d83f8ac81f242c02fb0ebfc3",
+      "retained_differed": false,
+      "retained_sha256": "70fdaf50763dceb2e53f5f4a847913c908bcd141d83f8ac81f242c02fb0ebfc3",
+      "sha256": "70fdaf50763dceb2e53f5f4a847913c908bcd141d83f8ac81f242c02fb0ebfc3"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Runners/MonitorRunner.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "2060c3a2f711f7fee8f80e35a3bd32bdd355d993",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "075c89dcc89ec96943fc1ed35a8f9ae633cc4c00a7f9cb313759b1e2c7f2993d",
+      "retained_differed": false,
+      "retained_sha256": "075c89dcc89ec96943fc1ed35a8f9ae633cc4c00a7f9cb313759b1e2c7f2993d",
+      "sha256": "075c89dcc89ec96943fc1ed35a8f9ae633cc4c00a7f9cb313759b1e2c7f2993d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Runners/MonitorRunnerExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "8ebdf965eac169b6a456d8351acf09c6f47fa9ff",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "564937aebdec36db7d8b04f6050c916f135481a8e9640e94581d96d90bdae2c9",
+      "retained_differed": false,
+      "retained_sha256": "564937aebdec36db7d8b04f6050c916f135481a8e9640e94581d96d90bdae2c9",
+      "sha256": "564937aebdec36db7d8b04f6050c916f135481a8e9640e94581d96d90bdae2c9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/Runners/ScenarioRunner.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "8eecddcf04595179cb7a61e3e93861fe296efb4c",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "e8cce26f6c25b657f393b0bb07ad36c1ec5f84c86c5bf6e5da49b4e515bfbf06",
+      "retained_differed": false,
+      "retained_sha256": "e8cce26f6c25b657f393b0bb07ad36c1ec5f84c86c5bf6e5da49b4e515bfbf06",
+      "sha256": "e8cce26f6c25b657f393b0bb07ad36c1ec5f84c86c5bf6e5da49b4e515bfbf06"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/TestConditions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f950d65a397f0687bd8e2065ce3ee5c81733630b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "1e81bf446e0ac05d8e57f2804613d7cf26cb6b188b56fc6ca1e1394ce8899bc6",
+      "retained_differed": false,
+      "retained_sha256": "1e81bf446e0ac05d8e57f2804613d7cf26cb6b188b56fc6ca1e1394ce8899bc6",
+      "sha256": "1e81bf446e0ac05d8e57f2804613d7cf26cb6b188b56fc6ca1e1394ce8899bc6"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests/TestTimeouts.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f1652df29357586e6919bad276c89c316f54e6b3",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "38d8c72dd2be3bbff218cc5bd972ef63a216f2c20a30c3c030c504a2be5d34fd",
+      "retained_differed": false,
+      "retained_sha256": "38d8c72dd2be3bbff218cc5bd972ef63a216f2c20a30c3c030c504a2be5d34fd",
+      "sha256": "38d8c72dd2be3bbff218cc5bd972ef63a216f2c20a30c3c030c504a2be5d34fd"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ActionDependencyAnalyzerTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ab3f636bda874b8267e684a6b5c2e2264a562b86",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "fa9645f0faf144ee9a99b53134af7340cd13de198984e52f0bd06159209783b7",
+      "retained_differed": false,
+      "retained_sha256": "fa9645f0faf144ee9a99b53134af7340cd13de198984e52f0bd06159209783b7",
+      "sha256": "fa9645f0faf144ee9a99b53134af7340cd13de198984e52f0bd06159209783b7"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ActionListExecutorTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "143bc2f8914a8be9f5600b0b39a29c51f7ab64d7",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "9882eb197034bbaa50fec329d660058653fcbdf1491459eb3a3c653549567e5f",
+      "retained_differed": false,
+      "retained_sha256": "9882eb197034bbaa50fec329d660058653fcbdf1491459eb3a3c653549567e5f",
+      "sha256": "9882eb197034bbaa50fec329d660058653fcbdf1491459eb3a3c653549567e5f"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ActionTestsConstants.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "b629314d4c2fb6cea6f77c3e0e2a8c256cfbcec1",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "e551628f99b7e5151903211f057d8d42c11e92f90911fdbd5ae7cd688cf10d66",
+      "retained_differed": false,
+      "retained_sha256": "e551628f99b7e5151903211f057d8d42c11e92f90911fdbd5ae7cd688cf10d66",
+      "sha256": "e551628f99b7e5151903211f057d8d42c11e92f90911fdbd5ae7cd688cf10d66"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ActionTestsHelper.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "76cbb55d7a0613e0ba8fade3b0dac47e226f8210",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "65a77557b7eaab92f5ff4db6b656b1c5faa51b62c128837f8243e9f4269a6c60",
+      "retained_differed": false,
+      "retained_sha256": "65a77557b7eaab92f5ff4db6b656b1c5faa51b62c128837f8243e9f4269a6c60",
+      "sha256": "65a77557b7eaab92f5ff4db6b656b1c5faa51b62c128837f8243e9f4269a6c60"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectDumpActionTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "769d5f2800120fb667e03aeb40f16d755b7d0c2c",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "cee6664060f0d88fbd5adafb7185714ab11446a2a4ef6f7ffbac329dc82a9a77",
+      "retained_differed": false,
+      "retained_sha256": "cee6664060f0d88fbd5adafb7185714ab11446a2a4ef6f7ffbac329dc82a9a77",
+      "sha256": "cee6664060f0d88fbd5adafb7185714ab11446a2a4ef6f7ffbac329dc82a9a77"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectGCDumpActionTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "034f8dd43293fbb0b463c65daf944af824465733",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "df92e886145dc0247a54abc20dc45c0d35e11c14444e100ea7fe2e45ac4e4fac",
+      "retained_differed": false,
+      "retained_sha256": "df92e886145dc0247a54abc20dc45c0d35e11c14444e100ea7fe2e45ac4e4fac",
+      "sha256": "df92e886145dc0247a54abc20dc45c0d35e11c14444e100ea7fe2e45ac4e4fac"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectLogsActionTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "2f40e4e70b756d6611a0699a289778a5b8dc7ed7",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "34c8929610eef2345c732e93e4207d66a13d7a468ff26ae2b472563b4f27d44e",
+      "retained_differed": false,
+      "retained_sha256": "34c8929610eef2345c732e93e4207d66a13d7a468ff26ae2b472563b4f27d44e",
+      "sha256": "34c8929610eef2345c732e93e4207d66a13d7a468ff26ae2b472563b4f27d44e"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectTraceActionTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "527e2370f34bc23ec9e4250902c8eb53f4840773",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "1bcba23b2077fafffbb23e6cd1a2a5c2e096bae9c751cb8fda061e2043c1c65e",
+      "retained_differed": false,
+      "retained_sha256": "1bcba23b2077fafffbb23e6cd1a2a5c2e096bae9c751cb8fda061e2043c1c65e",
+      "sha256": "1bcba23b2077fafffbb23e6cd1a2a5c2e096bae9c751cb8fda061e2043c1c65e"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectionRuleDefaultsTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "099429365ecd7505d46bb2bdcfe15d3cc889b13c",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "746594c8ac8d241e0b207a1719fd16e78c2ee1959241fca02fa0259e5a590603",
+      "retained_differed": false,
+      "retained_sha256": "746594c8ac8d241e0b207a1719fd16e78c2ee1959241fca02fa0259e5a590603",
+      "sha256": "746594c8ac8d241e0b207a1719fd16e78c2ee1959241fca02fa0259e5a590603"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectionRuleOptionsTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "7386dcc4cfe646b3cfd8cf3c8feffcd8ff1a7362",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b442093ab8011c5cba67d7138ab983c3c639188f947315bbe40a1e9ea7694184",
+      "retained_differed": false,
+      "retained_sha256": "b442093ab8011c5cba67d7138ab983c3c639188f947315bbe40a1e9ea7694184",
+      "sha256": "b442093ab8011c5cba67d7138ab983c3c639188f947315bbe40a1e9ea7694184"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectionRulePipelineTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "22c11630275d03967f3bf26f628722c66510654b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "cc29ea2a0fcdfba1048bda25c74cc6dd37ef679ca2416561bbb33ca5c6b1705d",
+      "retained_differed": false,
+      "retained_sha256": "cc29ea2a0fcdfba1048bda25c74cc6dd37ef679ca2416561bbb33ca5c6b1705d",
+      "sha256": "cc29ea2a0fcdfba1048bda25c74cc6dd37ef679ca2416561bbb33ca5c6b1705d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectionRules/Actions/ActionsServiceCollectionExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "18ed1695d577e73dfc730ec998f4cfbaecd631fd",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "8aea1492d9e98c413579b3256e8195a16a85cbc25311768e0b274373d4bcf423",
+      "retained_differed": false,
+      "retained_sha256": "8aea1492d9e98c413579b3256e8195a16a85cbc25311768e0b274373d4bcf423",
+      "sha256": "8aea1492d9e98c413579b3256e8195a16a85cbc25311768e0b274373d4bcf423"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectionRules/Actions/CallbackAction.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "590b5797abd4d90228d6d8cc8e6c9073fa500c50",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "64e0a5a896f312f5e49effb800e27c322fc3ec3f3a2af42e4032c6c49a5c0794",
+      "retained_differed": false,
+      "retained_sha256": "64e0a5a896f312f5e49effb800e27c322fc3ec3f3a2af42e4032c6c49a5c0794",
+      "sha256": "64e0a5a896f312f5e49effb800e27c322fc3ec3f3a2af42e4032c6c49a5c0794"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectionRules/Actions/PassThroughAction.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "5abe8a7943d8cb0f32ecdedb9e7ea7a564867971",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "db51445bdbf91ad316e5d0540abf8f6a8173fc6cd10974b34cd4aa3fc3c34c89",
+      "retained_differed": false,
+      "retained_sha256": "db51445bdbf91ad316e5d0540abf8f6a8173fc6cd10974b34cd4aa3fc3c34c89",
+      "sha256": "db51445bdbf91ad316e5d0540abf8f6a8173fc6cd10974b34cd4aa3fc3c34c89"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectionRules/Triggers/ManualTrigger.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f42e7394311df3325d069d4bc2e630b2722983c5",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "c9467d159c0062f943ae6c5e873206f8938c1599b65be1672e60e5aeb9483353",
+      "retained_differed": false,
+      "retained_sha256": "c9467d159c0062f943ae6c5e873206f8938c1599b65be1672e60e5aeb9483353",
+      "sha256": "c9467d159c0062f943ae6c5e873206f8938c1599b65be1672e60e5aeb9483353"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CollectionRules/Triggers/TriggersServiceCollectionExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f25c3c767905239a40aa584312dc9c7607cb268b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "6f29af8990c2b1165cd9e3ba83d0796caf9024bc9ae5b313bf75ff0158e67066",
+      "retained_differed": false,
+      "retained_sha256": "6f29af8990c2b1165cd9e3ba83d0796caf9024bc9ae5b313bf75ff0158e67066",
+      "sha256": "6f29af8990c2b1165cd9e3ba83d0796caf9024bc9ae5b313bf75ff0158e67066"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ConfigurationTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "23efb087d4d5bce3ad1e8d13e8cf2d64d6bd21b9",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "753881a8b0c8763a1e69f3b0f52d2a3613a2c9c94f4eb78ff8d86dfc852ff4ef",
+      "retained_differed": false,
+      "retained_sha256": "753881a8b0c8763a1e69f3b0f52d2a3613a2c9c94f4eb78ff8d86dfc852ff4ef",
+      "sha256": "753881a8b0c8763a1e69f3b0f52d2a3613a2c9c94f4eb78ff8d86dfc852ff4ef"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CollectionRuleDefaults.json": {
+      "authority": "exact-start-git",
+      "git_blob": "f26eeaa310abdc3ad821ac287a7a9752c88fff3a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "3767561cf6fd7d9991e8561fd151fda81fdc3e9fb659a868036a1e49389b19b9",
+      "retained_differed": false,
+      "retained_sha256": "3767561cf6fd7d9991e8561fd151fda81fdc3e9fb659a868036a1e49389b19b9",
+      "sha256": "3767561cf6fd7d9991e8561fd151fda81fdc3e9fb659a868036a1e49389b19b9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CollectionRules.json": {
+      "authority": "exact-start-git",
+      "git_blob": "29518123d064a7799455e88bdb9221622b068e4c",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "173de98a480dfa525351c1fbbbcde245d7bdf586c9373420f359875c5da4daa3",
+      "retained_differed": false,
+      "retained_sha256": "173de98a480dfa525351c1fbbbcde245d7bdf586c9373420f359875c5da4daa3",
+      "sha256": "173de98a480dfa525351c1fbbbcde245d7bdf586c9373420f359875c5da4daa3"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/CustomShortcuts.json": {
+      "authority": "exact-start-git",
+      "git_blob": "bf682e2767ebc42233b7ddc5ce6ec46bae2aeec9",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "7984565151c88b5d018c92f7170d0dcb1abf515580174df18cb9abbd8d21c843",
+      "retained_differed": false,
+      "retained_sha256": "7984565151c88b5d018c92f7170d0dcb1abf515580174df18cb9abbd8d21c843",
+      "sha256": "7984565151c88b5d018c92f7170d0dcb1abf515580174df18cb9abbd8d21c843"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/DiagnosticPort.json": {
+      "authority": "exact-start-git",
+      "git_blob": "a40090ed29e41128530d13e6ba1ffbea3d35ca8b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d021c61be0c80736ad2f3f4a988299db097d4b675c8e4d0c26cc979e94cdd0dc",
+      "retained_differed": false,
+      "retained_sha256": "d021c61be0c80736ad2f3f4a988299db097d4b675c8e4d0c26cc979e94cdd0dc",
+      "sha256": "d021c61be0c80736ad2f3f4a988299db097d4b675c8e4d0c26cc979e94cdd0dc"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsConfigurations/Egress.json": {
+      "authority": "exact-start-git",
+      "git_blob": "9c3d91f0eda4471c1d6ebda2ec57c94e44c2e263",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "aa9213fa570834fb23d68f18eec69267773e217a9ba3afbea4ae0246681f8bb4",
+      "retained_differed": false,
+      "retained_sha256": "aa9213fa570834fb23d68f18eec69267773e217a9ba3afbea4ae0246681f8bb4",
+      "sha256": "aa9213fa570834fb23d68f18eec69267773e217a9ba3afbea4ae0246681f8bb4"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/CustomShortcutsTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "4ceb4ca0541fccb9fb46f1ca8c13bbd644307d13",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "1c0444a9fc99efec465d72af8601b29cdcbb887b4a2992f76fdf14bca7c9bdb9",
+      "retained_differed": false,
+      "retained_sha256": "1c0444a9fc99efec465d72af8601b29cdcbb887b4a2992f76fdf14bca7c9bdb9",
+      "sha256": "1c0444a9fc99efec465d72af8601b29cdcbb887b4a2992f76fdf14bca7c9bdb9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/DiagnosticPortConfigurations/Connect.txt": {
+      "authority": "exact-start-git",
+      "git_blob": "c8045d7a184a9a2b0ac7b3a17f8e023050d54c08",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "6f6693041fd02843eb98b8cd795ca0b53c0e385376705244e1948e18116e01da",
+      "retained_differed": false,
+      "retained_sha256": "6f6693041fd02843eb98b8cd795ca0b53c0e385376705244e1948e18116e01da",
+      "sha256": "6f6693041fd02843eb98b8cd795ca0b53c0e385376705244e1948e18116e01da"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/DiagnosticPortConfigurations/FullListen.txt": {
+      "authority": "exact-start-git",
+      "git_blob": "28c39d71b89a5ecd58cd1a2059b9ee40a3b03080",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "572dc52903e41baf2d5f974af10cb842213d8514be5009dc1cef3bfc50752c04",
+      "retained_differed": false,
+      "retained_sha256": "572dc52903e41baf2d5f974af10cb842213d8514be5009dc1cef3bfc50752c04",
+      "sha256": "572dc52903e41baf2d5f974af10cb842213d8514be5009dc1cef3bfc50752c04"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/DiagnosticPortConfigurations/SimplifiedListen.txt": {
+      "authority": "exact-start-git",
+      "git_blob": "bfe50400768885271f966baf8c3fa16c1ddbb24e",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "251d1b0d8f4b07389a194d340a91eb7bfb2dcf11f10c7e8520e1c7131f1ca82b",
+      "retained_differed": false,
+      "retained_sha256": "251d1b0d8f4b07389a194d340a91eb7bfb2dcf11f10c7e8520e1c7131f1ca82b",
+      "sha256": "251d1b0d8f4b07389a194d340a91eb7bfb2dcf11f10c7e8520e1c7131f1ca82b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/DiagnosticPortTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "9434fca3ae1e15a3e1ae99c5c2493ec0f438d438",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "bc29b4908c8a84969b36b35d22c4a324d2a59fbc17c86898edf8b7ef2d3ce5b9",
+      "retained_differed": false,
+      "retained_sha256": "bc29b4908c8a84969b36b35d22c4a324d2a59fbc17c86898edf8b7ef2d3ce5b9",
+      "sha256": "bc29b4908c8a84969b36b35d22c4a324d2a59fbc17c86898edf8b7ef2d3ce5b9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/DiagnosticPortTestsConstants.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ca4b54856e67c0f53b4b1c0f9b1d41b7be4e6a1d",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "69ec53bea357b5eb3cb1990c9d83213a4d144677de8e77662c02ad849278e330",
+      "retained_differed": false,
+      "retained_sha256": "69ec53bea357b5eb3cb1990c9d83213a4d144677de8e77662c02ad849278e330",
+      "sha256": "69ec53bea357b5eb3cb1990c9d83213a4d144677de8e77662c02ad849278e330"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/EndpointInfoSourceCallback.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "dac8edd17655f7d46adc5a9a8680652283663195",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "82f4a33f7c7462ebf3f796a5a64ced0f59dbe0678e98530a73330036a0ecd63d",
+      "retained_differed": false,
+      "retained_sha256": "82f4a33f7c7462ebf3f796a5a64ced0f59dbe0678e98530a73330036a0ecd63d",
+      "sha256": "82f4a33f7c7462ebf3f796a5a64ced0f59dbe0678e98530a73330036a0ecd63d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/EndpointInfoSourceTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "cacbf42875ac969730f46713a28372e76f579a27",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b1d2677852a17b0a91400e0af08acdd8c13a3ba45e71d34c940f5b58a061b4f3",
+      "retained_differed": false,
+      "retained_sha256": "b1d2677852a17b0a91400e0af08acdd8c13a3ba45e71d34c940f5b58a061b4f3",
+      "sha256": "b1d2677852a17b0a91400e0af08acdd8c13a3ba45e71d34c940f5b58a061b4f3"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/EndpointUtilities.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ddaf5ffafb893242807870d609233b36d5ea6b0d",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d96c6f224b318b90cc038d27d830b5001df71ba1f4b58d5cc54bba2ddbabc41c",
+      "retained_differed": false,
+      "retained_sha256": "d96c6f224b318b90cc038d27d830b5001df71ba1f4b58d5cc54bba2ddbabc41c",
+      "sha256": "d96c6f224b318b90cc038d27d830b5001df71ba1f4b58d5cc54bba2ddbabc41c"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/EnvironmentVariableActionTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "0d652a325db44c75957bbfaad2d33b3bdd8408de",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "31a81034c0076f86085613ca1377f596e3d03f99a096b9e1cb5dc7f8d6f5ea4d",
+      "retained_differed": false,
+      "retained_sha256": "31a81034c0076f86085613ca1377f596e3d03f99a096b9e1cb5dc7f8d6f5ea4d",
+      "sha256": "31a81034c0076f86085613ca1377f596e3d03f99a096b9e1cb5dc7f8d6f5ea4d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExecuteActionTestHelper.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "6f11c3f0385eef76f6669ca658f8d6923127300d",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "360bb6f31cf2a537c6928011639e69813ee05007231ce6f82244831170b3a89c",
+      "retained_differed": false,
+      "retained_sha256": "360bb6f31cf2a537c6928011639e69813ee05007231ce6f82244831170b3a89c",
+      "sha256": "360bb6f31cf2a537c6928011639e69813ee05007231ce6f82244831170b3a89c"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExecuteActionTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "17e056758d7363d99118ed6228f1821e6a80627b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "27a578400070036fa3d04cabacd0da58d5d7fd60b03acae529bab37584d301b9",
+      "retained_differed": false,
+      "retained_sha256": "27a578400070036fa3d04cabacd0da58d5d7fd60b03acae529bab37584d301b9",
+      "sha256": "27a578400070036fa3d04cabacd0da58d5d7fd60b03acae529bab37584d301b9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/AuthenticationFull.json": {
+      "authority": "exact-start-git",
+      "git_blob": "ca218b78fafddcdcc4e0a8272542249c0bc32153",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "6999bd818b61709e5fa21b60263d5be071a2021f95d4e272582b4d48682cb366",
+      "retained_differed": false,
+      "retained_sha256": "6999bd818b61709e5fa21b60263d5be071a2021f95d4e272582b4d48682cb366",
+      "sha256": "6999bd818b61709e5fa21b60263d5be071a2021f95d4e272582b4d48682cb366"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/AuthenticationRedacted.json": {
+      "authority": "exact-start-git",
+      "git_blob": "cfb171cbe436a012c0a71126ae59592b19708d74",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "4907ad2b47d178792f21a9ffd88dadfb3d6eb7e65d9a5d864631133ce9d51843",
+      "retained_differed": false,
+      "retained_sha256": "4907ad2b47d178792f21a9ffd88dadfb3d6eb7e65d9a5d864631133ce9d51843",
+      "sha256": "4907ad2b47d178792f21a9ffd88dadfb3d6eb7e65d9a5d864631133ce9d51843"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CollectionRuleDefaults.json": {
+      "authority": "exact-start-git",
+      "git_blob": "f31cad495b33207e8b873093bbfaa7d69fdd314b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "34a705ae574ed999bfe9bce4be4868aafcd0d32ae26e3c0aaac28c8c772788ad",
+      "retained_differed": false,
+      "retained_sha256": "34a705ae574ed999bfe9bce4be4868aafcd0d32ae26e3c0aaac28c8c772788ad",
+      "sha256": "34a705ae574ed999bfe9bce4be4868aafcd0d32ae26e3c0aaac28c8c772788ad"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CollectionRules.json": {
+      "authority": "exact-start-git",
+      "git_blob": "7f686dfe65e126d52a94bae31655e74383bf3bdc",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "1cc49744b35fa4c921b63246883859d0c2b7ad8a00036add4c59ece57bb1b9c2",
+      "retained_differed": false,
+      "retained_sha256": "1cc49744b35fa4c921b63246883859d0c2b7ad8a00036add4c59ece57bb1b9c2",
+      "sha256": "1cc49744b35fa4c921b63246883859d0c2b7ad8a00036add4c59ece57bb1b9c2"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/CustomShortcuts.json": {
+      "authority": "exact-start-git",
+      "git_blob": "057d816c938096b920d7a97c62e93f7598619b5d",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "40b6b449440462d582899d21ca863bbf28fcfc64329bd32c4a27779b3d3e968e",
+      "retained_differed": false,
+      "retained_sha256": "40b6b449440462d582899d21ca863bbf28fcfc64329bd32c4a27779b3d3e968e",
+      "sha256": "40b6b449440462d582899d21ca863bbf28fcfc64329bd32c4a27779b3d3e968e"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/DefaultProcess.json": {
+      "authority": "exact-start-git",
+      "git_blob": "6291c1ce8c90d2ef0381af8b55e6bcfbbdd3dad9",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "8e4993a488812273da1eb8d08b97420057ad0f20377b6a9abcd1ddd7e726c80f",
+      "retained_differed": false,
+      "retained_sha256": "8e4993a488812273da1eb8d08b97420057ad0f20377b6a9abcd1ddd7e726c80f",
+      "sha256": "8e4993a488812273da1eb8d08b97420057ad0f20377b6a9abcd1ddd7e726c80f"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/DiagnosticPort.json": {
+      "authority": "exact-start-git",
+      "git_blob": "6cbc0214b56dc518eb50f1ca34ef6de363edbf36",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "53cafdad6834e07d243931eddd91d42946a7826bdbf3f3b25a03b4f84a2458b5",
+      "retained_differed": false,
+      "retained_sha256": "53cafdad6834e07d243931eddd91d42946a7826bdbf3f3b25a03b4f84a2458b5",
+      "sha256": "53cafdad6834e07d243931eddd91d42946a7826bdbf3f3b25a03b4f84a2458b5"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/EgressFull.json": {
+      "authority": "exact-start-git",
+      "git_blob": "77d9cb5e422f0274c6f0a32f27987a64f1507b13",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "bea4bec2809d014fb35a29a2f2ecc87dc06a12861cc540be2db57e626c624589",
+      "retained_differed": false,
+      "retained_sha256": "bea4bec2809d014fb35a29a2f2ecc87dc06a12861cc540be2db57e626c624589",
+      "sha256": "bea4bec2809d014fb35a29a2f2ecc87dc06a12861cc540be2db57e626c624589"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/EgressRedacted.json": {
+      "authority": "exact-start-git",
+      "git_blob": "117d636d057bd96a52dd61d9f2cfd7c377cdd98e",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d985049263a59f11646c46dcf575181b31fd89fe8db85f07dd66afc25388a396",
+      "retained_differed": false,
+      "retained_sha256": "d985049263a59f11646c46dcf575181b31fd89fe8db85f07dd66afc25388a396",
+      "sha256": "d985049263a59f11646c46dcf575181b31fd89fe8db85f07dd66afc25388a396"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/GlobalCounter.json": {
+      "authority": "exact-start-git",
+      "git_blob": "0080ebab9cc9cd9b4ae5b3b86108657da8761a05",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "554a286199df2c71a7866ca2fc7a0e252ce504039a151dcfeaa4a50adbfb2358",
+      "retained_differed": false,
+      "retained_sha256": "554a286199df2c71a7866ca2fc7a0e252ce504039a151dcfeaa4a50adbfb2358",
+      "sha256": "554a286199df2c71a7866ca2fc7a0e252ce504039a151dcfeaa4a50adbfb2358"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/Logging.json": {
+      "authority": "exact-start-git",
+      "git_blob": "ec56a40df07065e5fac07d1e09d118dfd53e300a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "9340a6bfc2ef8c92b4d37f2a8e80738192ed22c6639995ef30c90741d092a876",
+      "retained_differed": false,
+      "retained_sha256": "9340a6bfc2ef8c92b4d37f2a8e80738192ed22c6639995ef30c90741d092a876",
+      "sha256": "9340a6bfc2ef8c92b4d37f2a8e80738192ed22c6639995ef30c90741d092a876"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/Metrics.json": {
+      "authority": "exact-start-git",
+      "git_blob": "63b9b1d503067ad60204e13183dda5ec6f517615",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "24d7d482963084992adccedc52418d086570de2fa3de7553596e2072b4fb61ab",
+      "retained_differed": false,
+      "retained_sha256": "24d7d482963084992adccedc52418d086570de2fa3de7553596e2072b4fb61ab",
+      "sha256": "24d7d482963084992adccedc52418d086570de2fa3de7553596e2072b4fb61ab"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/Storage.json": {
+      "authority": "exact-start-git",
+      "git_blob": "02328a0b341b27aeccbf8523c416eab0e76200aa",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d6f3d40b125962220433b011a050084d5fbfcee51ebb21245deec34329d34331",
+      "retained_differed": false,
+      "retained_sha256": "d6f3d40b125962220433b011a050084d5fbfcee51ebb21245deec34329d34331",
+      "sha256": "d6f3d40b125962220433b011a050084d5fbfcee51ebb21245deec34329d34331"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedConfigurations/URLs.json": {
+      "authority": "exact-start-git",
+      "git_blob": "479aec86afd031b38c8500fd4574dbe5905d024f",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "59ad0e834f0e71dacf5f0ef58438daeefd8bec1dc26aebb41d8f6ddeecde8a07",
+      "retained_differed": false,
+      "retained_sha256": "59ad0e834f0e71dacf5f0ef58438daeefd8bec1dc26aebb41d8f6ddeecde8a07",
+      "sha256": "59ad0e834f0e71dacf5f0ef58438daeefd8bec1dc26aebb41d8f6ddeecde8a07"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/AuthenticationFull.json": {
+      "authority": "exact-start-git",
+      "git_blob": "d7963e592a3a71ea61e2cfe79a061894891f2523",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b2ca7d4801ee7a72a4dec179dd5a9166b21ec1adf1c91fd852b07d81af3caadd",
+      "retained_differed": false,
+      "retained_sha256": "b2ca7d4801ee7a72a4dec179dd5a9166b21ec1adf1c91fd852b07d81af3caadd",
+      "sha256": "b2ca7d4801ee7a72a4dec179dd5a9166b21ec1adf1c91fd852b07d81af3caadd"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/AuthenticationRedacted.json": {
+      "authority": "exact-start-git",
+      "git_blob": "b6639b31c9eee4bafd882bbdce1287d07cea52fc",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "a755c9d66147f8c425df4515f064a8f7e7b7e5e34c4139213ea0ec94b5a5fd12",
+      "retained_differed": false,
+      "retained_sha256": "a755c9d66147f8c425df4515f064a8f7e7b7e5e34c4139213ea0ec94b5a5fd12",
+      "sha256": "a755c9d66147f8c425df4515f064a8f7e7b7e5e34c4139213ea0ec94b5a5fd12"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CollectionRuleDefaults.json": {
+      "authority": "exact-start-git",
+      "git_blob": "397e32cf08a265a2b76c8a8040142e6d5749fec9",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "5bc48046e6be8fedc08a2c3b0f4c0b581b732b1e907a6284dd3654a8aab774d4",
+      "retained_differed": false,
+      "retained_sha256": "5bc48046e6be8fedc08a2c3b0f4c0b581b732b1e907a6284dd3654a8aab774d4",
+      "sha256": "5bc48046e6be8fedc08a2c3b0f4c0b581b732b1e907a6284dd3654a8aab774d4"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CollectionRules.json": {
+      "authority": "exact-start-git",
+      "git_blob": "1e27e6f6b5a25434a84c38a9d7b41d677402b309",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "f017d87e318a4134ed850482117ed770fe1a080efff99c32c8831eb2ae44b9fb",
+      "retained_differed": false,
+      "retained_sha256": "f017d87e318a4134ed850482117ed770fe1a080efff99c32c8831eb2ae44b9fb",
+      "sha256": "f017d87e318a4134ed850482117ed770fe1a080efff99c32c8831eb2ae44b9fb"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/CustomShortcuts.json": {
+      "authority": "exact-start-git",
+      "git_blob": "22594cf05a90a058a374c4b9609b713cd8fc2767",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "91311fa4c508590d66df72be3cc42220767f76aeec308b911192f2ed97b23fde",
+      "retained_differed": false,
+      "retained_sha256": "91311fa4c508590d66df72be3cc42220767f76aeec308b911192f2ed97b23fde",
+      "sha256": "91311fa4c508590d66df72be3cc42220767f76aeec308b911192f2ed97b23fde"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/DefaultProcess.json": {
+      "authority": "exact-start-git",
+      "git_blob": "631627ccb2c4f4b4620ee094fdc30918b9bbea86",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "37d063b2885863bbbd6359b4a1c5b6acea6a87dc0f5565c2573e67117cc3ef82",
+      "retained_differed": false,
+      "retained_sha256": "37d063b2885863bbbd6359b4a1c5b6acea6a87dc0f5565c2573e67117cc3ef82",
+      "sha256": "37d063b2885863bbbd6359b4a1c5b6acea6a87dc0f5565c2573e67117cc3ef82"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/DiagnosticPort.json": {
+      "authority": "exact-start-git",
+      "git_blob": "6b8d25a54ad32d87758a9af522446e282029cd7d",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "80c31de36cbb9233faec13b804db84db433cff24e8972b0724eff68f8f4449fe",
+      "retained_differed": false,
+      "retained_sha256": "80c31de36cbb9233faec13b804db84db433cff24e8972b0724eff68f8f4449fe",
+      "sha256": "80c31de36cbb9233faec13b804db84db433cff24e8972b0724eff68f8f4449fe"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/EgressFull.json": {
+      "authority": "exact-start-git",
+      "git_blob": "dc4c1337989e21c446aa2b3041c72325042a0fe1",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "128a7453576d693e5577f5d1b06cd54e90fd923460be4c82623bd07fb8fbaae8",
+      "retained_differed": false,
+      "retained_sha256": "128a7453576d693e5577f5d1b06cd54e90fd923460be4c82623bd07fb8fbaae8",
+      "sha256": "128a7453576d693e5577f5d1b06cd54e90fd923460be4c82623bd07fb8fbaae8"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/EgressRedacted.json": {
+      "authority": "exact-start-git",
+      "git_blob": "3d1759cb59aeb13828cf9198aaddf7a3abeaf1e1",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "596be75dcfe09be7a3be7cd2e388dd59033d56c1afcc05bae8b90d860da92690",
+      "retained_differed": false,
+      "retained_sha256": "596be75dcfe09be7a3be7cd2e388dd59033d56c1afcc05bae8b90d860da92690",
+      "sha256": "596be75dcfe09be7a3be7cd2e388dd59033d56c1afcc05bae8b90d860da92690"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/GlobalCounter.json": {
+      "authority": "exact-start-git",
+      "git_blob": "6364d5dcda8bcbb1e6d201fbcc07dc2ea36006df",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "4619b74f0af0da76ab083194c7b97e8bfb6b0a720a87de5d452ac2a048390cf8",
+      "retained_differed": false,
+      "retained_sha256": "4619b74f0af0da76ab083194c7b97e8bfb6b0a720a87de5d452ac2a048390cf8",
+      "sha256": "4619b74f0af0da76ab083194c7b97e8bfb6b0a720a87de5d452ac2a048390cf8"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/Logging.json": {
+      "authority": "exact-start-git",
+      "git_blob": "831cd5d8869df4a444701dc1adaf4032a0360bd9",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "0cf83518f030ea86bda8179383c30ccce137a67c82649f458266148cd438f344",
+      "retained_differed": false,
+      "retained_sha256": "0cf83518f030ea86bda8179383c30ccce137a67c82649f458266148cd438f344",
+      "sha256": "0cf83518f030ea86bda8179383c30ccce137a67c82649f458266148cd438f344"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/Metrics.json": {
+      "authority": "exact-start-git",
+      "git_blob": "2c60f73b18d83a8e55fc6562a2396af82c923c68",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "0616965196167b32ccacc506194ddb5ff3bd656ee2b5daf63e9a93202f154bd0",
+      "retained_differed": false,
+      "retained_sha256": "0616965196167b32ccacc506194ddb5ff3bd656ee2b5daf63e9a93202f154bd0",
+      "sha256": "0616965196167b32ccacc506194ddb5ff3bd656ee2b5daf63e9a93202f154bd0"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/Storage.json": {
+      "authority": "exact-start-git",
+      "git_blob": "43dec97011e3c7342654f293a5742c8527a1bcf5",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "69e20e76e99b261885496b5e77b44fae036b231fcc18be70e08adf0a759e327e",
+      "retained_differed": false,
+      "retained_sha256": "69e20e76e99b261885496b5e77b44fae036b231fcc18be70e08adf0a759e327e",
+      "sha256": "69e20e76e99b261885496b5e77b44fae036b231fcc18be70e08adf0a759e327e"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ExpectedShowSourcesConfigurations/URLs.json": {
+      "authority": "exact-start-git",
+      "git_blob": "d788cd2c20fd1b638d3dd2c8d45f6d939cef7e27",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b62e074759cf113c8c09f78fba55982586c965a2b6652fdf223061cfb8b457d3",
+      "retained_differed": false,
+      "retained_sha256": "b62e074759cf113c8c09f78fba55982586c965a2b6652fdf223061cfb8b457d3",
+      "sha256": "b62e074759cf113c8c09f78fba55982586c965a2b6652fdf223061cfb8b457d3"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/HostBuilderExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "ad1ba9aa31c9f703a97920e4c4b305a9fe4ac46e",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "4c4d1f9cc1efe297a4eb16f90132e150354b71ea7c38463946541ad106b4eefd",
+      "retained_differed": false,
+      "retained_sha256": "4c4d1f9cc1efe297a4eb16f90132e150354b71ea7c38463946541ad106b4eefd",
+      "sha256": "4c4d1f9cc1efe297a4eb16f90132e150354b71ea7c38463946541ad106b4eefd"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/LimitsTestsConstants.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "9a376bb998c5022532d87ac7a361021efddba04a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b9685999ad364e71bdb829bd7f59d7f90b06cd3a6dfbf6507a2ea5be58dfbabb",
+      "retained_differed": false,
+      "retained_sha256": "b9685999ad364e71bdb829bd7f59d7f90b06cd3a6dfbf6507a2ea5be58dfbabb",
+      "sha256": "b9685999ad364e71bdb829bd7f59d7f90b06cd3a6dfbf6507a2ea5be58dfbabb"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/LimitsTestsHelper.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "521c53aa121714c381df6015c1ae22168bd59c64",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b5f3d20d242d43364f28c29ef64e5b412cbdafa60d14d92b6b802a79735b0268",
+      "retained_differed": false,
+      "retained_sha256": "b5f3d20d242d43364f28c29ef64e5b412cbdafa60d14d92b6b802a79735b0268",
+      "sha256": "b5f3d20d242d43364f28c29ef64e5b412cbdafa60d14d92b6b802a79735b0268"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/LoadProfilerActionTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f96f8a0d3efbb91002a073ee639e02cec17903e3",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "14757578cd8b6a031d4b0d786079349bb29f916d576236263ac1a0b0fdb4a475",
+      "retained_differed": false,
+      "retained_sha256": "14757578cd8b6a031d4b0d786079349bb29f916d576236263ac1a0b0fdb4a475",
+      "sha256": "14757578cd8b6a031d4b0d786079349bb29f916d576236263ac1a0b0fdb4a475"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "c69f98933fc381f7b6b83474806fb2086c6573d6",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "f9324bf1fbf40e80279e6bd33879f854342c15cc09c69d03616de25045922d5c",
+      "retained_differed": false,
+      "retained_sha256": "f9324bf1fbf40e80279e6bd33879f854342c15cc09c69d03616de25045922d5c",
+      "sha256": "f9324bf1fbf40e80279e6bd33879f854342c15cc09c69d03616de25045922d5c"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/MockSystemClock.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "19b093b074d38170acadceb39030a341a9098897",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "ccc2e1742d84e9611331c8be2cda02862b9f4a149d3607996711f8b23ea4976d",
+      "retained_differed": false,
+      "retained_sha256": "ccc2e1742d84e9611331c8be2cda02862b9f4a149d3607996711f8b23ea4976d",
+      "sha256": "ccc2e1742d84e9611331c8be2cda02862b9f4a149d3607996711f8b23ea4976d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Options/CollectionRuleDefaultsOptionsExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "82eae174b695c95adcba6f36f66ea40d9f8790f8",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "e4105249ca514f5bd91030b77a612401afa1437c59f470195df2919f5413d75d",
+      "retained_differed": false,
+      "retained_sha256": "e4105249ca514f5bd91030b77a612401afa1437c59f470195df2919f5413d75d",
+      "sha256": "e4105249ca514f5bd91030b77a612401afa1437c59f470195df2919f5413d75d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Options/CollectionRuleOptionsExtensions.UnitTest.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "da790ece944d20e2282716b1958a241eb998d476",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d50405b6ad167af9939572d3807e64f8219aa9d5f7103b7be56a4f6b1a4613c6",
+      "retained_differed": false,
+      "retained_sha256": "d50405b6ad167af9939572d3807e64f8219aa9d5f7103b7be56a4f6b1a4613c6",
+      "sha256": "d50405b6ad167af9939572d3807e64f8219aa9d5f7103b7be56a4f6b1a4613c6"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Options/CollectionRuleOptionsExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "a0a0a553af97456894a9b143c4d4d6640f9a3ab1",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "40e43d6916eba8c5d443c80ee2ef9d75124ea36e70c418369cc50eeff2b8e87e",
+      "retained_differed": false,
+      "retained_sha256": "40e43d6916eba8c5d443c80ee2ef9d75124ea36e70c418369cc50eeff2b8e87e",
+      "sha256": "40e43d6916eba8c5d443c80ee2ef9d75124ea36e70c418369cc50eeff2b8e87e"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/Authentication.json": {
+      "authority": "exact-start-git",
+      "git_blob": "d3612de1bd1747d067a5a28823093cf8674dfbdc",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "1edda89927a4261068a552c21fbd15d2fa8d018cbc45a19ac2ba96ad8ee1cead",
+      "retained_differed": false,
+      "retained_sha256": "1edda89927a4261068a552c21fbd15d2fa8d018cbc45a19ac2ba96ad8ee1cead",
+      "sha256": "1edda89927a4261068a552c21fbd15d2fa8d018cbc45a19ac2ba96ad8ee1cead"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CollectionRuleDefaults.json": {
+      "authority": "exact-start-git",
+      "git_blob": "4a0974cd175f80308ca8223777ac5ac39bc2839d",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "4226f4fb7e84a46b2b8ffed980f74626a7ba40cbc768dee35d8afa9b6f75c241",
+      "retained_differed": false,
+      "retained_sha256": "4226f4fb7e84a46b2b8ffed980f74626a7ba40cbc768dee35d8afa9b6f75c241",
+      "sha256": "4226f4fb7e84a46b2b8ffed980f74626a7ba40cbc768dee35d8afa9b6f75c241"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CollectionRules.json": {
+      "authority": "exact-start-git",
+      "git_blob": "5acff8b6faab8007ccc71d9acc48d124f2073912",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "884a9a32ce35c85389b98c2d642cf3f65958e93a575fc928be30393cf2dca1fd",
+      "retained_differed": false,
+      "retained_sha256": "884a9a32ce35c85389b98c2d642cf3f65958e93a575fc928be30393cf2dca1fd",
+      "sha256": "884a9a32ce35c85389b98c2d642cf3f65958e93a575fc928be30393cf2dca1fd"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/CustomShortcuts.json": {
+      "authority": "exact-start-git",
+      "git_blob": "bf682e2767ebc42233b7ddc5ce6ec46bae2aeec9",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "7984565151c88b5d018c92f7170d0dcb1abf515580174df18cb9abbd8d21c843",
+      "retained_differed": false,
+      "retained_sha256": "7984565151c88b5d018c92f7170d0dcb1abf515580174df18cb9abbd8d21c843",
+      "sha256": "7984565151c88b5d018c92f7170d0dcb1abf515580174df18cb9abbd8d21c843"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/DefaultProcess.json": {
+      "authority": "exact-start-git",
+      "git_blob": "1bbd8a9c6a487c5256307292000b93172728b941",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "8d89e96916d6b1f05a875ebe2b02a9370db933411a4aaebb44f70cc728d34a1a",
+      "retained_differed": false,
+      "retained_sha256": "8d89e96916d6b1f05a875ebe2b02a9370db933411a4aaebb44f70cc728d34a1a",
+      "sha256": "8d89e96916d6b1f05a875ebe2b02a9370db933411a4aaebb44f70cc728d34a1a"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/DiagnosticPort.json": {
+      "authority": "exact-start-git",
+      "git_blob": "a40090ed29e41128530d13e6ba1ffbea3d35ca8b",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "d021c61be0c80736ad2f3f4a988299db097d4b675c8e4d0c26cc979e94cdd0dc",
+      "retained_differed": false,
+      "retained_sha256": "d021c61be0c80736ad2f3f4a988299db097d4b675c8e4d0c26cc979e94cdd0dc",
+      "sha256": "d021c61be0c80736ad2f3f4a988299db097d4b675c8e4d0c26cc979e94cdd0dc"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/Egress.json": {
+      "authority": "exact-start-git",
+      "git_blob": "cd812833e939cab93447bd8cc072b335f34393d1",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "205420db969c4dc51d3657a30f2e96a551a509ffeac2e391eb65ea6f45648a0b",
+      "retained_differed": false,
+      "retained_sha256": "205420db969c4dc51d3657a30f2e96a551a509ffeac2e391eb65ea6f45648a0b",
+      "sha256": "205420db969c4dc51d3657a30f2e96a551a509ffeac2e391eb65ea6f45648a0b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/GlobalCounter.json": {
+      "authority": "exact-start-git",
+      "git_blob": "67053f49b566bb6272a1541fb999266a6a2e1f47",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "bb6ad35859b04ab5313cf00963ea413a54a8c4580ce09c9c708c399d6b836fee",
+      "retained_differed": false,
+      "retained_sha256": "bb6ad35859b04ab5313cf00963ea413a54a8c4580ce09c9c708c399d6b836fee",
+      "sha256": "bb6ad35859b04ab5313cf00963ea413a54a8c4580ce09c9c708c399d6b836fee"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/Logging.json": {
+      "authority": "exact-start-git",
+      "git_blob": "343857873255a2f45c674355cef68c370760e5d8",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "ab878da815e99041b64566a96ab829535d862476e7069437db003a1331981581",
+      "retained_differed": false,
+      "retained_sha256": "ab878da815e99041b64566a96ab829535d862476e7069437db003a1331981581",
+      "sha256": "ab878da815e99041b64566a96ab829535d862476e7069437db003a1331981581"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/Metrics.json": {
+      "authority": "exact-start-git",
+      "git_blob": "065d8d1d0a8665f55a42b77e1a650bd9771e0ca5",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "64df415e0181cbfa6c86f2a812e9a95eed7d58af572a72356268813a4b8f1a22",
+      "retained_differed": false,
+      "retained_sha256": "64df415e0181cbfa6c86f2a812e9a95eed7d58af572a72356268813a4b8f1a22",
+      "sha256": "64df415e0181cbfa6c86f2a812e9a95eed7d58af572a72356268813a4b8f1a22"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/Storage.json": {
+      "authority": "exact-start-git",
+      "git_blob": "1f6b014581d7076c95f65b5eec627cc05a563e70",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "389ec3beb6e6263245b7bd10eddd2b295b34f0d5dbf126e91547ac46096f0791",
+      "retained_differed": false,
+      "retained_sha256": "389ec3beb6e6263245b7bd10eddd2b295b34f0d5dbf126e91547ac46096f0791",
+      "sha256": "389ec3beb6e6263245b7bd10eddd2b295b34f0d5dbf126e91547ac46096f0791"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/SampleConfigurations/URLs.json": {
+      "authority": "exact-start-git",
+      "git_blob": "3b4441cde8e35a1d3ec9896a40fe8a6e0e970172",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "b70626ad5b19b04d5bf62c89ed9a63f3f80a4b7d7593780a3f71f58f190941ec",
+      "retained_differed": false,
+      "retained_sha256": "b70626ad5b19b04d5bf62c89ed9a63f3f80a4b7d7593780a3f71f58f190941ec",
+      "sha256": "b70626ad5b19b04d5bf62c89ed9a63f3f80a4b7d7593780a3f71f58f190941ec"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/ShowSourcesTestsConstants.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "fe0e646d0c2a371b00b95dc759752b1af37879a6",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "536fc3e9fdbed1810d74d02f8e935e1f59255bbb181912c249df52a44d87f3cc",
+      "retained_differed": false,
+      "retained_sha256": "536fc3e9fdbed1810d74d02f8e935e1f59255bbb181912c249df52a44d87f3cc",
+      "sha256": "536fc3e9fdbed1810d74d02f8e935e1f59255bbb181912c249df52a44d87f3cc"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TestHostHelper.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "c89139b1c66a471ebe288ed8a0156309552e128e",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "1bcabbe60c7cac5a8d5111c2c50e9e34b67152d8fb560474a20f352990534397",
+      "retained_differed": false,
+      "retained_sha256": "1bcabbe60c7cac5a8d5111c2c50e9e34b67152d8fb560474a20f352990534397",
+      "sha256": "1bcabbe60c7cac5a8d5111c2c50e9e34b67152d8fb560474a20f352990534397"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TestLogger.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "81b334deffb2ed0faebc89b9933c9c25fe5f727c",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "40544387aedb81417fbf6b2eadb64513f346671d4976a6c57174f9be7277730e",
+      "retained_differed": false,
+      "retained_sha256": "40544387aedb81417fbf6b2eadb64513f346671d4976a6c57174f9be7277730e",
+      "sha256": "40544387aedb81417fbf6b2eadb64513f346671d4976a6c57174f9be7277730e"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TestOutputLogger.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "998d495af2938b6c220e82563aa0b95b18759eec",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "97962d92a93d812a807fdd51028b37858c40f6dd1b7451ea647479e815493afa",
+      "retained_differed": false,
+      "retained_sha256": "97962d92a93d812a807fdd51028b37858c40f6dd1b7451ea647479e815493afa",
+      "sha256": "97962d92a93d812a807fdd51028b37858c40f6dd1b7451ea647479e815493afa"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TriggerTestsConstants.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "d02bbeaf7cb06039201f4457a0064d4951d8f7c8",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "9be548f1021c150f9c3985b9c823dd773e8c74e348420f59b1c3b9fe3021e11b",
+      "retained_differed": false,
+      "retained_sha256": "9be548f1021c150f9c3985b9c823dd773e8c74e348420f59b1c3b9fe3021e11b",
+      "sha256": "9be548f1021c150f9c3985b9c823dd773e8c74e348420f59b1c3b9fe3021e11b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TriggerTestsHelper.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "dc7fc569c0082e97d3e5b7d228f395cda42d8959",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "73880fe9ac081f71450961dac68cd805b9e857c65084d7d8c8d293780e1ad06d",
+      "retained_differed": false,
+      "retained_sha256": "73880fe9ac081f71450961dac68cd805b9e857c65084d7d8c8d293780e1ad06d",
+      "sha256": "73880fe9ac081f71450961dac68cd805b9e857c65084d7d8c8d293780e1ad06d"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.UnitTestApp/AppCommands.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "e93c6f28f3773840a1e8d8d0ed4dab1850dac590",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "8267d37aa1601c56048bf4df0b1ef60cd2c342ba3ecf9bf1ad905f3e5d613bf2",
+      "retained_differed": false,
+      "retained_sha256": "8267d37aa1601c56048bf4df0b1ef60cd2c342ba3ecf9bf1ad905f3e5d613bf2",
+      "sha256": "8267d37aa1601c56048bf4df0b1ef60cd2c342ba3ecf9bf1ad905f3e5d613bf2"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.UnitTestApp/LoggingExtensions.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "0582bb72617a5df10d3e7df6fda50bda45361826",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "740bac5712eb79f502776fac7f02f03a02d0315192f4620a16d4da7ed2b3ac1f",
+      "retained_differed": false,
+      "retained_sha256": "740bac5712eb79f502776fac7f02f03a02d0315192f4620a16d4da7ed2b3ac1f",
+      "sha256": "740bac5712eb79f502776fac7f02f03a02d0315192f4620a16d4da7ed2b3ac1f"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.UnitTestApp/Microsoft.Diagnostics.Monitoring.UnitTestApp.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "495b53fbc5c6a150e88d70673ee80ec3d2bf39b5",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "f0b5ff60c03db0ca7164ff88c4737e0cae6fb9b6e9fe8f8cc820467d14d6303a",
+      "retained_differed": false,
+      "retained_sha256": "f0b5ff60c03db0ca7164ff88c4737e0cae6fb9b6e9fe8f8cc820467d14d6303a",
+      "sha256": "f0b5ff60c03db0ca7164ff88c4737e0cae6fb9b6e9fe8f8cc820467d14d6303a"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.UnitTestApp/Program.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "09f21b87173a141d7ec40f131c1475d729536298",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "7934b2ad1a1d3b0547595071b02a5e820ef2c471012c7008eb37c4d5b97c1cfb",
+      "retained_differed": false,
+      "retained_sha256": "7934b2ad1a1d3b0547595071b02a5e820ef2c471012c7008eb37c4d5b97c1cfb",
+      "sha256": "7934b2ad1a1d3b0547595071b02a5e820ef2c471012c7008eb37c4d5b97c1cfb"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.UnitTestApp/ScenarioHelpers.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "4d8f891442606e7d40084099afc516059409c92a",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "227612f1063e4389484daa161ea5681781c50ac7ded5391988fe0f4934d0993b",
+      "retained_differed": false,
+      "retained_sha256": "227612f1063e4389484daa161ea5681781c50ac7ded5391988fe0f4934d0993b",
+      "sha256": "227612f1063e4389484daa161ea5681781c50ac7ded5391988fe0f4934d0993b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.UnitTestApp/Scenarios/AsyncWaitScenario.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "5cb60c12dcd4a9c3b71747962db023d9f842666f",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "c7c47e5964afa5e6f074e48b9da5fe8c738f537fffdf585903559e6f89d4b1a5",
+      "retained_differed": false,
+      "retained_sha256": "c7c47e5964afa5e6f074e48b9da5fe8c738f537fffdf585903559e6f89d4b1a5",
+      "sha256": "c7c47e5964afa5e6f074e48b9da5fe8c738f537fffdf585903559e6f89d4b1a5"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.UnitTestApp/Scenarios/EnvironmentVariablesScenario.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "1d986be605a5631b059b84538854ba13d4ac0acb",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "2cb46ab13966fed9020abd2c9b1fe72f21a400cfe4d91f60126b28986d78f0e9",
+      "retained_differed": false,
+      "retained_sha256": "2cb46ab13966fed9020abd2c9b1fe72f21a400cfe4d91f60126b28986d78f0e9",
+      "sha256": "2cb46ab13966fed9020abd2c9b1fe72f21a400cfe4d91f60126b28986d78f0e9"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.UnitTestApp/Scenarios/LoggerScenario.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "e12e6be76510a39c960c6ea03d7e724b544f9975",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "cd0bc491aa59a3a2c306fcee54d956b6f65b9496314b487d9e1e1581e9586ebe",
+      "retained_differed": false,
+      "retained_sha256": "cd0bc491aa59a3a2c306fcee54d956b6f65b9496314b487d9e1e1581e9586ebe",
+      "sha256": "cd0bc491aa59a3a2c306fcee54d956b6f65b9496314b487d9e1e1581e9586ebe"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.UnitTestApp/Scenarios/SpinWaitScenario.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "b53428832bf2e921c604d3aa5b8b3c6257cc7e70",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "dee52d83d1586244738179482ab409e0a4b67f2de06ee6a984037c207c37879c",
+      "retained_differed": false,
+      "retained_sha256": "dee52d83d1586244738179482ab409e0a4b67f2de06ee6a984037c207c37879c",
+      "sha256": "dee52d83d1586244738179482ab409e0a4b67f2de06ee6a984037c207c37879c"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.WebApi.UnitTests/CommandLineHelperTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "5dbd7ac230b2e928e997eab675fbf0faf39b04ef",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "5a09feb5e34c1aa12fbe14a5aa97f8f315101f2092e72ef65870f84b277e2bc6",
+      "retained_differed": false,
+      "retained_sha256": "5a09feb5e34c1aa12fbe14a5aa97f8f315101f2092e72ef65870f84b277e2bc6",
+      "sha256": "5a09feb5e34c1aa12fbe14a5aa97f8f315101f2092e72ef65870f84b277e2bc6"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.WebApi.UnitTests/DefaultProcessConfigurationTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "c7e310557169573baac111b771d0258f02ae7881",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "553c3f5967fc4b60e09a8063a7800c0fa5110eeac3d8c51e72e69f30c4029c8b",
+      "retained_differed": false,
+      "retained_sha256": "553c3f5967fc4b60e09a8063a7800c0fa5110eeac3d8c51e72e69f30c4029c8b",
+      "sha256": "553c3f5967fc4b60e09a8063a7800c0fa5110eeac3d8c51e72e69f30c4029c8b"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.WebApi.UnitTests/MetricsExportTests.cs": {
+      "authority": "exact-start-git",
+      "git_blob": "f54d1c215ee7b35a855a2dfd25681c5ce3f70c28",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "7c051af8e3b933887831d107480548ad3de0b98546c5d18837f4e9e9417c29d8",
+      "retained_differed": false,
+      "retained_sha256": "7c051af8e3b933887831d107480548ad3de0b98546c5d18837f4e9e9417c29d8",
+      "sha256": "7c051af8e3b933887831d107480548ad3de0b98546c5d18837f4e9e9417c29d8"
+    },
+    "src/Tests/Microsoft.Diagnostics.Monitoring.WebApi.UnitTests/Microsoft.Diagnostics.Monitoring.WebApi.UnitTests.csproj": {
+      "authority": "exact-start-git",
+      "git_blob": "6f3f4453ee63e3a4c10a25862bcbb176c8e491f5",
+      "git_commit": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+      "git_mode": "100644",
+      "original_sha256": "f470d3ab710ea41e052c48f53daa730e4180f14155510b08bad5b97e9a63cf58",
+      "retained_differed": false,
+      "retained_sha256": "f470d3ab710ea41e052c48f53daa730e4180f14155510b08bad5b97e9a63cf58",
+      "sha256": "f470d3ab710ea41e052c48f53daa730e4180f14155510b08bad5b97e9a63cf58"
+    }
+  },
+  "pass_to_pass_tests": [
+    "collection_rule_default_configuration"
+  ],
+  "plan": {
+    "kind": "tests",
+    "private_setup": {
+      "adapter": "host-adapter.sh",
+      "effective_helper_sha256": "391cf11644aae02f7fe0736dfcdd0134ad3116aef4ab0009865abc15cb0f7f65",
+      "helper": "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/TestHostHelper.cs",
+      "helper_sha256": "1bcabbe60c7cac5a8d5111c2c50e9e34b67152d8fb560474a20f352990534397",
+      "predicate_source": "src/Tools/dotnet-monitor/ServiceCollectionExtensions.cs",
+      "sha256": "2e05517a0c7847ce0c3c60e57399a292c280245ce702c0aab295eb4f32aaae4a"
+    },
+    "production": [
+      "src/Tools/dotnet-monitor/dotnet-monitor.csproj"
+    ],
+    "project": "src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests.csproj",
+    "sdk": "rb-csharp-sdk8-cov",
+    "sdk_roots": [
+      ""
+    ],
+    "test_root": "src/Tests"
+  },
+  "policy": "current-workspace-project-reference/v1",
+  "test_command": "dotnet test src/Tests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests/Microsoft.Diagnostics.Monitoring.Tool.UnitTests.csproj --no-restore --no-build -f net7.0 --filter FullyQualifiedName~CollectionRuleDefaultsTests --nologo -v minimal"
+}

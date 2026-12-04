@@ -1,0 +1,14 @@
+{
+  "id": "github__kamu-data__kamu-cli__pull_941__comment_1843087682__api_design",
+  "repo": "kamu-data/kamu-cli",
+  "start_sha": "a60560a5558f17b025596053de8b1b04ddf12105",
+  "locality": {
+    "diff_hunk": "@@ -24,31 +25,54 @@ use crate::*;\n pub trait SyncService: Send + Sync {\n     async fn sync(\n         &self,\n-        src: &DatasetRefAny,\n-        dst: &DatasetRefAny,\n+        request: SyncRequest,\n         options: SyncOptions,\n         listener: Option<Arc<dyn SyncListener>>,\n-    ) -> Result<SyncResult, SyncError>;\n-\n-    async fn sync_multi(\n-        &self,\n-        requests: Vec<SyncRequest>,\n-        options: SyncOptions,\n-        listener: Option<Arc<dyn SyncMultiListener>>,\n-    ) -> Vec<SyncResultMulti>;\n+    ) -> Result<(SyncResult, Arc<dyn Dataset>), SyncError>;\n \n     /// Adds dataset to IPFS and returns the root CID.\n     /// Unlike `sync` it does not do IPNS resolution and publishing.\n-    async fn ipfs_add(&self, src: &DatasetRef) -> Result<String, SyncError>;\n+    async fn ipfs_add(&self, src: Arc<dyn Dataset>) -> Result<String, InternalError>;\n }\n \n-#[derive(Debug, Clone)]\n+#[derive(Debug)]\n pub struct SyncRequest {\n-    pub src: DatasetRefAny,\n-    pub dst: DatasetRefAny,\n+    pub src: SyncRequestSource,\n+    pub dst: SyncRequestDestination,\n }\n \n-#[derive(Debug, Clone)]\n+pub struct SyncRequestSource {\n+    pub dataset: Arc<dyn Dataset>,\n+    pub src_ref: DatasetRefAny,\n+    pub sync_ref: SyncRef,",
+    "line": 47,
+    "path": "src/domain/core/src/services/sync_service.rs",
+    "start_line": 45
+  },
+  "category": "api_design",
+  "task_instruction": "This and `SyncRequestDestination` structs stand out to me compared to the simplicity of ingest/transform services. I kinda expected something like: and have a clear separation of layer that resolves `DatasetRefAny` into one of these `SyncRef`s (`SyncPlanner`?) so that `DatasetRef`s were not appearing in the low-level sync API just like they don't appear in pull plans. Just looking at this struct I'm not sure what to expect from `src_ref` and `sync_ref` and how they overlap. Some comments would help.",
+  "inferred_language": "Rust"
+}

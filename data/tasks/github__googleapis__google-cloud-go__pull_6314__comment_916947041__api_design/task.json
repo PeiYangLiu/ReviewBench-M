@@ -1,0 +1,14 @@
+{
+  "id": "github__googleapis__google-cloud-go__pull_6314__comment_916947041__api_design",
+  "repo": "googleapis/google-cloud-go",
+  "start_sha": "67b9e900945901b6b69c2868d549583d49d19132",
+  "locality": {
+    "diff_hunk": "@@ -35,7 +35,7 @@ const (\n // A GCPolicy represents a rule that determines which cells are eligible for garbage collection.\n type GCPolicy interface {\n \tString() string\n-\tproto() *bttdpb.GcRule\n+\tProto() *bttdpb.GcRule",
+    "line": 38,
+    "path": "bigtable/gc.go",
+    "start_line": 38
+  },
+  "category": "api_design",
+  "task_instruction": "In general we try not to expose protos directly out from the manual layers. Also adding a new method to an interface is a breaking change in Go",
+  "inferred_language": "Go"
+}

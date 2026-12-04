@@ -1,0 +1,26 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "src/**/*.php",
+    "src/*.php"
+  ],
+  "test_files": [
+    "test/**",
+    "tests/**",
+    "spec/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/spec/**",
+    "oracle/**",
+    "oracle_*",
+    "**/*Test.php",
+    "**/*_spec.rb",
+    "OracleMailActionControllerTest.php"
+  ],
+  "test_command": "cd /workspace && cp -a /opt/oracle/fixtures/. /workspace/; rm -f /tmp/oracle-coverage.json; export HOME=/workspace XDEBUG_MODE=coverage ORACLE_TARGET=/workspace/src/Core/Content/MailTemplate/Api/MailActionController.php ORACLE_COVERAGE_JSON=/tmp/oracle-coverage.json; bash -lc 'php -d auto_prepend_file=/opt/oracle/tools/php_coverage_prepend.php vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php OracleMailActionControllerTest.php'",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "php:8.2-cli-bookworm, Xdebug; fresh fetch exact start_sha; evaluator=/usr/local/bin/python. Supplied bookworm runtime /usr/local is copied. Grader alone injects /opt/oracle; original oracle inner operations/assertions unchanged; no full suite beyond oracle selection is claimed.",
+  "apply_oracle_repairs": true
+}

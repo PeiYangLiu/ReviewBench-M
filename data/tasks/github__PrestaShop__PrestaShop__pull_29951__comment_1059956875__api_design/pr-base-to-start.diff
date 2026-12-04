@@ -1,0 +1,1613 @@
+diff --git a/admin-dev/themes/new-theme/js/app/utils/init-components.ts b/admin-dev/themes/new-theme/js/app/utils/init-components.ts
+index 96c9c05203bc0..18e63e3ff1997 100644
+--- a/admin-dev/themes/new-theme/js/app/utils/init-components.ts
++++ b/admin-dev/themes/new-theme/js/app/utils/init-components.ts
+@@ -36,6 +36,7 @@ import DateRange from '@js/components/form/date-range';
+ import DeltaQuantityInput from '@components/form/delta-quantity-input';
+ import DisablingSwitch from '@components/form/disabling-switch';
+ import GeneratableInput from '@js/components/generatable-input';
++import TextWithRecommendedLengthCounter from '@components/form/text-with-recommended-length-counter';
+ import Grid from '@components/grid/grid';
+ import ModifyAllShopsCheckbox from '@components/modify-all-shops-checkbox';
+ import MultipleChoiceTable from '@js/components/multiple-choice-table';
+@@ -152,6 +153,7 @@ const initPrestashopComponents = (): void => {
+     MultistoreConfigField,
+     PreviewOpener,
+     Router,
++    TextWithRecommendedLengthCounter,
+     ShopSelector,
+     TaggableField,
+     TextWithLengthCounter,
+diff --git a/admin-dev/themes/new-theme/js/pages/category/index.ts b/admin-dev/themes/new-theme/js/pages/category/index.ts
+index 9b85b596e59e8..3c57ce758ea55 100644
+--- a/admin-dev/themes/new-theme/js/pages/category/index.ts
++++ b/admin-dev/themes/new-theme/js/pages/category/index.ts
+@@ -40,12 +40,10 @@ import DeleteCategoriesBulkActionExtension from '@components/grid/extension/acti
+ /* eslint-enable */
+ import ChoiceTable from '@components/choice-table';
+ import textToLinkRewriteCopier from '@components/text-to-link-rewrite-copier';
+-import ChoiceTree from '@components/form/choice-tree';
+ import FormSubmitButton from '@components/form-submit-button';
+ import FiltersSubmitButtonEnablerExtension from '@components/grid/extension/filters-submit-button-enabler-extension';
+ import ShowcaseCard from '@components/showcase-card/showcase-card';
+ import ShowcaseCardCloseExtension from '@components/showcase-card/extension/showcase-card-close-extension';
+-import TextWithRecommendedLengthCounter from '@components/form/text-with-recommended-length-counter';
+ import Serp from '@app/utils/serp/index';
+ 
+ const {$} = window;
+@@ -70,15 +68,17 @@ $(() => {
+   const showcaseCard = new ShowcaseCard('categoriesShowcaseCard');
+   showcaseCard.addExtension(new ShowcaseCardCloseExtension());
+ 
+-  window.prestashop.component.initComponents([
+-    'TranslatableField',
+-    'TinyMCEEditor',
+-    'TranslatableInput',
+-  ]);
++  window.prestashop.component.initComponents(
++    [
++      'TranslatableField',
++      'TinyMCEEditor',
++      'TranslatableInput',
++      'TextWithRecommendedLengthCounter',
++    ],
++  );
+ 
+   const translatorInput = window.prestashop.instance.translatableInput;
+   new ChoiceTable();
+-  new TextWithRecommendedLengthCounter();
+ 
+   textToLinkRewriteCopier({
+     sourceElementSelector: 'input[name^="category[name]"]',
+@@ -115,9 +115,9 @@ $(() => {
+     },
+   });
+ 
+-  new ChoiceTree('#category_id_parent');
+-  new ChoiceTree('#category_shop_association').enableAutoCheckChildren();
++  new window.prestashop.component.ChoiceTree('#category_id_parent');
++  new window.prestashop.component.ChoiceTree('#category_shop_association').enableAutoCheckChildren();
+ 
+-  new ChoiceTree('#root_category_id_parent');
+-  new ChoiceTree('#root_category_shop_association').enableAutoCheckChildren();
++  new window.prestashop.component.ChoiceTree('#root_category_id_parent');
++  new window.prestashop.component.ChoiceTree('#root_category_shop_association').enableAutoCheckChildren();
+ });
+diff --git a/src/Core/Domain/Category/CategorySettings.php b/src/Core/Domain/Category/CategorySettings.php
+new file mode 100644
+index 0000000000000..75e5313e96318
+--- /dev/null
++++ b/src/Core/Domain/Category/CategorySettings.php
+@@ -0,0 +1,48 @@
++<?php
++/**
++ * Copyright since 2007 PrestaShop SA and Contributors
++ * PrestaShop is an International Registered Trademark & Property of PrestaShop SA
++ *
++ * NOTICE OF LICENSE
++ *
++ * This source file is subject to the Open Software License (OSL 3.0)
++ * that is bundled with this package in the file LICENSE.md.
++ * It is also available through the world-wide-web at this URL:
++ * https://opensource.org/licenses/OSL-3.0
++ * If you did not receive a copy of the license and are unable to
++ * obtain it through the world-wide-web, please send an email
++ * to license@prestashop.com so we can send you a copy immediately.
++ *
++ * DISCLAIMER
++ *
++ * Do not edit or add to this file if you wish to upgrade PrestaShop to newer
++ * versions in the future. If you wish to customize PrestaShop for your
++ * needs please refer to https://devdocs.prestashop.com/ for more information.
++ *
++ * @author    PrestaShop SA and Contributors <contact@prestashop.com>
++ * @copyright Since 2007 PrestaShop SA and Contributors
++ * @license   https://opensource.org/licenses/OSL-3.0 Open Software License (OSL 3.0)
++ */
++
++declare(strict_types=1);
++
++namespace PrestaShop\PrestaShop\Core\Domain\Category;
++
++/**
++ * Defines settings for category.
++ * If related Value Object does not exist, then various settings (e.g. regex, length constraints) are saved here
++ */
++class CategorySettings
++{
++    /**
++     * Class not supposed to be initialized, it only serves as static storage
++     */
++    private function __construct()
++    {
++    }
++
++    /**
++     * Bellow constants define maximum allowed length of category properties
++     */
++    public const MAX_TITLE_LENGTH = 255;
++}
+diff --git a/src/Core/Domain/Category/SeoSettings.php b/src/Core/Domain/Category/SeoSettings.php
+index 76d55f946c2ee..d4593e7de4a21 100644
+--- a/src/Core/Domain/Category/SeoSettings.php
++++ b/src/Core/Domain/Category/SeoSettings.php
+@@ -50,4 +50,9 @@ final class SeoSettings
+      * Recommended length of SEO description
+      */
+     public const RECOMMENDED_DESCRIPTION_LENGTH = 160;
++
++    /**
++     * Maximum length of SEO keywords (value is constrained by database)
++     */
++    public const MAX_KEYWORDS_LENGTH = 255;
+ }
+diff --git a/src/Core/Form/IdentifiableObject/DataHandler/CategoryFormDataHandler.php b/src/Core/Form/IdentifiableObject/DataHandler/CategoryFormDataHandler.php
+index 50717cf5a1e25..d3bc828e3fa80 100644
+--- a/src/Core/Form/IdentifiableObject/DataHandler/CategoryFormDataHandler.php
++++ b/src/Core/Form/IdentifiableObject/DataHandler/CategoryFormDataHandler.php
+@@ -29,12 +29,17 @@
+ use PrestaShop\PrestaShop\Core\CommandBus\CommandBusInterface;
+ use PrestaShop\PrestaShop\Core\Domain\Category\Command\AddCategoryCommand;
+ use PrestaShop\PrestaShop\Core\Domain\Category\Command\EditCategoryCommand;
++use PrestaShop\PrestaShop\Core\Domain\Category\Exception\CategoryConstraintException;
++use PrestaShop\PrestaShop\Core\Domain\Category\Exception\MenuThumbnailsLimitException;
+ use PrestaShop\PrestaShop\Core\Domain\Category\ValueObject\CategoryId;
++use PrestaShop\PrestaShop\Core\Domain\Category\ValueObject\MenuThumbnailId;
+ use PrestaShop\PrestaShop\Core\Image\Uploader\ImageUploaderInterface;
+ use Symfony\Component\HttpFoundation\File\UploadedFile;
+ 
+ /**
+  * Creates/updates category from data submitted in category form
++ *
++ * @internal
+  */
+ final class CategoryFormDataHandler implements FormDataHandlerInterface
+ {
+@@ -81,16 +86,23 @@ public function __construct(
+      */
+     public function create(array $data)
+     {
++        if (!isset($data['menu_thumbnail_images']) && count($data['menu_thumbnail_images']) > count(MenuThumbnailId::ALLOWED_ID_VALUES)) {
++            throw new MenuThumbnailsLimitException('Maximum number of menu thumbnails exceeded for new category');
++        }
+         $command = $this->createAddCategoryCommand($data);
+ 
+         /** @var CategoryId $categoryId */
+         $categoryId = $this->commandBus->handle($command);
+ 
++        /**
++         * In some cases in form menu_thumbnail_images can be disabled so value won't get here.
++         */
++        $menuThumbnailImages = $data['menu_thumbnail_images'] ?? [];
+         $this->uploadImages(
+             $categoryId,
+             $data['cover_image'],
+             $data['thumbnail_image'],
+-            $data['menu_thumbnail_images']
++            $menuThumbnailImages
+         );
+ 
+         return $categoryId->getValue();
+@@ -101,17 +113,27 @@ public function create(array $data)
+      */
+     public function update($categoryId, array $data)
+     {
++        $categoryId = (int) $categoryId;
++        $availableKeys = $this->getAvailableKeys($categoryId);
++
++        if (isset($data['menu_thumbnail_images']) && count($data['menu_thumbnail_images']) > count($availableKeys)) {
++            throw new MenuThumbnailsLimitException(sprintf('The maximum number of menu thumbnails has been reached for the %d category', $categoryId));
++        }
+         $command = $this->createEditCategoryCommand($categoryId, $data);
+ 
+         $this->commandBus->handle($command);
++        $categoryId = new CategoryId($categoryId);
+ 
+-        $categoryId = new CategoryId((int) $categoryId);
++        /**
++         * In some cases in form menu_thumbnail_images can be disabled so value won't get here.
++         */
++        $menuThumbnailImages = $data['menu_thumbnail_images'] ?? [];
+ 
+         $this->uploadImages(
+             $categoryId,
+             $data['cover_image'],
+             $data['thumbnail_image'],
+-            $data['menu_thumbnail_images']
++            $menuThumbnailImages
+         );
+     }
+ 
+@@ -121,8 +143,10 @@ public function update($categoryId, array $data)
+      * @param array $data
+      *
+      * @return AddCategoryCommand
++     *
++     * @throws CategoryConstraintException
+      */
+-    private function createAddCategoryCommand(array $data)
++    private function createAddCategoryCommand(array $data): AddCategoryCommand
+     {
+         $command = new AddCategoryCommand(
+             $data['name'],
+@@ -152,8 +176,10 @@ private function createAddCategoryCommand(array $data)
+      * @param array $data
+      *
+      * @return EditCategoryCommand
++     *
++     * @throws CategoryConstraintException
+      */
+-    private function createEditCategoryCommand($categoryId, array $data)
++    private function createEditCategoryCommand(int $categoryId, array $data): EditCategoryCommand
+     {
+         $command = new EditCategoryCommand($categoryId);
+         $command->setIsActive($data['active']);
+@@ -176,8 +202,8 @@ private function createEditCategoryCommand($categoryId, array $data)
+ 
+     /**
+      * @param CategoryId $categoryId
+-     * @param UploadedFile $coverImage
+-     * @param UploadedFile $thumbnailImage
++     * @param UploadedFile|null $coverImage
++     * @param UploadedFile|null $thumbnailImage
+      * @param UploadedFile[] $menuThumbnailImages
+      */
+     private function uploadImages(
+@@ -200,4 +226,25 @@ private function uploadImages(
+             }
+         }
+     }
++
++    /**
++     * @param int $categoryId
++     *
++     * @return array<int, int>
++     */
++    private function getAvailableKeys(int $categoryId): array
++    {
++        $files = scandir(_PS_CAT_IMG_DIR_, SCANDIR_SORT_NONE);
++        $usedKeys = [];
++
++        foreach ($files as $file) {
++            $matches = [];
++
++            if (preg_match('/^' . $categoryId . '-([0-9])?_thumb.jpg/i', $file, $matches) === 1) {
++                $usedKeys[] = (int) $matches[1];
++            }
++        }
++
++        return array_diff(MenuThumbnailId::ALLOWED_ID_VALUES, $usedKeys);
++    }
+ }
+diff --git a/src/Core/Form/IdentifiableObject/DataHandler/RootCategoryFormDataHandler.php b/src/Core/Form/IdentifiableObject/DataHandler/RootCategoryFormDataHandler.php
+index b63abd0f2ae9f..04c0c82bd89a7 100644
+--- a/src/Core/Form/IdentifiableObject/DataHandler/RootCategoryFormDataHandler.php
++++ b/src/Core/Form/IdentifiableObject/DataHandler/RootCategoryFormDataHandler.php
+@@ -29,12 +29,17 @@
+ use PrestaShop\PrestaShop\Core\CommandBus\CommandBusInterface;
+ use PrestaShop\PrestaShop\Core\Domain\Category\Command\AddRootCategoryCommand;
+ use PrestaShop\PrestaShop\Core\Domain\Category\Command\EditRootCategoryCommand;
++use PrestaShop\PrestaShop\Core\Domain\Category\Exception\CategoryConstraintException;
++use PrestaShop\PrestaShop\Core\Domain\Category\Exception\MenuThumbnailsLimitException;
+ use PrestaShop\PrestaShop\Core\Domain\Category\ValueObject\CategoryId;
++use PrestaShop\PrestaShop\Core\Domain\Category\ValueObject\MenuThumbnailId;
+ use PrestaShop\PrestaShop\Core\Image\Uploader\ImageUploaderInterface;
+ use Symfony\Component\HttpFoundation\File\UploadedFile;
+ 
+ /**
+- * Creates/updates root category from data submited in category form
++ * Creates/updates root category from data submitted in category form
++ *
++ * @internal
+  */
+ final class RootCategoryFormDataHandler implements FormDataHandlerInterface
+ {
+@@ -81,16 +86,23 @@ public function __construct(
+      */
+     public function create(array $data)
+     {
++        if (!isset($data['menu_thumbnail_images']) && count($data['menu_thumbnail_images']) > count(MenuThumbnailId::ALLOWED_ID_VALUES)) {
++            throw new MenuThumbnailsLimitException('Maximum number of menu thumbnails exceeded for new category');
++        }
+         $command = $this->createAddRootCategoryCommand($data);
+ 
+         /** @var CategoryId $categoryId */
+         $categoryId = $this->commandBus->handle($command);
+ 
++        /**
++         * In some cases in form menu_thumbnail_images can be disabled so value won't get here.
++         */
++        $menuThumbnailImages = $data['menu_thumbnail_images'] ?? [];
+         $this->uploadImages(
+-            $categoryId->getValue(),
++            $categoryId,
+             $data['cover_image'],
+             $data['thumbnail_image'],
+-            $data['menu_thumbnail_images']
++            $menuThumbnailImages
+         );
+ 
+         return $categoryId->getValue();
+@@ -99,17 +111,29 @@ public function create(array $data)
+     /**
+      * {@inheritdoc}
+      */
+-    public function update($rootCategoryId, array $data)
++    public function update($categoryId, array $data)
+     {
+-        $command = $this->createEditRootCategoryCommand($rootCategoryId, $data);
++        $categoryId = (int) $categoryId;
++        $availableKeys = $this->getAvailableKeys($categoryId);
++
++        if (isset($data['menu_thumbnail_images']) && count($data['menu_thumbnail_images']) > count($availableKeys)) {
++            throw new MenuThumbnailsLimitException(sprintf('The maximum number of menu thumbnails has been reached for the %d category', $categoryId));
++        }
++        $command = $this->createEditRootCategoryCommand($categoryId, $data);
+ 
+         $this->commandBus->handle($command);
++        $categoryId = new CategoryId($categoryId);
++
++        /**
++         * In some cases in form menu_thumbnail_images can be disabled so value won't get here.
++         */
++        $menuThumbnailImages = $data['menu_thumbnail_images'] ?? [];
+ 
+         $this->uploadImages(
+-            $rootCategoryId,
++            $categoryId,
+             $data['cover_image'],
+             $data['thumbnail_image'],
+-            $data['menu_thumbnail_images']
++            $menuThumbnailImages
+         );
+     }
+ 
+@@ -119,8 +143,10 @@ public function update($rootCategoryId, array $data)
+      * @param array $data
+      *
+      * @return AddRootCategoryCommand
++     *
++     * @throws CategoryConstraintException
+      */
+-    public function createAddRootCategoryCommand(array $data)
++    public function createAddRootCategoryCommand(array $data): AddRootCategoryCommand
+     {
+         $command = new AddRootCategoryCommand(
+             $data['name'],
+@@ -134,7 +160,9 @@ public function createAddRootCategoryCommand(array $data)
+         $command->setLocalizedMetaDescriptions($data['meta_description']);
+         $command->setLocalizedMetaKeywords($data['meta_keyword']);
+         $command->setAssociatedGroupIds($data['group_association']);
+-        $command->setAssociatedShopIds($data['shop_association']);
++        if (isset($data['shop_association'])) {
++            $command->setAssociatedShopIds($data['shop_association']);
++        }
+ 
+         return $command;
+     }
+@@ -145,7 +173,7 @@ public function createAddRootCategoryCommand(array $data)
+      *
+      * @return EditRootCategoryCommand
+      */
+-    private function createEditRootCategoryCommand($rootCategoryId, array $data)
++    private function createEditRootCategoryCommand(int $rootCategoryId, array $data): EditRootCategoryCommand
+     {
+         $command = new EditRootCategoryCommand($rootCategoryId);
+         $command->setIsActive($data['active']);
+@@ -157,35 +185,59 @@ private function createEditRootCategoryCommand($rootCategoryId, array $data)
+         $command->setLocalizedMetaDescriptions($data['meta_description']);
+         $command->setLocalizedMetaKeywords($data['meta_keyword']);
+         $command->setAssociatedGroupIds($data['group_association']);
+-        $command->setAssociatedShopIds($data['shop_association']);
++
++        if (isset($data['shop_association'])) {
++            $command->setAssociatedShopIds($data['shop_association']);
++        }
+ 
+         return $command;
+     }
+ 
+     /**
+-     * @param int $categoryId
+-     * @param UploadedFile $coverImage
+-     * @param UploadedFile $thumbnailImage
++     * @param CategoryId $categoryId
++     * @param UploadedFile|null $coverImage
++     * @param UploadedFile|null $thumbnailImage
+      * @param UploadedFile[] $menuThumbnailImages
+      */
+     private function uploadImages(
+-        $categoryId,
++        CategoryId $categoryId,
+         UploadedFile $coverImage = null,
+         UploadedFile $thumbnailImage = null,
+         array $menuThumbnailImages = []
+     ) {
+         if (null !== $coverImage) {
+-            $this->categoryCoverUploader->upload($categoryId, $coverImage);
++            $this->categoryCoverUploader->upload($categoryId->getValue(), $coverImage);
+         }
+ 
+         if (null !== $thumbnailImage) {
+-            $this->categoryThumbnailUploader->upload($categoryId, $thumbnailImage);
++            $this->categoryThumbnailUploader->upload($categoryId->getValue(), $thumbnailImage);
+         }
+ 
+         if (!empty($menuThumbnailImages)) {
+             foreach ($menuThumbnailImages as $menuThumbnail) {
+-                $this->categoryMenuThumbnailUploader->upload($categoryId, $menuThumbnail);
++                $this->categoryMenuThumbnailUploader->upload($categoryId->getValue(), $menuThumbnail);
++            }
++        }
++    }
++
++    /**
++     * @param int $categoryId
++     *
++     * @return array<int, int>
++     */
++    private function getAvailableKeys(int $categoryId): array
++    {
++        $files = scandir(_PS_CAT_IMG_DIR_, SCANDIR_SORT_NONE);
++        $usedKeys = [];
++
++        foreach ($files as $file) {
++            $matches = [];
++
++            if (preg_match('/^' . $categoryId . '-([0-9])?_thumb.jpg/i', $file, $matches) === 1) {
++                $usedKeys[] = (int) $matches[1];
+             }
+         }
++
++        return array_diff(MenuThumbnailId::ALLOWED_ID_VALUES, $usedKeys);
+     }
+ }
+diff --git a/src/Core/Form/IdentifiableObject/DataProvider/CategoryFormDataProvider.php b/src/Core/Form/IdentifiableObject/DataProvider/CategoryFormDataProvider.php
+index 4fbda95def32c..134abc0734f44 100644
+--- a/src/Core/Form/IdentifiableObject/DataProvider/CategoryFormDataProvider.php
++++ b/src/Core/Form/IdentifiableObject/DataProvider/CategoryFormDataProvider.php
+@@ -27,9 +27,11 @@
+ namespace PrestaShop\PrestaShop\Core\Form\IdentifiableObject\DataProvider;
+ 
+ use PrestaShop\PrestaShop\Adapter\Group\GroupDataProvider;
++use PrestaShop\PrestaShop\Adapter\Shop\Url\CategoryProvider;
+ use PrestaShop\PrestaShop\Core\CommandBus\CommandBusInterface;
+ use PrestaShop\PrestaShop\Core\Domain\Category\Query\GetCategoryForEditing;
+ use PrestaShop\PrestaShop\Core\Domain\Category\QueryResult\EditableCategory;
++use PrestaShopBundle\Service\Routing\Router;
+ 
+ /**
+  * Provides data for category add/edit category forms
+@@ -56,22 +58,38 @@ final class CategoryFormDataProvider implements FormDataProviderInterface
+      */
+     private $groupDataProvider;
+ 
++    /**
++     * @var CategoryProvider
++     */
++    private $categoryProvider;
++
++    /**
++     * @var Router
++     */
++    private $router;
++
+     /**
+      * @param CommandBusInterface $queryBus
+      * @param int $contextShopId
+      * @param int $contextShopRootCategoryId
+      * @param GroupDataProvider $groupDataProvider
++     * @param CategoryProvider $categoryProvider
++     * @param Router $router
+      */
+     public function __construct(
+         CommandBusInterface $queryBus,
+         $contextShopId,
+         $contextShopRootCategoryId,
+-        GroupDataProvider $groupDataProvider
++        GroupDataProvider $groupDataProvider,
++        CategoryProvider $categoryProvider,
++        Router $router
+     ) {
+         $this->queryBus = $queryBus;
+         $this->contextShopId = $contextShopId;
+         $this->contextShopRootCategoryId = $contextShopRootCategoryId;
+         $this->groupDataProvider = $groupDataProvider;
++        $this->categoryProvider = $categoryProvider;
++        $this->router = $router;
+     }
+ 
+     /**
+@@ -82,6 +100,50 @@ public function getData($categoryId)
+         /** @var EditableCategory $editableCategory */
+         $editableCategory = $this->queryBus->handle(new GetCategoryForEditing($categoryId));
+ 
++        $coverImages = $thumbnailImages = $menuThumbnailImagesEdited = null;
++        $disableMenuThumbnailsUpload = false;
++        if ($categoryId) {
++            $categoryId = (int) $categoryId;
++            $categoryUrl = $this->categoryProvider->getUrl($categoryId, '{friendly-url}');
++            $editableCategory = $this->queryBus->handle(new GetCategoryForEditing($categoryId));
++            $coverImage = $editableCategory->getCoverImage();
++            if ($coverImage) {
++                $coverImageEdited = [
++                    'size' => $coverImage['size'],
++                    'image_path' => $coverImage['path'],
++                    'delete_path' => $this->router->generate(
++                        'admin_categories_delete_cover_image',
++                        [
++                            'categoryId' => $categoryId,
++                        ]
++                    ),
++                ];
++                $coverImages = [$coverImageEdited];
++            }
++            $thumbnailImage = $editableCategory->getThumbnailImage();
++            if ($thumbnailImage) {
++                $thumbnailImages = [$thumbnailImage];
++            }
++            $menuThumbnailImages = $editableCategory->getMenuThumbnailImages();
++            $menuThumbnailImagesEdited = [];
++            foreach ($menuThumbnailImages as $menuThumbnailImage) {
++                $menuThumbnailImagesEdited[] = [
++                    'id' => $menuThumbnailImage['id'],
++                    'image_path' => $menuThumbnailImage['path'],
++                    'delete_path' => $this->router->generate(
++                        'admin_categories_delete_menu_thumbnail',
++                        [
++                            'categoryId' => $categoryId,
++                            'menuThumbnailId' => $menuThumbnailImage['id'],
++                        ]
++                    ),
++                ];
++            }
++            $disableMenuThumbnailsUpload = !$editableCategory->canContainMoreMenuThumbnails();
++        } else {
++            $categoryUrl = $this->categoryProvider->getUrl(0, '{friendly-url}');
++        }
++
+         return [
+             'name' => $editableCategory->getName(),
+             'active' => $editableCategory->isActive(),
+@@ -94,6 +156,11 @@ public function getData($categoryId)
+             'link_rewrite' => $editableCategory->getLinkRewrite(),
+             'group_association' => $editableCategory->getGroupAssociationIds(),
+             'shop_association' => $editableCategory->getShopAssociationIds(),
++            'cover_image' => $coverImages,
++            'thumbnail_image' => $thumbnailImages,
++            'menu_thumbnail_images' => $menuThumbnailImagesEdited,
++            'category_url' => $categoryUrl,
++            'disabled_menu_thumbnail_upload' => $disableMenuThumbnailsUpload,
+         ];
+     }
+ 
+diff --git a/src/PrestaShopBundle/Controller/Admin/Sell/Catalog/CategoryController.php b/src/PrestaShopBundle/Controller/Admin/Sell/Catalog/CategoryController.php
+index 54948242779b5..a5a79911cd741 100644
+--- a/src/PrestaShopBundle/Controller/Admin/Sell/Catalog/CategoryController.php
++++ b/src/PrestaShopBundle/Controller/Admin/Sell/Catalog/CategoryController.php
+@@ -168,6 +168,15 @@ public function createAction(Request $request)
+ 
+         $parentId = (int) $request->query->get('id_parent', $this->configuration->getInt('PS_HOME_CATEGORY'));
+ 
++        /*
++         * Parent category can be root category only if you specifically click to add root category.
++         * In all other cases it should be at least home category(Or one of it's children).
++         */
++        $configRootCategory = $this->configuration->getInt('PS_ROOT_CATEGORY');
++        if ($parentId === $configRootCategory) {
++            $parentId = $this->configuration->getInt('PS_HOME_CATEGORY');
++        }
++
+         $categoryForm = $categoryFormBuilder->getForm(['id_parent' => $parentId]);
+         $categoryForm->handleRequest($request);
+ 
+@@ -190,6 +199,8 @@ public function createAction(Request $request)
+         return $this->render(
+             '@PrestaShop/Admin/Sell/Catalog/Categories/create.html.twig',
+             [
++                'help_link' => $this->generateSidebarLink($request->attributes->get('_legacy_controller')),
++                'enableSidebar' => true,
+                 'allowMenuThumbnailsUpload' => true,
+                 'categoryForm' => $categoryForm->createView(),
+                 'defaultGroups' => $defaultGroups,
+@@ -238,11 +249,11 @@ public function createRootAction(Request $request)
+         return $this->render(
+             '@PrestaShop/Admin/Sell/Catalog/Categories/create_root.html.twig',
+             [
++                'help_link' => $this->generateSidebarLink($request->attributes->get('_legacy_controller')),
++                'enableSidebar' => true,
+                 'allowMenuThumbnailsUpload' => true,
+                 'rootCategoryForm' => $rootCategoryForm->createView(),
+                 'defaultGroups' => $defaultGroups,
+-                'categoryUrl' => $this->get('prestashop.adapter.shop.url.category_provider')
+-                    ->getUrl(0, '{friendly-url}'),
+             ]
+         );
+     }
+@@ -318,14 +329,13 @@ public function editAction($categoryId, Request $request)
+             '@PrestaShop/Admin/Sell/Catalog/Categories/edit.html.twig',
+             [
+                 'categoryId' => $categoryId,
++                'help_link' => $this->generateSidebarLink($request->attributes->get('_legacy_controller')),
++                'enableSidebar' => true,
+                 'allowMenuThumbnailsUpload' => $editableCategory->canContainMoreMenuThumbnails(),
+-                'maxMenuThumbnails' => count(MenuThumbnailId::ALLOWED_ID_VALUES),
+                 'contextLangId' => $this->getContextLangId(),
+                 'editCategoryForm' => $categoryForm->createView(),
+                 'editableCategory' => $editableCategory,
+                 'defaultGroups' => $defaultGroups,
+-                'categoryUrl' => $this->get('prestashop.adapter.shop.url.category_provider')
+-                    ->getUrl($categoryId, '{friendly-url}'),
+             ]
+         );
+     }
+@@ -363,7 +373,7 @@ public function editRootAction($categoryId, Request $request)
+         $rootCategoryFormHandler = $this->get('prestashop.core.form.identifiable_object.handler.root_category_form_handler');
+ 
+         try {
+-            $rootCategoryForm = $rootCategoryFormBuilder->getFormFor((int) $categoryId);
++            $rootCategoryForm = $rootCategoryFormBuilder->getFormFor((int) $categoryId, []);
+         } catch (Exception $exception) {
+             $this->addFlash('error', $this->getErrorMessageForException($exception, $this->getErrorMessages()));
+ 
+@@ -390,15 +400,14 @@ public function editRootAction($categoryId, Request $request)
+         return $this->render(
+             '@PrestaShop/Admin/Sell/Catalog/Categories/edit_root.html.twig',
+             [
++                'help_link' => $this->generateSidebarLink($request->attributes->get('_legacy_controller')),
++                'enableSidebar' => true,
+                 'categoryId' => $categoryId,
+-                'allowMenuThumbnailsUpload' => $editableCategory->canContainMoreMenuThumbnails(),
+                 'maxMenuThumbnails' => count(MenuThumbnailId::ALLOWED_ID_VALUES),
+                 'contextLangId' => $this->getContextLangId(),
+                 'editRootCategoryForm' => $rootCategoryForm->createView(),
+                 'editableCategory' => $editableCategory,
+                 'defaultGroups' => $defaultGroups,
+-                'categoryUrl' => $this->get('prestashop.adapter.shop.url.category_provider')
+-                    ->getUrl($categoryId, '{friendly-url}'),
+             ]
+         );
+     }
+diff --git a/src/PrestaShopBundle/Form/Admin/Catalog/Category/AbstractCategoryType.php b/src/PrestaShopBundle/Form/Admin/Catalog/Category/AbstractCategoryType.php
+index a5909b7a0aaae..bcab60b954909 100644
+--- a/src/PrestaShopBundle/Form/Admin/Catalog/Category/AbstractCategoryType.php
++++ b/src/PrestaShopBundle/Form/Admin/Catalog/Category/AbstractCategoryType.php
+@@ -26,25 +26,30 @@
+ 
+ namespace PrestaShopBundle\Form\Admin\Catalog\Category;
+ 
+-use PrestaShop\PrestaShop\Core\ConfigurationInterface;
+ use PrestaShop\PrestaShop\Core\ConstraintValidator\Constraints\CleanHtml;
+ use PrestaShop\PrestaShop\Core\ConstraintValidator\Constraints\DefaultLanguage;
++use PrestaShop\PrestaShop\Core\ConstraintValidator\Constraints\TypedRegex;
++use PrestaShop\PrestaShop\Core\ConstraintValidator\TypedRegexValidator;
++use PrestaShop\PrestaShop\Core\Domain\Category\CategorySettings;
++use PrestaShop\PrestaShop\Core\Domain\Category\QueryResult\EditableCategory;
+ use PrestaShop\PrestaShop\Core\Domain\Category\SeoSettings;
++use PrestaShop\PrestaShop\Core\Domain\Category\ValueObject\MenuThumbnailId;
+ use PrestaShop\PrestaShop\Core\Feature\FeatureInterface;
++use PrestaShopBundle\Form\Admin\Type\CategorySeoPreviewType;
+ use PrestaShopBundle\Form\Admin\Type\FormattedTextareaType;
++use PrestaShopBundle\Form\Admin\Type\ImageWithPreviewType;
+ use PrestaShopBundle\Form\Admin\Type\Material\MaterialChoiceTableType;
+ use PrestaShopBundle\Form\Admin\Type\ShopChoiceTreeType;
+ use PrestaShopBundle\Form\Admin\Type\SwitchType;
+ use PrestaShopBundle\Form\Admin\Type\TextWithRecommendedLengthType;
+ use PrestaShopBundle\Form\Admin\Type\TranslatableType;
+-use PrestaShopBundle\Form\Admin\Type\TranslateType;
+ use PrestaShopBundle\Form\Admin\Type\TranslatorAwareType;
+-use Symfony\Component\Form\Extension\Core\Type\FileType;
++use PrestaShopBundle\Service\Routing\Router;
+ use Symfony\Component\Form\Extension\Core\Type\TextType;
+ use Symfony\Component\Form\FormBuilderInterface;
++use Symfony\Component\OptionsResolver\OptionsResolver;
+ use Symfony\Component\Validator\Constraints\Length;
+ use Symfony\Component\Validator\Constraints\NotBlank;
+-use Symfony\Component\Validator\Constraints\Regex;
+ use Symfony\Contracts\Translation\TranslatorInterface;
+ 
+ /**
+@@ -63,29 +68,29 @@ abstract class AbstractCategoryType extends TranslatorAwareType
+     private $multistoreFeature;
+ 
+     /**
+-     * @var ConfigurationInterface
++     * @var Router
+      */
+-    private $configuration;
++    private $router;
+ 
+     /**
+      * @param TranslatorInterface $translator
+      * @param array $locales
+      * @param array $customerGroupChoices
+      * @param FeatureInterface $multistoreFeature
+-     * @param ConfigurationInterface $configuration
++     * @param Router $router
+      */
+     public function __construct(
+         TranslatorInterface $translator,
+         array $locales,
+         array $customerGroupChoices,
+         FeatureInterface $multistoreFeature,
+-        ConfigurationInterface $configuration
++        Router $router
+     ) {
+         parent::__construct($translator, $locales);
+ 
+         $this->customerGroupChoices = $customerGroupChoices;
+         $this->multistoreFeature = $multistoreFeature;
+-        $this->configuration = $configuration;
++        $this->router = $router;
+     }
+ 
+     /**
+@@ -93,25 +98,41 @@ public function __construct(
+      */
+     public function buildForm(FormBuilderInterface $builder, array $options)
+     {
++        $genericCharactersHint = $this->trans('Invalid characters: %s', 'Admin.Notifications.Info', [TypedRegexValidator::CATALOG_CHARS]);
++        /* @var EditableCategory $editableCategory */
+         $builder
+             ->add('name', TranslatableType::class, [
++                'label' => $this->trans('Name', 'Admin.Global'),
++                'help' => $genericCharactersHint,
+                 'type' => TextType::class,
+                 'constraints' => [
+                     new DefaultLanguage(),
+                 ],
+                 'options' => [
++                    'attr' => [
++                        'maxlength' => CategorySettings::MAX_TITLE_LENGTH,
++                    ],
+                     'constraints' => [
+-                        new Regex([
+-                            'pattern' => '/^[^<>;=#{}]*$/u',
+-                            'message' => $this->trans('%s is invalid.', 'Admin.Notifications.Error'),
++                        new TypedRegex([
++                            'type' => TypedRegex::TYPE_CATALOG_NAME,
++                        ]),
++                        new Length([
++                            'max' => CategorySettings::MAX_TITLE_LENGTH,
++                            'maxMessage' => $this->trans(
++                                'This field cannot be longer than %limit% characters.',
++                                'Admin.Notifications.Error',
++                                [
++                                    '%limit%' => CategorySettings::MAX_TITLE_LENGTH,
++                                ]
++                            ),
+                         ]),
+                     ],
+                 ],
+             ])
+-            ->add('description', TranslateType::class, [
++            ->add('description', TranslatableType::class, [
++                'label' => $this->trans('Description', 'Admin.Global'),
++                'help' => $genericCharactersHint,
+                 'type' => FormattedTextareaType::class,
+-                'locales' => $this->locales,
+-                'hideTabs' => false,
+                 'required' => false,
+                 'options' => [
+                     'constraints' => [
+@@ -121,10 +142,10 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+                     ],
+                 ],
+             ])
+-            ->add('additional_description', TranslateType::class, [
++            ->add('additional_description', TranslatableType::class, [
++                'label' => $this->trans('Additional description', 'Admin.Catalog.Feature'),
++                'help' => $genericCharactersHint,
+                 'type' => FormattedTextareaType::class,
+-                'locales' => $this->locales,
+-                'hideTabs' => false,
+                 'required' => false,
+                 'options' => [
+                     'constraints' => [
+@@ -135,19 +156,56 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+                 ],
+             ])
+             ->add('active', SwitchType::class, [
++                'label' => $this->trans('Enabled', 'Admin.Global'),
++                'help' => $this->trans(
++                        'If you want a category to appear in your store\'s menu, configure your menu module in [1]Modules > Module Manager[/1].',
++                        'Admin.Catalog.Help',
++                        [
++                            '[1]' => '<a href="' . $this->router->generate('admin_module_manage') . '" target="_blank" rel="noopener noreferrer nofollow">',
++                            '[/1]' => '</a>',
++                        ]
++                    ),
+                 'required' => false,
+             ])
+-            ->add('cover_image', FileType::class, [
++            ->add('cover_image', ImageWithPreviewType::class, [
++                'label' => $this->trans('Category cover image', 'Admin.Catalog.Feature'),
++                'help' => $this->trans('This is the cover image for your category: it will be displayed on the category\'s page. The description will appear in its top-left corner.', 'Admin.Catalog.Help'),
+                 'required' => false,
++                'can_be_deleted' => true,
++                'show_size' => true,
++                'csrf_delete_token' => 'delete-cover-image',
+             ])
+-            ->add('thumbnail_image', FileType::class, [
++            ->add('thumbnail_image', ImageWithPreviewType::class, [
++                'label' => $this->trans('Category thumbnail', 'Admin.Catalog.Feature'),
++                'help' => $this->trans('It will display a thumbnail on the parent category\'s page, if the theme allows it.', 'Admin.Catalog.Help'),
+                 'required' => false,
++                'can_be_deleted' => false,
++                'show_size' => true,
+             ])
+-            ->add('menu_thumbnail_images', FileType::class, [
++            ->add('menu_thumbnail_images', ImageWithPreviewType::class, [
++                'label' => $this->trans('Menu thumbnails', 'Admin.Catalog.Feature'),
++                'help' => $this->trans('It will display a thumbnail representing the category in the menu, if the theme allows it.', 'Admin.Catalog.Help'),
+                 'multiple' => true,
+                 'required' => false,
++                'can_be_deleted' => true,
++                'warning_message' => $this->trans(
++                    'You have reached the limit (%limit%) of files to upload, please remove files to continue uploading',
++                    'Admin.Catalog.Notification',
++                    [
++                        '%limit%' => count(MenuThumbnailId::ALLOWED_ID_VALUES),
++                    ]
++                ),
++                'csrf_delete_token' => 'delete-menu-thumbnail',
+             ])
++            ->add('seo_preview', CategorySeoPreviewType::class,
++                [
++                    'label' => $this->trans('SEO preview', 'Admin.Global'),
++                    'required' => false,
++                ]
++            )
+             ->add('meta_title', TranslatableType::class, [
++                'label' => $this->trans('Meta title', 'Admin.Global'),
++                'help' => $genericCharactersHint,
+                 'type' => TextWithRecommendedLengthType::class,
+                 'required' => false,
+                 'options' => [
+@@ -160,9 +218,8 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+                         ),
+                     ],
+                     'constraints' => [
+-                        new Regex([
+-                            'pattern' => '/^[^<>={}]*$/u',
+-                            'message' => $this->trans('%s is invalid.', 'Admin.Notifications.Error'),
++                        new TypedRegex([
++                            'type' => TypedRegex::TYPE_GENERIC_NAME,
+                         ]),
+                         new Length([
+                             'max' => SeoSettings::MAX_TITLE_LENGTH,
+@@ -178,6 +235,8 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+                 ],
+             ])
+             ->add('meta_description', TranslatableType::class, [
++                'label' => $this->trans('Meta description', 'Admin.Global'),
++                'help' => $genericCharactersHint,
+                 'required' => false,
+                 'type' => TextWithRecommendedLengthType::class,
+                 'options' => [
+@@ -193,9 +252,8 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+                         ),
+                     ],
+                     'constraints' => [
+-                        new Regex([
+-                            'pattern' => '/^[^<>={}]*$/u',
+-                            'message' => $this->trans('%s is invalid.', 'Admin.Notifications.Error'),
++                        new TypedRegex([
++                            'type' => TypedRegex::TYPE_GENERIC_NAME,
+                         ]),
+                         new Length([
+                             'max' => SeoSettings::MAX_DESCRIPTION_LENGTH,
+@@ -211,15 +269,28 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+                 ],
+             ])
+             ->add('meta_keyword', TranslatableType::class, [
++                'label' => $this->trans('Meta keywords', 'Admin.Global'),
++                'help' => $this->trans('To add tags, press the \'enter\' key. You can also use the \'comma\' key. Invalid characters: <>;=#{}', 'Admin.Shopparameters.Help')
++                    . '<br>' . $genericCharactersHint,
+                 'required' => false,
+                 'options' => [
+                     'constraints' => [
+-                        new Regex([
+-                            'pattern' => '/^[^<>={}]*$/u',
+-                            'message' => $this->trans('%s is invalid.', 'Admin.Notifications.Error'),
++                        new TypedRegex([
++                            'type' => TypedRegex::TYPE_GENERIC_NAME,
++                        ]),
++                        new Length([
++                            'max' => SeoSettings::MAX_KEYWORDS_LENGTH,
++                            'maxMessage' => $this->trans(
++                                'This field cannot be longer than %limit% characters.',
++                                'Admin.Notifications.Error',
++                                [
++                                    '%limit%' => SeoSettings::MAX_KEYWORDS_LENGTH,
++                                ]
++                            ),
+                         ]),
+                     ],
+                     'attr' => [
++                        'maxlength' => SeoSettings::MAX_KEYWORDS_LENGTH,
+                         'class' => 'js-taggable-field',
+                         'placeholder' => $this->trans('Add tag', 'Admin.Actions'),
+                     ],
+@@ -227,20 +298,36 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+                 ],
+             ])
+             ->add('link_rewrite', TranslatableType::class, [
++                'label' => $this->trans('Friendly URL', 'Admin.Global'),
++                'help' => $this->trans('Allowed characters: letters, numbers, underscores (_) and hyphens (-). To allow more characters, enable the \'Accented URL\' feature in Shop Parameters > Traffic & SEO.', 'Admin.Catalog.Help'),
+                 'type' => TextType::class,
+                 'constraints' => [
+                     new DefaultLanguage(),
+                 ],
+                 'options' => [
++                    'attr' => [
++                        'maxlength' => CategorySettings::MAX_TITLE_LENGTH,
++                    ],
+                     'constraints' => [
+-                        new Regex([
+-                            'pattern' => (bool) $this->configuration->get('PS_ALLOW_ACCENTED_CHARS_URL') ? '/^[_a-zA-Z0-9\x{0600}-\x{06FF}\pL\pS-]+$/u' : '/^[^<>={}]*$/u',
+-                            'message' => $this->trans('%s is invalid.', 'Admin.Notifications.Error'),
++                        new TypedRegex([
++                            'type' => TypedRegex::TYPE_LINK_REWRITE,
++                        ]),
++                        new Length([
++                            'max' => CategorySettings::MAX_TITLE_LENGTH,
++                            'maxMessage' => $this->trans(
++                                'This field cannot be longer than %limit% characters.',
++                                'Admin.Notifications.Error',
++                                [
++                                    '%limit%' => CategorySettings::MAX_TITLE_LENGTH,
++                                ]
++                            ),
+                         ]),
+                     ],
+                 ],
+             ])
+             ->add('group_association', MaterialChoiceTableType::class, [
++                'label' => $this->trans('Group access', 'Admin.Catalog.Feature'),
++                'help' => $this->trans('Select the customer groups which will have access to this category.', 'Admin.Catalog.Help'),
+                 'choices' => $this->customerGroupChoices,
+                 'required' => true,
+                 'constraints' => [
+@@ -251,7 +338,21 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+             ]);
+ 
+         if ($this->multistoreFeature->isUsed()) {
+-            $builder->add('shop_association', ShopChoiceTreeType::class);
++            $builder->add('shop_association', ShopChoiceTreeType::class, [
++                'label' => $this->trans('Shop association', 'Admin.Global'),
++            ]);
+         }
+     }
++
++    /**
++     * {@inheritdoc}
++     */
++    public function configureOptions(OptionsResolver $resolver)
++    {
++        $resolver
++            ->setDefaults([
++                'disable_menu_thumbnails_upload' => null,
++            ])
++            ->setAllowedTypes('disable_menu_thumbnails_upload', ['bool', 'null']);
++    }
+ }
+diff --git a/src/PrestaShopBundle/Form/Admin/Catalog/Category/CategoryType.php b/src/PrestaShopBundle/Form/Admin/Catalog/Category/CategoryType.php
+index de67031d8be19..bed056f84c8c4 100644
+--- a/src/PrestaShopBundle/Form/Admin/Catalog/Category/CategoryType.php
++++ b/src/PrestaShopBundle/Form/Admin/Catalog/Category/CategoryType.php
+@@ -59,6 +59,7 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+         $builder
+             ->add('id_parent', CategoryChoiceTreeType::class, [
+                 'disabled_values' => $disabledCategories,
++                'label' => $this->trans('Parent category', 'Admin.Catalog.Feature'),
+             ])
+         ;
+     }
+@@ -68,6 +69,7 @@ public function buildForm(FormBuilderInterface $builder, array $options)
+      */
+     public function configureOptions(OptionsResolver $resolver)
+     {
++        parent::configureOptions($resolver);
+         $resolver
+             ->setDefaults([
+                 'id_category' => null,
+diff --git a/src/PrestaShopBundle/Form/Admin/Type/CategorySeoPreviewType.php b/src/PrestaShopBundle/Form/Admin/Type/CategorySeoPreviewType.php
+new file mode 100644
+index 0000000000000..17bf14c3aa975
+--- /dev/null
++++ b/src/PrestaShopBundle/Form/Admin/Type/CategorySeoPreviewType.php
+@@ -0,0 +1,64 @@
++<?php
++/**
++ * Copyright since 2007 PrestaShop SA and Contributors
++ * PrestaShop is an International Registered Trademark & Property of PrestaShop SA
++ *
++ * NOTICE OF LICENSE
++ *
++ * This source file is subject to the Open Software License (OSL 3.0)
++ * that is bundled with this package in the file LICENSE.md.
++ * It is also available through the world-wide-web at this URL:
++ * https://opensource.org/licenses/OSL-3.0
++ * If you did not receive a copy of the license and are unable to
++ * obtain it through the world-wide-web, please send an email
++ * to license@prestashop.com so we can send you a copy immediately.
++ *
++ * DISCLAIMER
++ *
++ * Do not edit or add to this file if you wish to upgrade PrestaShop to newer
++ * versions in the future. If you wish to customize PrestaShop for your
++ * needs please refer to https://devdocs.prestashop.com/ for more information.
++ *
++ * @author    PrestaShop SA and Contributors <contact@prestashop.com>
++ * @copyright Since 2007 PrestaShop SA and Contributors
++ * @license   https://opensource.org/licenses/OSL-3.0 Open Software License (OSL 3.0)
++ */
++declare(strict_types=1);
++
++namespace PrestaShopBundle\Form\Admin\Type;
++
++use Symfony\Component\Form\AbstractType;
++use Symfony\Component\Form\FormInterface;
++use Symfony\Component\Form\FormView;
++use Symfony\Component\OptionsResolver\OptionsResolver;
++
++/**
++ * This type is used to show seo preview for category
++ */
++class CategorySeoPreviewType extends AbstractType
++{
++    public function buildView(FormView $view, FormInterface $form, array $options)
++    {
++        parent::buildView($view, $form, $options);
++        $view->vars['category_url'] = $options['category_url'];
++    }
++
++    public function configureOptions(OptionsResolver $resolver)
++    {
++        parent::configureOptions($resolver);
++        $resolver->setDefaults([
++            'category_url' => null,
++        ])
++            ->setAllowedTypes('category_url', ['null', 'string']);
++    }
++
++    /**
++     * Returns the block prefix of this type.
++     *
++     * @return string The prefix name
++     */
++    public function getBlockPrefix()
++    {
++        return 'category_seo_preview';
++    }
++}
+diff --git a/src/PrestaShopBundle/Form/Admin/Type/ImageWithPreviewType.php b/src/PrestaShopBundle/Form/Admin/Type/ImageWithPreviewType.php
+new file mode 100644
+index 0000000000000..c6aa1e70695b8
+--- /dev/null
++++ b/src/PrestaShopBundle/Form/Admin/Type/ImageWithPreviewType.php
+@@ -0,0 +1,84 @@
++<?php
++/**
++ * Copyright since 2007 PrestaShop SA and Contributors
++ * PrestaShop is an International Registered Trademark & Property of PrestaShop SA
++ *
++ * NOTICE OF LICENSE
++ *
++ * This source file is subject to the Open Software License (OSL 3.0)
++ * that is bundled with this package in the file LICENSE.md.
++ * It is also available through the world-wide-web at this URL:
++ * https://opensource.org/licenses/OSL-3.0
++ * If you did not receive a copy of the license and are unable to
++ * obtain it through the world-wide-web, please send an email
++ * to license@prestashop.com so we can send you a copy immediately.
++ *
++ * DISCLAIMER
++ *
++ * Do not edit or add to this file if you wish to upgrade PrestaShop to newer
++ * versions in the future. If you wish to customize PrestaShop for your
++ * needs please refer to https://devdocs.prestashop.com/ for more information.
++ *
++ * @author    PrestaShop SA and Contributors <contact@prestashop.com>
++ * @copyright Since 2007 PrestaShop SA and Contributors
++ * @license   https://opensource.org/licenses/OSL-3.0 Open Software License (OSL 3.0)
++ */
++
++declare(strict_types=1);
++
++namespace PrestaShopBundle\Form\Admin\Type;
++
++use Symfony\Component\Form\Extension\Core\Type\FileType;
++use Symfony\Component\Form\FormInterface;
++use Symfony\Component\Form\FormView;
++use Symfony\Component\OptionsResolver\OptionsResolver;
++
++/**
++ * This form is used to show file type with preview images
++ */
++class ImageWithPreviewType extends FileType
++{
++    public function buildView(FormView $view, FormInterface $form, array $options)
++    {
++        parent::buildView($view, $form, $options);
++        $view->vars['download_url'] = $options['download_url'];
++
++        /*
++         * Indicates if image can be deleted.
++         * If image can be deleted you also need to have csrf_delete_token which is checked in delete action.
++         */
++        $view->vars['can_be_deleted'] = $options['can_be_deleted'];
++        $view->vars['csrf_delete_token'] = $options['csrf_delete_token'];
++        $view->vars['show_size'] = $options['show_size'];
++
++        /* A warning message that will be shown if field is disabled.*/
++        $view->vars['warning_message'] = $options['warning_message'];
++    }
++
++    public function configureOptions(OptionsResolver $resolver)
++    {
++        parent::configureOptions($resolver);
++        $resolver->setDefaults([
++            'download_url' => null,
++            'can_be_deleted' => false,
++            'csrf_delete_token' => null,
++            'show_size' => false,
++            'warning_message' => null,
++            'data_class' => null,
++        ])
++            ->setAllowedTypes('can_be_deleted', ['bool'])
++            ->setAllowedTypes('download_url', ['null', 'string'])
++            ->setAllowedTypes('csrf_delete_token', ['null', 'string'])
++            ->setAllowedTypes('show_size', ['bool'])
++            ->setAllowedTypes('warning_message', ['null', 'string'])
++        ;
++    }
++
++    /**
++     * {@inheritdoc}
++     */
++    public function getBlockPrefix()
++    {
++        return 'image_with_preview';
++    }
++}
+diff --git a/src/PrestaShopBundle/Resources/config/services/bundle/form/form_type.yml b/src/PrestaShopBundle/Resources/config/services/bundle/form/form_type.yml
+index 0bfa4bfee2177..8bca77d46ba36 100644
+--- a/src/PrestaShopBundle/Resources/config/services/bundle/form/form_type.yml
++++ b/src/PrestaShopBundle/Resources/config/services/bundle/form/form_type.yml
+@@ -701,7 +701,7 @@ services:
+     arguments:
+       - '@=service("prestashop.core.form.choice_provider.group_by_id").getChoices()'
+       - '@prestashop.adapter.feature.multistore'
+-      - '@prestashop.adapter.legacy.configuration'
++      - '@router'
+     public: true
+ 
+   form.type.category.delete_categories:
+diff --git a/src/PrestaShopBundle/Resources/config/services/core/form/form_data_provider.yml b/src/PrestaShopBundle/Resources/config/services/core/form/form_data_provider.yml
+index 4c44c83e89fc9..178b4e6ac8aa1 100644
+--- a/src/PrestaShopBundle/Resources/config/services/core/form/form_data_provider.yml
++++ b/src/PrestaShopBundle/Resources/config/services/core/form/form_data_provider.yml
+@@ -46,6 +46,8 @@ services:
+       - '@=service("prestashop.adapter.shop.context").getContextListShopID()'
+       - '@=service("prestashop.adapter.legacy.context").getContext().shop.getCategory()'
+       - '@prestashop.adapter.group.group_data_provider'
++      - '@prestashop.adapter.shop.url.category_provider'
++      - '@prestashop.router'
+ 
+   prestashop.core.form.identifiable_object.data_provider.contact_form_data_provider:
+     class: 'PrestaShop\PrestaShop\Core\Form\IdentifiableObject\DataProvider\ContactFormDataProvider'
+diff --git a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/cover_image.html.twig b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/cover_image.html.twig
+index 93c3df685f45e..c990b6743e3c7 100644
+--- a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/cover_image.html.twig
++++ b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/cover_image.html.twig
+@@ -24,13 +24,13 @@
+  *#}
+ 
+ {% block category_cover_image %}
+-  {% if coverImage is defined and coverImage is not null %}
++  {% if preview_image is defined and preview_image is not null %}
+     <div>
+       <form action="">
+         <figure class="figure">
+-          <img src="{{ coverImage.path }}" class="figure-img img-fluid img-thumbnail">
++          <img src="{{ preview_image.path }}" class="figure-img img-fluid img-thumbnail">
+           <figcaption class="figure-caption">
+-            <p>{{ 'File size'|trans({}, 'Admin.Advparameters.Feature') }} {{ coverImage.size }}</p>
++            <p>{{ 'File size'|trans({}, 'Admin.Advparameters.Feature') }} {{ preview_image.size }}</p>
+             <button class="btn btn-outline-danger btn-sm js-form-submit-btn"
+                     data-form-submit-url="{{ path('admin_categories_delete_cover_image', {'categoryId': app.request.get('categoryId')}) }}"
+                     data-form-csrf-token="{{ csrf_token('delete-cover-image') }}"
+diff --git a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/form.html.twig b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/form.html.twig
+index 2e04b6c7e3bbf..0f303a2ad1dbe 100644
+--- a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/form.html.twig
++++ b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/form.html.twig
+@@ -23,7 +23,7 @@
+  * @license   https://opensource.org/licenses/OSL-3.0 Open Software License (OSL 3.0)
+  *#}
+ 
+-{% import '@PrestaShop/Admin/macros.html.twig' as ps %}
++{% form_theme categoryForm '@PrestaShop/Admin/Sell/Catalog/Categories/FormTheme/category.html.twig' %}
+ 
+ {% block category_form_block %}
+ {{ form_start(categoryForm, {'attr': {'data-id': categoryId|default(0)}}) }}
+@@ -33,158 +33,7 @@
+   </h3>
+   <div class="card-body">
+     <div class="form-wrapper">
+-      {{ form_errors(categoryForm) }}
+-
+-      {{ ps.form_group_row(categoryForm.name, {}, {
+-        'label': 'Name'|trans({}, 'Admin.Global'),
+-        'help': 'Invalid characters:'|trans({}, 'Admin.Notifications.Info') ~ ' <>;=#{}'
+-      }) }}
+-
+-      <div class="form-group row">
+-        {{ ps.label_with_help(('Displayed'|trans({}, 'Admin.Global')), ('Click on "%displayed_label%" to index the category on your shop.'|trans({'%displayed_label%': 'Displayed'|trans({}, 'Admin.Global')}, 'Admin.Catalog.Help'))) }}
+-        <div class="col-sm">
+-          {{ form_widget(categoryForm.active) }}
+-          <small class="form-text">
+-            {{ 'If you want a category to appear in the menu of your shop, go to [1]Modules > Module Manager[/1] and configure your menu module.'|trans({
+-              '[1]': '<a href="' ~ path('admin_module_manage') ~ '" target="_blank" rel="noopener noreferrer nofollow">',
+-              '[/1]': '</a>'
+-            }, 'Admin.Catalog.Help')|raw }}
+-          </small>
+-        </div>
+-      </div>
+-
+-      {% if categoryForm.id_parent is defined %}
+-      <div class="form-group row">
+-        <label class="form-control-label">
+-          {% if categoryForm.vars.required %}
+-            <span class="text-danger">*</span>
+-          {% endif %}
+-
+-          {{ 'Parent category'|trans({}, 'Admin.Catalog.Feature') }}
+-        </label>
+-        <div class="col-sm">
+-          {{ form_widget(categoryForm.id_parent) }}
+-        </div>
+-      </div>
+-      {% endif %}
+-
+-      {{ ps.form_group_row(categoryForm.description, {}, {
+-        'label': 'Description'|trans({}, 'Admin.Global'),
+-        'help': 'Invalid characters:'|trans({}, 'Admin.Notifications.Info') ~ ' <>;=#{}'
+-      }) }}
+-
+-      {{ ps.form_group_row(categoryForm.additional_description, {}, {
+-        'label': 'Additional description'|trans({}, 'Admin.Catalog.Feature'),
+-        'help': 'Invalid characters:'|trans({}, 'Admin.Notifications.Info') ~ ' <>;=#{}'
+-      }) }}
+-
+-      <div class="form-group row">
+-        <label class="form-control-label">
+-          {{ 'Category cover image'|trans({}, 'Admin.Catalog.Feature') }}
+-        </label>
+-        <div class="col-sm">
+-          {% include '@PrestaShop/Admin/Sell/Catalog/Categories/Blocks/cover_image.html.twig' %}
+-
+-          {{ form_widget(categoryForm.cover_image) }}
+-
+-          <small class="form-text">
+-            {{ 'This is the main image for your category, displayed in the category page. The category description will overlap this image and appear in its top-left corner.'|trans({}, 'Admin.Catalog.Help') }}
+-          </small>
+-        </div>
+-      </div>
+-
+-      <div class="form-group row">
+-        <label class="form-control-label">
+-          {{ 'Category thumbnail'|trans({}, 'Admin.Catalog.Feature') }}
+-        </label>
+-        <div class="col-sm">
+-          {% include '@PrestaShop/Admin/Sell/Catalog/Categories/Blocks/thumbnail_image.html.twig' %}
+-
+-          {{ form_widget(categoryForm.thumbnail_image) }}
+-
+-          <small class="form-text">
+-            {{ 'Displays a small image in the parent category\'s page, if the theme allows it.'|trans({}, 'Admin.Catalog.Help') }}
+-          </small>
+-        </div>
+-      </div>
+-
+-      <div class="form-group row">
+-        <label class="form-control-label">
+-          {{ 'Menu thumbnails'|trans({}, 'Admin.Catalog.Feature') }}
+-        </label>
+-        <div class="col-sm">
+-          {% include '@PrestaShop/Admin/Sell/Catalog/Categories/Blocks/menu_thumbnail_images.html.twig' %}
+-
+-          {% if allowMenuThumbnailsUpload %}
+-            {{ form_widget(categoryForm.menu_thumbnail_images) }}
+-          {% else %}
+-            <div class="d-none">
+-              {{ form_widget(categoryForm.menu_thumbnail_images) }}
+-            </div>
+-
+-            <div class="alert alert-warning" role="alert">
+-              <p class="alert-text">
+-                {{ 'You have reached the limit (%s) of files to upload, please remove files to continue uploading'|trans({'%s': maxMenuThumbnails}, 'Admin.Catalog.Notification') }}
+-              </p>
+-            </div>
+-          {% endif %}
+-          <small class="form-text">
+-            {{ 'The category thumbnail appears in the menu as a small image representing the category, if the theme allows it.'|trans({}, 'Admin.Catalog.Help') }}
+-          </small>
+-        </div>
+-      </div>
+-
+-      {{ renderhook('displayBackOfficeCategory') }}
+-
+-      {# Do not display category preview while creating a category #}
+-      {% if categoryUrl is not null %}
+-        {% block category_tool_serp %}
+-          <div class="form-group row">
+-            <label class="form-control-label">{{ 'SEO preview'|trans({}, 'Admin.Global') }}</label>
+-            <div class="col-sm">
+-              <div id="serp-app" data-category-url="{{ categoryUrl }}"></div>
+-              <small class="form-text">
+-                {{ 'Here is a preview of how your page will appear in search engine results.'|trans({}, 'Admin.Global') }}
+-              </small>
+-            </div>
+-          </div>
+-        {% endblock %}
+-      {% endif %}
+-
+-      <div class="form-group row">
+-        {{ ps.label_with_help(('Meta title'|trans({}, 'Admin.Global')), ('Invalid characters:'|trans({}, 'Admin.Notifications.Info') ~ ' <>;=#{}')) }}
+-        <div class="col-sm">
+-          {{ form_widget(categoryForm.meta_title) }}
+-        </div>
+-      </div>
+-
+-      <div class="form-group row">
+-        {{ ps.label_with_help(('Meta description'|trans({}, 'Admin.Global')), ('Invalid characters:'|trans({}, 'Admin.Notifications.Info') ~ ' <>;=#{}')) }}
+-        <div class="col-sm">
+-          {{ form_widget(categoryForm.meta_description) }}
+-        </div>
+-      </div>
+-
+-      {% set metaKeywordHelp %}
+-        {{ 'To add tags, click in the field, write something, and then press the "Enter" key.'|trans({}, 'Admin.Shopparameters.Help') }}
+-        {{ 'Invalid characters:'|trans({}, 'Admin.Notifications.Info') ~ ' <>;=#{}' }}
+-      {% endset %}
+-
+-      {{ ps.form_group_row(categoryForm.meta_keyword, {}, {
+-        'label': 'Meta keywords'|trans({}, 'Admin.Global'),
+-        'help': metaKeywordHelp
+-      }) }}
+-
+-      {{ ps.form_group_row(categoryForm.link_rewrite, {}, {
+-        'label': 'Friendly URL'|trans({}, 'Admin.Global'),
+-        'help': 'Only letters, numbers, underscore (_) and the minus (-) character are allowed.'|trans({}, 'Admin.Catalog.Help')
+-      }) }}
+-
+-      {{ ps.form_group_row(categoryForm.group_association, {}, {
+-        'label': 'Group access'|trans({}, 'Admin.Catalog.Feature'),
+-        'help': 'Mark all of the customer groups which you would like to have access to this category.'|trans({}, 'Admin.Catalog.Help')
+-      }) }}
+-
++      {{ form_widget(categoryForm) }}
+       <div class="form-group row">
+         <label class="form-control-label"></label>
+         <div class="col-sm">
+@@ -199,21 +48,6 @@
+           </div>
+         </div>
+       </div>
+-
+-      {% if categoryForm.shop_association is defined %}
+-        <div class="form-group row">
+-          <label class="form-control-label">
+-            {{ 'Shop association'|trans({}, 'Admin.Global') }}
+-          </label>
+-          <div class="col-sm">
+-            {{ form_widget(categoryForm.shop_association) }}
+-          </div>
+-        </div>
+-      {% endif %}
+-
+-      {% block category_form_rest %}
+-        {{ form_rest(categoryForm) }}
+-      {% endblock %}
+     </div>
+   </div>
+   <div class="card-footer">
+diff --git a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/menu_thumbnail_images.html.twig b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/menu_thumbnail_images.html.twig
+index 5b95ff65479f1..e034d3b6e9d1b 100644
+--- a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/menu_thumbnail_images.html.twig
++++ b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/menu_thumbnail_images.html.twig
+@@ -24,14 +24,14 @@
+  *#}
+ 
+ {% block category_menu_thumbnails %}
+-  {% if menuThumbnailImages is defined and menuThumbnailImages is not empty %}
++  {% if preview_images is defined and preview_images is not empty %}
+     <div>
+-      {% for menuThumbnail in menuThumbnailImages %}
++      {% for menuThumbnail in preview_images %}
+         <figure class="figure">
+           <img src="{{ menuThumbnail.path }}" class="figure-img img-fluid img-thumbnail">
+           <figcaption class="figure-caption">
+             <button class="btn btn-outline-danger btn-sm js-form-submit-btn"
+-                    data-form-submit-url="{{ path('admin_categories_delete_menu_thumbnail', {'categoryId': editableCategory.id.value, 'menuThumbnailId': menuThumbnail.id}) }}"
++                    data-form-submit-url="{{ path('admin_categories_delete_menu_thumbnail', {'categoryId': category_id, 'menuThumbnailId': menuThumbnail.id}) }}"
+                     data-form-csrf-token="{{ csrf_token('delete-menu-thumbnail') }}"
+             >
+               <i class="material-icons">
+diff --git a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/thumbnail_image.html.twig b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/thumbnail_image.html.twig
+index 1c768efbde4d2..40a712da66bf8 100644
+--- a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/thumbnail_image.html.twig
++++ b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/Blocks/thumbnail_image.html.twig
+@@ -24,11 +24,11 @@
+  *#}
+ 
+ {% block category_thumbnail_image %}
+-  {% if thumbnailImage is defined and thumbnailImage is not null %}
++  {% if preview_image is defined and preview_image is not null %}
+     <div>
+       <figure class="figure">
+-        <img src="{{ thumbnailImage.path }}" class="figure-img img-fluid img-thumbnail">
+-        <figcaption class="figure-caption">{{ 'File size'|trans({}, 'Admin.Advparameters.Feature') }} {{ thumbnailImage.size }}</figcaption>
++        <img src="{{ preview_image.path }}" class="figure-img img-fluid img-thumbnail">
++        <figcaption class="figure-caption">{{ 'File size'|trans({}, 'Admin.Advparameters.Feature') }} {{ preview_image.size }}</figcaption>
+       </figure>
+     </div>
+   {% endif %}
+diff --git a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/FormTheme/category.html.twig b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/FormTheme/category.html.twig
+new file mode 100644
+index 0000000000000..40eb2ce89598f
+--- /dev/null
++++ b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/FormTheme/category.html.twig
+@@ -0,0 +1,58 @@
++{% extends '@PrestaShop/Admin/TwigTemplateForm/prestashop_ui_kit.html.twig' %}
++
++{% block category_seo_preview_widget %}
++    <div id="serp-app" data-category-url="{{ category_url }}"></div>
++    <small class="form-text">
++      {{ 'Here is a preview of how your page will appear in search engine results.'|trans({}, 'Admin.Global') }}
++    </small>
++{% endblock category_seo_preview_widget %}
++
++{% block image_with_preview_widget %}
++  {% if data is defined and data is not empty %}
++    <div>
++      {% for preview_image in data %}
++        {% if can_be_deleted %}
++          <figure class="figure">
++            <img src="{{ preview_image.image_path }}" class="figure-img img-fluid img-thumbnail">
++            <figcaption class="figure-caption">
++              {% if show_size %}
++                <p>{{ 'File size'|trans({}, 'Admin.Advparameters.Feature') }} {{ preview_image.size }}</p>
++              {% endif %}
++              <button class="btn btn-outline-danger btn-sm js-form-submit-btn"
++                      data-form-submit-url="{{ preview_image.delete_path }}"
++                      data-form-csrf-token="{{ csrf_token(csrf_delete_token) }}"
++              >
++                <i class="material-icons">
++                  delete_forever
++                </i>
++                {{ 'Delete'|trans({}, 'Admin.Actions') }}
++              </button>
++            </figcaption>
++          </figure>
++        {% else %}
++          {% for preview_image in data %}
++            <figure class="figure">
++              <img src="{{ preview_image.path }}" class="figure-img img-fluid img-thumbnail">
++              {% if show_size %}
++                <figcaption class="figure-caption">{{ 'File size'|trans({}, 'Admin.Advparameters.Feature') }} {{ preview_image.size }}</figcaption>
++              {% endif %}
++            </figure>
++          {% endfor %}
++        {% endif %}
++      {% endfor %}
++    </div>
++  {% endif %}
++  {% if form.parent.vars.data.disabled_menu_thumbnail_upload and warning_message is not null %}
++    <div class="d-none">
++      {{ block('file_widget') }}
++    </div>
++
++    <div class="alert alert-warning" role="alert">
++      <p class="alert-text">
++        {{ warning_message }}
++      </p>
++    </div>
++  {% else %}
++    {{ block('file_widget') }}
++  {% endif %}
++{% endblock image_with_preview_widget %}
+diff --git a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/edit.html.twig b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/edit.html.twig
+index 64216f8ebca31..c995bdd3e86c6 100644
+--- a/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/edit.html.twig
++++ b/src/PrestaShopBundle/Resources/views/Admin/Sell/Catalog/Categories/edit.html.twig
+@@ -30,9 +30,6 @@
+ {% block content %}
+   {% include '@PrestaShop/Admin/Sell/Catalog/Categories/Blocks/form.html.twig' with {
+     'categoryForm': editCategoryForm,
+-    'thumbnailImage': editableCategory.thumbnailImage,
+-    'coverImage': editableCategory.coverImage,
+-    'menuThumbnailImages': editableCategory.menuThumbnailImages,
+   } %}
+ {% endblock %}
+ 
+diff --git a/tests/Unit/Core/Form/IdentifiableObject/DataHandler/CategoryFormDataHandlerTest.php b/tests/Unit/Core/Form/IdentifiableObject/DataHandler/CategoryFormDataHandlerTest.php
+new file mode 100644
+index 0000000000000..c2aa31d49d62d
+--- /dev/null
++++ b/tests/Unit/Core/Form/IdentifiableObject/DataHandler/CategoryFormDataHandlerTest.php
+@@ -0,0 +1,72 @@
++<?php
++/**
++ * Copyright since 2007 PrestaShop SA and Contributors
++ * PrestaShop is an International Registered Trademark & Property of PrestaShop SA
++ *
++ * NOTICE OF LICENSE
++ *
++ * This source file is subject to the Open Software License (OSL 3.0)
++ * that is bundled with this package in the file LICENSE.md.
++ * It is also available through the world-wide-web at this URL:
++ * https://opensource.org/licenses/OSL-3.0
++ * If you did not receive a copy of the license and are unable to
++ * obtain it through the world-wide-web, please send an email
++ * to license@prestashop.com so we can send you a copy immediately.
++ *
++ * DISCLAIMER
++ *
++ * Do not edit or add to this file if you wish to upgrade PrestaShop to newer
++ * versions in the future. If you wish to customize PrestaShop for your
++ * needs please refer to https://devdocs.prestashop.com/ for more information.
++ *
++ * @author    PrestaShop SA and Contributors <contact@prestashop.com>
++ * @copyright Since 2007 PrestaShop SA and Contributors
++ * @license   https://opensource.org/licenses/OSL-3.0 Open Software License (OSL 3.0)
++ */
++
++declare(strict_types=1);
++
++namespace PrestaShop\PrestaShop\Core\Form\IdentifiableObject\DataHandler;
++
++function scandir($directory, $sorting_order = null, $context = null)
++{
++    return [
++        '1-0_thumb.jpg',
++        '1-1_thumb.jpg',
++    ];
++}
++
++namespace Tests\Unit\Core\Form\IdentifiableObject\DataHandler;
++
++use PHPUnit\Framework\TestCase;
++use PrestaShop\PrestaShop\Core\CommandBus\CommandBusInterface;
++use PrestaShop\PrestaShop\Core\Form\IdentifiableObject\DataHandler\CategoryFormDataHandler;
++use PrestaShop\PrestaShop\Core\Image\Uploader\ImageUploaderInterface;
++use ReflectionClass;
++
++class CategoryFormDataHandlerTest extends TestCase
++{
++    public function testGetAvailableKeys(): void
++    {
++        $commandBusMock = $this->createMock(CommandBusInterface::class);
++        $imageUploaderMock = $this->createMock(ImageUploaderInterface::class);
++        $categoryFormDataHandler = new CategoryFormDataHandler(
++            $commandBusMock,
++            $imageUploaderMock,
++            $imageUploaderMock,
++            $imageUploaderMock
++        );
++
++        $reflectionClass = new ReflectionClass(CategoryFormDataHandler::class);
++
++        $reflectionMethod = $reflectionClass->getMethod('getAvailableKeys');
++        $reflectionMethod->setAccessible(true);
++        $result = $reflectionMethod->invoke($categoryFormDataHandler, 1);
++        self::assertEquals(
++            [
++                2 => 2,
++            ],
++            $result
++        );
++    }
++}

@@ -1,0 +1,14 @@
+{
+  "id": "github__delta-io__delta__pull_4805__comment_2164617196__api_design",
+  "repo": "delta-io/delta",
+  "start_sha": "6930ae315d1c1a65b1ba16f77cae976e9642332a",
+  "locality": {
+    "diff_hunk": "@@ -93,16 +88,18 @@ public static ParsedLogData forFileStatus(FileStatus fileStatus) {\n \n   public static ParsedLogData forInlineData(\n       long version, ParsedLogType type, ColumnarBatch inlineData) {\n-    if (type == ParsedLogType.PUBLISHED_DELTA || type == ParsedLogType.RATIFIED_STAGED_COMMIT) {\n-      throw new IllegalArgumentException(\n-          \"For PUBLISHED_DELTA|RATIFIED_STAGED_COMMIT, use ParsedLogData.forFileStatus() instead\");\n-    } else if (type == ParsedLogType.LOG_COMPACTION) {\n-      throw new IllegalArgumentException(\n-          \"For LOG_COMPACTION, use ParsedLogCompactionData.forInlineData() instead\");\n-    } else if (type.category == ParsedLogCategory.CHECKPOINT) {\n-      return ParsedCheckpointData.forInlineData(version, type, inlineData);\n+    switch (type.category) {\n+      case LOG_COMPACTION:\n+        throw new IllegalArgumentException(",
+    "line": 93,
+    "path": "kernel/kernel-api/src/main/java/io/delta/kernel/internal/files/ParsedLogData.java",
+    "start_line": 93
+  },
+  "category": "api_design",
+  "task_instruction": "Mmm. Sorry I missed this before. I feel like we should rather design the API so this can't happen. My initial thought is, we have `ParsedCheckpointData`, so could we just remove the `type` argument, and then you just have to call on the type you want directly? Perhaps method names change to indicate what type you're getting too.",
+  "inferred_language": "Java"
+}

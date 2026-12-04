@@ -1,0 +1,770 @@
+diff --git a/src-v2/Judge/NTS.Judge.Blazor/Pages/Dashboard/Startlist/History.razor b/src-v2/Judge/NTS.Judge.Blazor/Pages/Dashboard/Startlist/History.razor
+new file mode 100644
+index 000000000..3c9a884ef
+--- /dev/null
++++ b/src-v2/Judge/NTS.Judge.Blazor/Pages/Dashboard/Startlist/History.razor
+@@ -0,0 +1,47 @@
++﻿@using NTS.Domain.Core.Objects
++@using NTS.Domain.Objects
++@using NTS.Domain.Setup.Entities
++@using NTS.Judge.Blazor.Ports
++@using System.Collections
++@using Not.Blazor.TM
++@using Not.Blazor.TM.Models
++@using Not.Extensions
++
++@inherits NotComponent
++
++<NotTrueCenterText Typo="Typo.h5" Content="History" Class="mb-4" />
++
++<MudTabs @ref="@Tabs" PanelClass="px-4 py-6" Elevation="4" Rounded ApplyEffectsToContainer>
++    @foreach (var tab in UserTabs)
++    {
++        <MudTabPanel ID="@tab.Id" Text="@tab.Header">
++            <ChildContent>
++                <NotSimpleTable T="Start" Headings="_tableHeadings"
++                                Items="Starts.Where(s=>tab.Header.Contains(s.PhaseNumber.ToString()))" />
++            </ChildContent>
++        </MudTabPanel>
++    }
++</MudTabs>
++
++@code{
++    [Parameter]
++    public IEnumerable<Start> Starts { get; set; } = new List<Start>();
++
++    string[] _tableHeadings = { "Number", "Athlete", "Loop", "Start Time" };
++    MudTabs Tabs = default!;
++    List<TabModel> UserTabs = new();
++
++    protected override void OnParametersSet()
++    {
++        foreach (var start in Starts)
++        {
++            var tabId = Guid.NewGuid();
++            var tabHeader = $"{@Localizer.Get("Gate")} {start.PhaseNumber}";
++            TabModel tab = new TabModel(tabId, tabHeader);
++            if (!UserTabs.Any(t => t.Header == tab.Header))
++            {
++                UserTabs.Add(tab);
++            }
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/src-v2/Judge/NTS.Judge.Blazor/Pages/Dashboard/Startlist/StartlistPage.razor b/src-v2/Judge/NTS.Judge.Blazor/Pages/Dashboard/Startlist/StartlistPage.razor
+new file mode 100644
+index 000000000..cb66ec577
+--- /dev/null
++++ b/src-v2/Judge/NTS.Judge.Blazor/Pages/Dashboard/Startlist/StartlistPage.razor
+@@ -0,0 +1,29 @@
++﻿@using NTS.Domain.Core.Objects
++@using NTS.Judge.Blazor.Ports
++@using System.Collections
++@using Not.Blazor.TM
++@using Not.Extensions
++
++@attribute [Route(STARTLIST_PAGE)]
++@inherits NotComponent
++
++<NotPage Title="Startlist" Elevation="0" HideMain="@_hideMainFlag" HideMain2="@_hideMain2Flag">
++    <Main>
++        <Upcoming Starts="_behind.Upcoming"/>
++    </Main>
++    <Main2>
++        <History Starts="_behind.History"/>
++    </Main2>
++</NotPage>
++
++@code{
++    [Inject]
++    private IStartlistBehind _behind { get; set; } = default!;
++    bool _hideMainFlag => !_behind.Upcoming.Any();
++    bool _hideMain2Flag => !_behind.History.Any();
++
++    protected override async Task OnInitializedAsync()
++    {
++        await Observe(_behind);
++    }
++}
+\ No newline at end of file
+diff --git a/src-v2/Judge/NTS.Judge.Blazor/Pages/Dashboard/Startlist/Upcoming.razor b/src-v2/Judge/NTS.Judge.Blazor/Pages/Dashboard/Startlist/Upcoming.razor
+new file mode 100644
+index 000000000..0bd964775
+--- /dev/null
++++ b/src-v2/Judge/NTS.Judge.Blazor/Pages/Dashboard/Startlist/Upcoming.razor
+@@ -0,0 +1,46 @@
++﻿@using NTS.Domain.Core.Objects
++@using NTS.Judge.Blazor.Ports
++@using System.Collections
++@using Not.Blazor.TM
++@using Not.Blazor.TM.Models
++@using Not.Extensions
++
++@inherits NotComponent
++
++<MudTabs @ref="@Tabs" PanelClass="px-4 py-6" Elevation="4" Rounded ApplyEffectsToContainer Class="@Class">
++    @foreach (var tab in UserTabs)
++    {
++        <MudTabPanel ID="@tab.Id" Text="@tab.Header">
++            <ChildContent>
++                <NotSimpleTable T="Start" Headings="@_tableHeadings" Items="Starts.Where(s => tab.Header.Contains(s.TotalDistance.ToString()))">
++                    <CustomCellComponent>
++                        <NotTimer StartTime="@context.StartIn()" StopTimerAtTime="-15" />
++                    </CustomCellComponent>
++                </NotSimpleTable>
++                </ChildContent>
++        </MudTabPanel>
++    }
++</MudTabs>
++
++@code {
++    [Parameter]
++    public IEnumerable<Start> Starts { get; set; } = new List<Start>();
++
++    string [] _tableHeadings = { "Number", "Athlete", "Loop", "Start Time", "Start In" };
++    MudTabs Tabs = default!;
++    List<TabModel> UserTabs = new();
++
++    protected override void OnParametersSet()
++    {
++        foreach (var start in Starts)
++        {
++            var tabId = Guid.NewGuid();
++            var tabHeader = $"{@Localizer.Get("Gate")} {start.PhaseNumber}";
++            TabModel tab = new TabModel(tabId, tabHeader);
++            if (!UserTabs.Any(t => t.Header == tab.Header))
++            {
++                UserTabs.Add(tab);
++            }
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/src-v2/Judge/NTS.Judge.Blazor/Pages/Endpoints.cs b/src-v2/Judge/NTS.Judge.Blazor/Pages/Endpoints.cs
+index 83526a5cc..19d430e4d 100644
+--- a/src-v2/Judge/NTS.Judge.Blazor/Pages/Endpoints.cs
++++ b/src-v2/Judge/NTS.Judge.Blazor/Pages/Endpoints.cs
+@@ -16,5 +16,7 @@ public static class Endpoints
+     public const string COMBINATION_UPDATE = "/combination-update";
+     public const string DASHBOARD_PAGE = "/dashboard";
+     public const string RANKLIST_PAGE = "/ranklist";
++    public const string STARTLIST_PAGE = "/startlist";
++    public const string STARTLIST_HISTORY = "/startlist_history";
+     public const string HANDOUTS_PAGE = "/handouts";
+ }
+diff --git a/src-v2/Judge/NTS.Judge.Blazor/Ports/IStartlistBehind.cs b/src-v2/Judge/NTS.Judge.Blazor/Ports/IStartlistBehind.cs
+new file mode 100644
+index 000000000..351a09fa9
+--- /dev/null
++++ b/src-v2/Judge/NTS.Judge.Blazor/Ports/IStartlistBehind.cs
+@@ -0,0 +1,12 @@
++﻿using Not.Blazor.Ports.Behinds;
++using Not.Injection;
++using NTS.Domain.Core.Entities;
++using NTS.Domain.Core.Objects;
++
++namespace NTS.Judge.Blazor.Ports;
++
++public interface IStartlistBehind : IObservableBehind, ISingletonService
++{
++    List<Start> Upcoming { get; }
++    List<Start> History { get; }
++}
+diff --git a/src-v2/Judge/NTS.Judge.Blazor/Shared/NavMenu.razor b/src-v2/Judge/NTS.Judge.Blazor/Shared/NavMenu.razor
+index de98f33c7..61e329359 100644
+--- a/src-v2/Judge/NTS.Judge.Blazor/Shared/NavMenu.razor
++++ b/src-v2/Judge/NTS.Judge.Blazor/Shared/NavMenu.razor
+@@ -13,8 +13,9 @@
+     </MudNavGroup>
+     <MudNavGroup Title="@Localizer.Get("Dashboard")" Expanded="true">
+         <NotNavLink Endpoint="@DASHBOARD_PAGE" Text="Dashboard" />
+-        <NotNavLink Endpoint="@RANKLIST_PAGE" Text="Ranklist" />
++        <NotNavLink Endpoint="@STARTLIST_PAGE" Text="Startlist"/>
+         <NotNavLink Endpoint="@HANDOUTS_PAGE" Text="Handouts" />
++        <NotNavLink Endpoint="@RANKLIST_PAGE" Text="Ranklist" />
+     </MudNavGroup>
+     <MudNavGroup Title="Demos">
+         <MudNavLink Href="/localization-demo" Match="NavLinkMatch.Prefix">Localization</MudNavLink>
+diff --git a/src-v2/Judge/NTS.Judge/Adapters/Behinds/HandoutsBehind.cs b/src-v2/Judge/NTS.Judge/Adapters/Behinds/HandoutsBehind.cs
+index f70acc31d..a38368574 100644
+--- a/src-v2/Judge/NTS.Judge/Adapters/Behinds/HandoutsBehind.cs
++++ b/src-v2/Judge/NTS.Judge/Adapters/Behinds/HandoutsBehind.cs
+@@ -54,7 +54,7 @@ protected override async Task<bool> PerformInitialization(params IEnumerable<obj
+     public void RunAtStartup()
+     {
+         // TODO: subscribe to updates for Event, Official
+-        Participation.PhaseCompletedEvent.SubscribeAsync(PhaseCompletedHandler);
++        Participation.PHASE_COMPLETED_EVENT.SubscribeAsync(PhaseCompletedHandler);
+     }
+ 
+     public async Task Delete(IEnumerable<HandoutDocument> documents)
+diff --git a/src-v2/Judge/NTS.Judge/Adapters/Behinds/RanklistBehind.cs b/src-v2/Judge/NTS.Judge/Adapters/Behinds/RanklistBehind.cs
+index 019055249..372cf2ba1 100644
+--- a/src-v2/Judge/NTS.Judge/Adapters/Behinds/RanklistBehind.cs
++++ b/src-v2/Judge/NTS.Judge/Adapters/Behinds/RanklistBehind.cs
+@@ -16,9 +16,9 @@ public class RanklistBehind : ObservableBehind, IRanklistBehind
+     public RanklistBehind(IRepository<Ranking> rankings)
+     {
+         _rankings = rankings;
+-        Participation.PhaseCompletedEvent.Subscribe(UpdateRanklist);
+-        Participation.EliminatedEvent.Subscribe(UpdateRanklist);
+-        Participation.RestoredEvent.Subscribe(UpdateRanklist);
++        Participation.PHASE_COMPLETED_EVENT.Subscribe(UpdateRanklist);
++        Participation.ELIMINATED_EVENT.Subscribe(UpdateRanklist);
++        Participation.RESTORED_EVENT.Subscribe(UpdateRanklist);
+     }
+ 
+     public Ranklist? Ranklist { get; private set; }
+diff --git a/src-v2/Judge/NTS.Judge/Adapters/Behinds/StartlistBehind.cs b/src-v2/Judge/NTS.Judge/Adapters/Behinds/StartlistBehind.cs
+new file mode 100644
+index 000000000..3298a1519
+--- /dev/null
++++ b/src-v2/Judge/NTS.Judge/Adapters/Behinds/StartlistBehind.cs
+@@ -0,0 +1,63 @@
++﻿using System.Diagnostics;
++using System.Timers;
++using Not.Application.Adapters.Behinds;
++using Not.Application.Ports.CRUD;
++using Not.Exceptions;
++using NTS.Domain;
++using NTS.Domain.Core.Entities;
++using NTS.Domain.Core.Objects;
++using NTS.Domain.Objects;
++using NTS.Judge.Blazor.Ports;
++using NTS.Judge.Factories;
++
++namespace NTS.Judge.Adapters.Behinds;
++
++public class StartlistBehind : ObservableBehind, IStartlistBehind
++{
++    const double TIMER_TICK_IN_MILLISECONDS = 1000;
++    const int EXPIRATION_TIME_OF_PREVIOUS_STARTS_IN_MINUTES = 15;
++
++    readonly IRepository<Participation> _participationRepository;
++
++    public StartlistBehind(IRepository<Participation> participations)
++    {
++        _participationRepository = participations;
++        var startlist = new StartList();
++        Startlist = startlist;
++        _timer = TimerFactory.CreateTimer(
++            TIMER_TICK_IN_MILLISECONDS,
++            upcomingStartExpire,
++            () => true
++        );
++    }
++
++    public StartList Startlist { get; set; }
++    public List<Start> Upcoming => Startlist.Upcoming;
++    public List<Start> History => Startlist.History;
++    public System.Timers.Timer _timer { get; set; }
++
++    protected override async Task<bool> PerformInitialization(params IEnumerable<object> arguments)
++    {
++        var participations = await _participationRepository.ReadAll();
++        Startlist.AssignStarts(participations);
++        GuardHelper.ThrowIfDefault(Startlist);
++        return Upcoming.Any() && History.Any();
++    }
++
++    void upcomingStartExpire(object? sender, ElapsedEventArgs e)
++    {
++        foreach (var start in Upcoming.ToList())
++        {
++            var now = new Timestamp(DateTime.Now);
++            if (
++                now - start.StartAt
++                > TimeSpan.FromMinutes(EXPIRATION_TIME_OF_PREVIOUS_STARTS_IN_MINUTES)
++            )
++            {
++                Startlist.Expire(start);
++                Startlist.OrderHistoryByAscending();
++                EmitChange();
++            }
++        }
++    }
++}
+diff --git a/src-v2/Judge/NTS.Judge/Factories/TimerFactory.cs b/src-v2/Judge/NTS.Judge/Factories/TimerFactory.cs
+new file mode 100644
+index 000000000..c5b248c56
+--- /dev/null
++++ b/src-v2/Judge/NTS.Judge/Factories/TimerFactory.cs
+@@ -0,0 +1,19 @@
++﻿using System.Timers;
++
++namespace NTS.Judge.Factories;
++
++public class TimerFactory
++{
++    public static System.Timers.Timer CreateTimer(
++        double tickLength,
++        ElapsedEventHandler onTickHandler,
++        Func<bool> isActive
++    )
++    {
++        var _timer = new System.Timers.Timer(tickLength);
++        _timer.Elapsed += onTickHandler;
++        _timer.AutoReset = isActive();
++        _timer.Enabled = isActive();
++        return _timer;
++    }
++}
+diff --git a/src-v2/NTS.Domain.Core/Entities/Participation.cs b/src-v2/NTS.Domain.Core/Entities/Participation.cs
+index 0bb6868b2..cd2510142 100644
+--- a/src-v2/NTS.Domain.Core/Entities/Participation.cs
++++ b/src-v2/NTS.Domain.Core/Entities/Participation.cs
+@@ -1,6 +1,7 @@
+ ﻿using Newtonsoft.Json;
+ using Not.Events;
+ using NTS.Domain.Core.Entities.ParticipationAggregate;
++using NTS.Domain.Core.Objects;
+ using NTS.Domain.Core.Objects.Payloads;
+ using static NTS.Domain.Core.Entities.SnapshotResultType;
+ 
+@@ -8,12 +9,12 @@ namespace NTS.Domain.Core.Entities;
+ 
+ public class Participation : DomainEntity, IAggregateRoot
+ {
+-    static readonly TimeSpan NOT_SNAPSHOTABLE_WINDOW = TimeSpan.FromMinutes(30);
++    //static readonly TimeSpan NOT_SNAPSHOTABLE_WINDOW = TimeSpan.FromMinutes(30);
+     static readonly FailedToQualify OUT_OF_TIME = new([FtqCode.OT]);
+     static readonly FailedToQualify SPEED_RESTRICTION = new([FtqCode.SP]);
+-    public static readonly Event<PhaseCompleted> PhaseCompletedEvent = new();
+-    public static readonly Event<ParticipationEliminated> EliminatedEvent = new();
+-    public static readonly Event<ParticipationRestored> RestoredEvent = new();
++    public static readonly Event<PhaseCompleted> PHASE_COMPLETED_EVENT = new();
++    public static readonly Event<ParticipationEliminated> ELIMINATED_EVENT = new();
++    public static readonly Event<ParticipationRestored> RESTORED_EVENT = new();
+ 
+     [JsonConstructor]
+     Participation(
+@@ -148,7 +149,7 @@ public void Restore()
+     {
+         Eliminated = null;
+         var qualificationRestored = new ParticipationRestored(this);
+-        RestoredEvent.Emit(qualificationRestored);
++        RESTORED_EVENT.Emit(qualificationRestored);
+     }
+ 
+     void EvaluatePhase(Phase phase)
+@@ -172,8 +173,10 @@ void EvaluatePhase(Phase phase)
+         if (phase.IsComplete())
+         {
+             var phaseCompleted = new PhaseCompleted(this);
+-            PhaseCompletedEvent.Emit(phaseCompleted);
++            PHASE_COMPLETED_EVENT.Emit(phaseCompleted);
+             Phases.StartIfNext();
++            //var newStart = new Start(Combination.Name, Combination.Number, Phases.IndexOf(phase) + 1, phase.Length, Phases.Distance, Phases.Current.StartTime!);
++            //Startlist.Add(newStart);
+         }
+     }
+ 
+@@ -181,6 +184,6 @@ void Eliminate(Eliminated notQualified)
+     {
+         Eliminated = notQualified;
+         var qualificationRevoked = new ParticipationEliminated(this);
+-        EliminatedEvent.Emit(qualificationRevoked);
++        ELIMINATED_EVENT.Emit(qualificationRevoked);
+     }
+ }
+diff --git a/src-v2/NTS.Domain.Core/Objects/Start.cs b/src-v2/NTS.Domain.Core/Objects/Start.cs
+new file mode 100644
+index 000000000..18779ba79
+--- /dev/null
++++ b/src-v2/NTS.Domain.Core/Objects/Start.cs
+@@ -0,0 +1,53 @@
++﻿using Not.Localization;
++
++namespace NTS.Domain.Core.Objects;
++
++public record Start : DomainObject
++{
++    public Start(
++        Person athlete,
++        int number,
++        int loopNumber,
++        double distance,
++        double totalDistance,
++        Timestamp startAt
++    )
++    {
++        Athlete = athlete;
++        Number = number;
++        PhaseNumber = loopNumber;
++        Distance = distance;
++        TotalDistance = totalDistance.FloorWholeNumberToTens();
++        StartAt = startAt;
++    }
++
++    public Person Athlete { get; private set; }
++    public int Number { get; private set; }
++    public int PhaseNumber { get; private set; }
++    public double Distance { get; private set; }
++    public double TotalDistance { get; private set; }
++    public Timestamp? StartAt { get; private set; }
++
++    public string StartIn()
++    {
++        if (StartAt == null)
++        {
++            return string.Empty;
++        }
++        if (StartAt > Timestamp.Now())
++        {
++            return (StartAt - Timestamp.Now())!.ToString();
++        }
++        else
++        {
++            return "-" + (StartAt - Timestamp.Now())!.ToString();
++        }
++    }
++
++    public override string ToString()
++    {
++        var distance = Distance + "km".Localize();
++        var result = Combine(Number, Athlete, distance, StartAt);
++        return result;
++    }
++}
+diff --git a/src-v2/NTS.Domain.Core/Objects/Startlist.cs b/src-v2/NTS.Domain.Core/Objects/Startlist.cs
+new file mode 100644
+index 000000000..3e7dcf72c
+--- /dev/null
++++ b/src-v2/NTS.Domain.Core/Objects/Startlist.cs
+@@ -0,0 +1,83 @@
++﻿using System.Collections.Generic;
++using NTS.Domain.Core.Entities;
++
++namespace NTS.Domain.Core.Objects;
++
++public class StartList
++{
++    public StartList() { }
++
++    public List<Start> Upcoming { get; set; } = new List<Start>();
++    public List<Start> History { get; set; } = new List<Start>();
++
++    public void OrderHistoryByAscending()
++    {
++        History = History.OrderBy(s => s.StartAt).ToList();
++    }
++
++    public void Replace(Start start)
++    {
++        if (History.Contains(start))
++        {
++            History.Remove(start);
++            History.Add(start);
++            OrderHistoryByAscending();
++        }
++        if (Upcoming.Contains(start))
++        {
++            Upcoming.Remove(start);
++            Upcoming.Add(start);
++        }
++    }
++
++    public void Add(Start start)
++    {
++        Upcoming.Add(start);
++    }
++
++    public void Expire(Start start)
++    {
++        if (!History.Contains(start))
++        {
++            Upcoming.Remove(start);
++            History.Add(start);
++            OrderHistoryByAscending();
++        }
++    }
++
++    public void AssignStarts(IEnumerable<Participation> participations)
++    {
++        const int expireUpcomingInMinutes = 15;
++        foreach (var participation in participations)
++        {
++            if (!participation.IsEliminated())
++            {
++                var phases = participation.Phases;
++                var now = new Timestamp(DateTime.Now);
++                foreach (var phase in phases.Where(p => p.StartTime != null))
++                {
++                    var phaseIndex = phases.IndexOf(phase);
++                    var start = new Start(
++                        participation.Combination.Name,
++                        participation.Combination.Number,
++                        phaseIndex + 1,
++                        phases[phaseIndex].Length,
++                        participation.Phases.Distance,
++                        phase.StartTime!
++                    );
++                    if (now - phase.StartTime > TimeSpan.FromMinutes(expireUpcomingInMinutes))
++                    {
++                        if (!History.Contains(start))
++                            History.Add(start);
++                    }
++                    else
++                    {
++                        if (!Upcoming.Contains(start))
++                            Upcoming.Add(start);
++                    }
++                }
++            }
++        }
++        History = History.OrderBy(s => s.StartAt).ToList();
++    }
++}
+diff --git a/src-v2/Not/Not.Blazor/Mud/Components/NotTrueCenterText.razor b/src-v2/Not/Not.Blazor/Mud/Components/NotTrueCenterText.razor
+index 61d6b856b..14b6edaa5 100644
+--- a/src-v2/Not/Not.Blazor/Mud/Components/NotTrueCenterText.razor
++++ b/src-v2/Not/Not.Blazor/Mud/Components/NotTrueCenterText.razor
+@@ -1,10 +1,10 @@
+ ﻿
+ @inherits MudText
+ 
+-<MudText Align="Align.Center" Typo="Typo" Color="Color" Class="Class" Style="@(Style + "position: absolute; left: 0; width: 100%")">
++<MudText Align="Align.Center" Typo="Typo" Color="Color" Class="@Class" Style="@(Style + "position: absolute; left: 0; width: 100%")">
+     @Content
+ </MudText>
+-<MudText Align="Align.Center" Typo="Typo" Color="Color" Class="Class" Style="@(Style + "visibility:hidden")">
++<MudText Align="Align.Center" Typo="Typo" Color="Color" Class="@Class" Style="@(Style + "visibility:hidden")">
+     @Content
+ </MudText>
+ 
+diff --git a/src-v2/Not/Not.Blazor/TM/Models/TabModel.cs b/src-v2/Not/Not.Blazor/TM/Models/TabModel.cs
+new file mode 100644
+index 000000000..cd30ec76d
+--- /dev/null
++++ b/src-v2/Not/Not.Blazor/TM/Models/TabModel.cs
+@@ -0,0 +1,13 @@
++﻿namespace Not.Blazor.TM.Models;
++
++public class TabModel
++{
++    public TabModel(Guid id, string header)
++    {
++        Id = id;
++        Header = header;
++    }
++
++    public Guid Id { get; set; }
++    public string Header { get; set; }
++}
+diff --git a/src-v2/Not/Not.Blazor/TM/NotSimpleTable.razor b/src-v2/Not/Not.Blazor/TM/NotSimpleTable.razor
+new file mode 100644
+index 000000000..2a932bce8
+--- /dev/null
++++ b/src-v2/Not/Not.Blazor/TM/NotSimpleTable.razor
+@@ -0,0 +1,45 @@
++﻿@typeparam T
++@inherits MudSimpleTable
++
++<MudSimpleTable Style="overflow-x: auto;">
++    <thead>
++        <tr>
++            @foreach (var heading in Headings)
++            {
++                <th>@heading</th>
++            }
++        </tr>
++    </thead>
++    <tbody>
++        @if(Items.Count() == 0)
++        {
++            <MudText Typo="Typo.body1">@EmptyMessage</MudText>
++        }
++        @foreach (var item in Items)
++        {
++            <tr>
++                @foreach (var cellValue in item!.ToString()!.Split("|"))
++                {
++                    <td>@cellValue</td>
++                }
++                @if (CustomCellComponent != default)
++                {
++                    <td>
++                        @CustomCellComponent.Invoke(item)
++                    </td>
++                }                   
++            </tr>
++        }
++    </tbody>
++</MudSimpleTable>
++
++@code {
++    [Parameter, EditorRequired]
++    public IEnumerable<T> Items { get; set; } = new List<T>();
++    [Parameter, EditorRequired]
++    public string[] Headings { get; set; } = default!;
++    [Parameter]
++    public string EmptyMessage { get; set; } = "This table is still empty";
++    [Parameter]
++    public RenderFragment<T> CustomCellComponent { get; set; } = default!;
++}
+diff --git a/src-v2/Not/Not.Blazor/TM/NotTimer.razor b/src-v2/Not/Not.Blazor/TM/NotTimer.razor
+new file mode 100644
+index 000000000..66d205b25
+--- /dev/null
++++ b/src-v2/Not/Not.Blazor/TM/NotTimer.razor
+@@ -0,0 +1,70 @@
++﻿@using System.Timers
++@inherits NotComponent
++@implements IDisposable
++
++<div style="@($"color:{@_color};")">
++   @_displayTime
++</div>
++
++@code {
++    [Parameter]
++    public string StartTime { get; set; } = default!;
++    [Parameter]
++    public double StopTimerAtTime { get; set; } = default!;
++
++    const int TimerRefreshInMilliseconds = 1000;
++
++    private Timer _timer = default!;
++    private MudTheme _theme = new MudTheme();
++    private TimeSpan _time = default!;
++    private string _displayTime = default!;
++    private string _color = default!;
++
++    protected override void OnInitialized()
++    {
++        _timer = new Timer(TimerRefreshInMilliseconds);
++    }
++
++    protected override void OnParametersSet()
++    {
++        _time = TimeSpan.Parse(StartTime);
++        FormatTime();
++        _timer.Elapsed += OnTimerElapsed;
++        _timer.AutoReset = (_time > TimeSpan.FromMinutes(StopTimerAtTime));
++        _timer.Enabled = _time > TimeSpan.FromMinutes(StopTimerAtTime);
++    }
++
++    private async void OnTimerElapsed(object? sender, System.Timers.ElapsedEventArgs e)
++    {
++        _time = _time.Subtract(TimeSpan.FromSeconds(1));
++        FormatTime();
++        if (_time <= TimeSpan.FromMinutes(StopTimerAtTime))
++        {
++            _timer.Enabled = false;
++        }
++        _displayTime = _time.ToString().Replace("-", " - ");
++        await Render();
++    }
++
++    public void FormatTime()
++    {
++        _displayTime = _time.ToString().Replace("-", " - ");
++        if (_time > TimeSpan.FromMinutes(5))
++        {
++            _color = _theme.PaletteLight.Success.Value;
++        }
++        else if (_time > TimeSpan.FromMinutes(0))
++        {
++            _color = _theme.PaletteLight.Warning.Value;
++        }
++        else
++        {
++            _color = _theme.PaletteLight.Error.Value;
++        }
++    }
++
++    public void Dispose()
++    {
++        _timer?.Dispose();
++    }
++}
+\ No newline at end of file
+diff --git a/src-v2/Not/Not.Blazor/TM/Pages/NotPage.razor b/src-v2/Not/Not.Blazor/TM/Pages/NotPage.razor
+index 396ef1291..9d712c7ad 100644
+--- a/src-v2/Not/Not.Blazor/TM/Pages/NotPage.razor
++++ b/src-v2/Not/Not.Blazor/TM/Pages/NotPage.razor
+@@ -19,7 +19,7 @@ else
+         @if (!HasContent)
+         {
+             <MudItem xs="@mainXs">
+-                <MudPaper Elevation="3" Class="not-mid-height pa-12">
++                <MudPaper Elevation="Elevation" Class="not-mid-height pa-12">
+                     <NotTrueCenterText Typo="Typo.h5" Content="@EmptyMessage" />
+ 
+                     @if (EmptyContent != null)
+@@ -31,14 +31,17 @@ else
+         }
+         else
+         {
+-            <MudItem xs="@mainXs" Class="not-page-content">
+-                <MudPaper Elevation="3" Class="pa-4">@Main</MudPaper>
+-            </MudItem>
++            if (!HideMain)
++            {
++                <MudItem xs="@mainXs" Class="not-page-content">
++                    <MudPaper Elevation="Elevation" Class="pa-4">@Main</MudPaper>
++                </MudItem>
++            }
+ 
+-            if (Main2 != null)
++            if (Main2 != null && !HideMain2)
+             {
+                 <MudItem xs="@mainXs" Class="not-page-content">
+-                    <MudPaper Elevation="3" Class="pa-4">@Main2</MudPaper>
++                    <MudPaper Elevation="Elevation" Class="pa-4">@Main2</MudPaper>
+                 </MudItem>
+             }
+         }
+@@ -54,6 +57,7 @@ else
+ 
+ @code {
+     const int GRID_MAX_WIDTH = 12;
++    const int DEFAULT_ELEVATION = 3;
+ 
+     bool _showOnlyMain;
+     int mainXs => Rightbar == null
+@@ -76,6 +80,12 @@ else
+     public string EmptyMessage { get; set; } = "Page is empty :)";
+     [Parameter]
+     public RenderFragment? EmptyContent { get; set; }
++    [Parameter]
++    public int Elevation { get; set; } = DEFAULT_ELEVATION;
++    [Parameter]
++    public bool HideMain { get; set; } = false;
++    [Parameter]
++    public bool HideMain2 { get; set; } = false;
+ 
+     protected override void OnInitialized()
+     {
+diff --git a/src-v2/Not/Not.Domain/DomainObject.cs b/src-v2/Not/Not.Domain/DomainObject.cs
+index c0e86cd02..913d1e816 100644
+--- a/src-v2/Not/Not.Domain/DomainObject.cs
++++ b/src-v2/Not/Not.Domain/DomainObject.cs
+@@ -1,3 +1,10 @@
+ ﻿namespace Not.Domain;
+ 
+-public abstract record DomainObject { }
++public abstract record DomainObject
++{
++    protected string Combine(params object?[] values)
++    {
++        var sections = values.Where(x => x != null);
++        return string.Join(" | ", sections);
++    }
++}
+diff --git a/src-v2/Not/Not/Extensions/DoubleExtension.cs b/src-v2/Not/Not/Extensions/DoubleExtension.cs
+new file mode 100644
+index 000000000..97b099616
+--- /dev/null
++++ b/src-v2/Not/Not/Extensions/DoubleExtension.cs
+@@ -0,0 +1,9 @@
++﻿namespace Not.Extensions;
++
++public static class DoubleExtension
++{
++    public static double FloorWholeNumberToTens(this double number)
++    {
++        return (double)Math.Floor((decimal)number / 10) * 10;
++    }
++}

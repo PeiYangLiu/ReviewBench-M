@@ -1,0 +1,759 @@
+diff --git a/bin/strata-client/src/rpc_server.rs b/bin/strata-client/src/rpc_server.rs
+index b97e81e4b5..a9d4b58af9 100644
+--- a/bin/strata-client/src/rpc_server.rs
++++ b/bin/strata-client/src/rpc_server.rs
+@@ -387,7 +387,7 @@ impl<D: Database + Send + Sync + 'static> StrataApiServer for StrataRpcImpl<D> {
+         let blocks = futures::future::join_all(
+             block_ids
+                 .iter()
+-                .map(|blkid| self.l2_block_manager.get_block_async(blkid)),
++                .map(|blkid| self.l2_block_manager.get_block_data_async(blkid)),
+         )
+         .await;
+ 
+@@ -404,7 +404,7 @@ impl<D: Database + Send + Sync + 'static> StrataApiServer for StrataRpcImpl<D> {
+     async fn get_raw_bundle_by_id(&self, block_id: L2BlockId) -> RpcResult<Option<HexBytes>> {
+         let block = self
+             .l2_block_manager
+-            .get_block_async(&block_id)
++            .get_block_data_async(&block_id)
+             .await
+             .map_err(|e| Error::Other(e.to_string()))?
+             .map(|block| {
+diff --git a/crates/btcio/src/broadcaster/handle.rs b/crates/btcio/src/broadcaster/handle.rs
+index baa96a8eb5..0aadadac11 100644
+--- a/crates/btcio/src/broadcaster/handle.rs
++++ b/crates/btcio/src/broadcaster/handle.rs
+@@ -24,7 +24,11 @@ impl L1BroadcastHandle {
+     }
+ 
+     pub async fn get_tx_status(&self, txid: Buf32) -> DbResult<Option<L1TxStatus>> {
+-        self.ops.get_tx_status_async(txid).await
++        Ok(self
++            .ops
++            .get_tx_entry_by_id_async(txid)
++            .await?
++            .map(|e| e.status))
+     }
+ 
+     /// Insert an entry to the database
+diff --git a/crates/consensus-logic/src/csm/worker.rs b/crates/consensus-logic/src/csm/worker.rs
+index 5426118f05..48a5092d6a 100644
+--- a/crates/consensus-logic/src/csm/worker.rs
++++ b/crates/consensus-logic/src/csm/worker.rs
+@@ -282,7 +282,7 @@ fn apply_action<D: Database>(
+             warn!(?blkid, "marking block invalid!");
+             state
+                 .l2_block_manager
+-                .put_block_status_blocking(&blkid, BlockStatus::Invalid)?;
++                .set_block_status_blocking(&blkid, BlockStatus::Invalid)?;
+         }
+ 
+         SyncAction::FinalizeBlock(blkid) => {
+diff --git a/crates/consensus-logic/src/duty/worker.rs b/crates/consensus-logic/src/duty/worker.rs
+index 95a46cbcbc..48b1ac57e2 100644
+--- a/crates/consensus-logic/src/duty/worker.rs
++++ b/crates/consensus-logic/src/duty/worker.rs
+@@ -149,7 +149,7 @@ fn update_tracker(
+     // TODO include the block slot in the consensus state
+     let tip_blkid = *ss.chain_tip_blkid();
+     let block = l2_block_manager
+-        .get_block_blocking(&tip_blkid)?
++        .get_block_data_blocking(&tip_blkid)?
+         .ok_or(Error::MissingL2Block(tip_blkid))?;
+     let block_idx = block.header().blockidx();
+     let ts = time::Instant::now(); // FIXME XXX use .timestamp()!!!
+@@ -200,7 +200,7 @@ fn get_finalized_blocks(
+ 
+         // else loop till we reach to the last finalized block or go all the way
+         // as long as we get some block data
+-        match l2_blkman.get_block_blocking(&finalized)? {
++        match l2_blkman.get_block_data_blocking(&finalized)? {
+             Some(block) => new_finalized = Some(*block.header().parent()),
+             None => break,
+         }
+diff --git a/crates/consensus-logic/src/fork_choice_manager.rs b/crates/consensus-logic/src/fork_choice_manager.rs
+index b3d63ba249..e3888ad1df 100644
+--- a/crates/consensus-logic/src/fork_choice_manager.rs
++++ b/crates/consensus-logic/src/fork_choice_manager.rs
+@@ -79,7 +79,7 @@ impl<D: Database> ForkChoiceManager<D> {
+ 
+     fn set_block_status(&self, id: &L2BlockId, status: BlockStatus) -> Result<(), DbError> {
+         self.l2_block_manager
+-            .put_block_status_blocking(id, status)?;
++            .set_block_status_blocking(id, status)?;
+         Ok(())
+     }
+ 
+@@ -88,7 +88,7 @@ impl<D: Database> ForkChoiceManager<D> {
+     }
+ 
+     fn get_block_data(&self, id: &L2BlockId) -> Result<Option<L2BlockBundle>, DbError> {
+-        self.l2_block_manager.get_block_blocking(id)
++        self.l2_block_manager.get_block_data_blocking(id)
+     }
+ 
+     fn get_block_index(&self, blkid: &L2BlockId) -> anyhow::Result<u64> {
+@@ -120,7 +120,7 @@ pub fn init_forkchoice_manager<D: Database>(
+ 
+     let finalized_blockid = *sync_state.finalized_blkid();
+     let finalized_block = l2_block_manager
+-        .get_block_blocking(&finalized_blockid)?
++        .get_block_data_blocking(&finalized_blockid)?
+         .ok_or(Error::MissingL2Block(finalized_blockid))?;
+     let finalized_height = finalized_block.header().blockidx();
+ 
+@@ -162,7 +162,7 @@ fn determine_start_tip(
+ 
+     let mut best = iter.next().expect("fcm: no chain tips");
+     let mut best_height = l2_block_manager
+-        .get_block_blocking(best)?
++        .get_block_data_blocking(best)?
+         .ok_or(Error::MissingL2Block(*best))?
+         .header()
+         .blockidx();
+@@ -170,7 +170,7 @@ fn determine_start_tip(
+     // Iterate through the remaining elements and choose.
+     for blkid in iter {
+         let blkid_height = l2_block_manager
+-            .get_block_blocking(blkid)?
++            .get_block_data_blocking(blkid)?
+             .ok_or(Error::MissingL2Block(*best))?
+             .header()
+             .blockidx();
+@@ -487,7 +487,7 @@ fn pick_best_block<'t>(
+ ) -> Result<&'t L2BlockId, Error> {
+     let mut best_tip = cur_tip;
+     let mut best_block = l2_block_manager
+-        .get_block_blocking(best_tip)?
++        .get_block_data_blocking(best_tip)?
+         .ok_or(Error::MissingL2Block(*best_tip))?;
+ 
+     // The implementation of this will only switch to a new tip if it's a higher
+@@ -499,7 +499,7 @@ fn pick_best_block<'t>(
+         }
+ 
+         let other_block = l2_block_manager
+-            .get_block_blocking(other_tip)?
++            .get_block_data_blocking(other_tip)?
+             .ok_or(Error::MissingL2Block(*other_tip))?;
+ 
+         let best_header = best_block.header();
+diff --git a/crates/consensus-logic/src/unfinalized_tracker.rs b/crates/consensus-logic/src/unfinalized_tracker.rs
+index 1b6d594a6e..72a229c58f 100644
+--- a/crates/consensus-logic/src/unfinalized_tracker.rs
++++ b/crates/consensus-logic/src/unfinalized_tracker.rs
+@@ -277,7 +277,7 @@ impl UnfinalizedBlockTracker {
+             }
+ 
+             for block_id in block_ids {
+-                if let Some(block) = l2_block_manager.get_block_blocking(&block_id)? {
++                if let Some(block) = l2_block_manager.get_block_data_blocking(&block_id)? {
+                     let header = block.header();
+                     let _ = self.attach_block(block_id, header);
+                 }
+diff --git a/crates/db/src/traits.rs b/crates/db/src/traits.rs
+index 01d7e72a32..ef8a798a90 100644
+--- a/crates/db/src/traits.rs
++++ b/crates/db/src/traits.rs
+@@ -66,6 +66,7 @@ pub trait L1Database {
+     /// Gets the block manifest for a block index.
+     fn get_block_manifest(&self, idx: u64) -> DbResult<Option<L1BlockManifest>>;
+ 
++    // TODO: This should not exist in database level and should be handled by downstream manager.
+     /// Returns a half-open interval of block hashes, if we have all of them
+     /// present.  Otherwise, returns error.
+     fn get_blockid_range(&self, start_idx: u64, end_idx: u64) -> DbResult<Vec<Buf32>>;
+@@ -282,7 +283,7 @@ pub trait ProofDatabase {
+     /// Deletes a proof by its key.
+     ///
+     /// Tries to delete a proof by its key, returning if it really
+-    /// existed or not.  
++    /// existed or not.
+     fn del_proof(&self, proof_key: ProofKey) -> DbResult<bool>;
+ 
+     /// Inserts dependencies for a given [`ProofContext`] into the database.
+@@ -298,7 +299,7 @@ pub trait ProofDatabase {
+     /// Deletes dependencies for a given [`ProofContext`].
+     ///
+     /// Tries to delete dependencies of by its context, returning if it really
+-    /// existed or not.  
++    /// existed or not.
+     fn del_proof_deps(&self, proof_context: ProofContext) -> DbResult<bool>;
+ }
+ 
+diff --git a/crates/evmexec/src/engine.rs b/crates/evmexec/src/engine.rs
+index 39aea240d9..c3f2a38e5d 100644
+--- a/crates/evmexec/src/engine.rs
++++ b/crates/evmexec/src/engine.rs
+@@ -283,7 +283,7 @@ impl<T: EngineRpc> RpcExecEngineCtl<T> {
+ impl<T: EngineRpc> RpcExecEngineCtl<T> {
+     fn get_l2block(&self, l2_block_id: &L2BlockId) -> EngineResult<L2BlockBundle> {
+         self.l2_block_manager
+-            .get_block_blocking(l2_block_id)
++            .get_block_data_blocking(l2_block_id)
+             .map_err(|err| EngineError::Other(err.to_string()))?
+             .ok_or(EngineError::DbMissingBlock(*l2_block_id))
+     }
+diff --git a/crates/rocksdb-store/src/l1/db.rs b/crates/rocksdb-store/src/l1/db.rs
+index d9928a8e75..2255c02148 100644
+--- a/crates/rocksdb-store/src/l1/db.rs
++++ b/crates/rocksdb-store/src/l1/db.rs
+@@ -159,6 +159,7 @@ impl L1Database for L1Db {
+         Ok(self.db.get::<MmrSchema>(&idx)?)
+     }
+ 
++    // TODO: This should not exist in database level and should be handled by downstream manager
+     fn get_blockid_range(&self, start_idx: u64, end_idx: u64) -> DbResult<Vec<Buf32>> {
+         let mut options = ReadOptions::default();
+         options.set_iterate_lower_bound(
+diff --git a/crates/storage/src/exec.rs b/crates/storage/src/exec.rs
+index 46a8519706..d950d7503c 100644
+--- a/crates/storage/src/exec.rs
++++ b/crates/storage/src/exec.rs
+@@ -59,7 +59,7 @@ where
+     }
+ }
+ 
+-macro_rules! inst_ops {
++macro_rules! inst_ops_common {
+     {
+         ($base:ident, $ctx:ident $(<$($tparam:ident: $tpconstr:tt),+>)?) {
+             $($iname:ident($($aname:ident: $aty:ty),*) => $ret:ty;)*
+@@ -99,7 +99,7 @@ macro_rules! inst_ops {
+             }
+ 
+             #[async_trait::async_trait]
+-            trait ShimTrait: Sync + Send + 'static {
++            pub(crate) trait ShimTrait: Sync + Send + 'static {
+                 $(
+                     fn [<$iname _blocking>] (&self, $($aname: $aty),*) -> DbResult<$ret>;
+                     fn [<$iname _chan>] (&self, pool: &threadpool::ThreadPool, $($aname: $aty),*) -> DbRecv<$ret>;
+@@ -109,7 +109,24 @@ macro_rules! inst_ops {
+             pub struct Inner $(<$($tparam: $tpconstr + Sync + Send + 'static),+>)? {
+                 ctx: Arc<$ctx $(<$($tparam),+>)?>,
+             }
++        }
++    }
++}
++
++macro_rules! inst_ops {
++    {
++        ($base:ident, $ctx:ident $(<$($tparam:ident: $tpconstr:tt),+>)?) {
++            $($iname:ident($($aname:ident: $aty:ty),*) => $ret:ty;)*
++        }
++    } => {
+ 
++        inst_ops_common!{
++            ($base, $ctx $(<$($tparam: $tpconstr),+>)?) {
++                $( $iname($($aname: $aty),*) => $ret; )*
++            }
++        }
++
++        paste::paste! {
+             impl $(<$($tparam: $tpconstr + Sync + Send + 'static),+>)? ShimTrait for Inner $(<$($tparam),+>)? {
+                 $(
+                     fn [<$iname _blocking>] (&self, $($aname: $aty),*) -> DbResult<$ret> {
+@@ -135,4 +152,46 @@ macro_rules! inst_ops {
+     }
+ }
+ 
++/// Same as `inst_ops` but calls the methods on context db. The function name must exist
++/// in the database instance
++macro_rules! inst_ops_auto {
++    {
++        ($db_method: ident, $base:ident, $ctx:ident $(<$($tparam:ident: $tpconstr:tt),+>)?) {
++            $($iname:ident($($aname:ident: $aty:ty),*) => $ret:ty;)*
++        }
++    } => {
++        inst_ops_common!{
++            ($base, $ctx $(<$($tparam: $tpconstr),+>)?) {
++                $( $iname($($aname: $aty),*) => $ret; )*
++            }
++        }
++
++        paste::paste! {
++            impl $(<$($tparam: $tpconstr + Sync + Send + 'static),+>)? ShimTrait for Inner $(<$($tparam),+>)? {
++                $(
++                    fn [<$iname _blocking>] (&self, $($aname: $aty),*) -> DbResult<$ret> {
++                        self.ctx.db.$db_method().$iname($($aname),*)
++                    }
++
++                    fn [<$iname _chan>] (&self, pool: &threadpool::ThreadPool, $($aname: $aty),*) -> DbRecv<$ret> {
++                        let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
++                        let ctx = self.ctx.clone();
++
++                        pool.execute(move || {
++                            let res = ctx.db.$db_method().$iname($($aname),*);
++                            if resp_tx.send(res).is_err() {
++                                warn!("failed to send response");
++                            }
++                        });
++
++                        resp_rx
++                    }
++                )*
++            }
++        }
++    }
++}
++
+ pub(crate) use inst_ops;
++pub(crate) use inst_ops_auto;
++pub(crate) use inst_ops_common;
+diff --git a/crates/storage/src/managers/l1.rs b/crates/storage/src/managers/l1.rs
+new file mode 100644
+index 0000000000..7601047841
+--- /dev/null
++++ b/crates/storage/src/managers/l1.rs
+@@ -0,0 +1,138 @@
++use std::sync::Arc;
++
++use strata_db::{traits::Database, DbResult};
++use strata_primitives::{
++    buf::Buf32,
++    l1::{L1BlockManifest, L1TxRef},
++};
++use strata_state::l1::L1Tx;
++use threadpool::ThreadPool;
++
++use crate::{
++    cache::{self, CacheTable},
++    ops,
++};
++
++/// Caching manager of L1 block data
++pub struct L1BlockManager {
++    ops: ops::l1::L1DataOps,
++    manifest_cache: CacheTable<u64, Option<L1BlockManifest>>,
++    txs_cache: CacheTable<u64, Option<Vec<L1TxRef>>>,
++}
++
++impl L1BlockManager {
++    pub fn new<D: Database + Sync + Send + 'static>(pool: ThreadPool, db: Arc<D>) -> Self {
++        let ops = ops::l1::Context::new(db).into_ops(pool);
++        let manifest_cache = cache::CacheTable::new(64.try_into().unwrap());
++        let txs_cache = cache::CacheTable::new(64.try_into().unwrap());
++        Self {
++            ops,
++            manifest_cache,
++            txs_cache,
++        }
++    }
++
++    pub fn put_block_data(&self, idx: u64, mf: L1BlockManifest, txs: Vec<L1Tx>) -> DbResult<()> {
++        self.ops.put_block_data_blocking(idx, mf, txs)?;
++        self.manifest_cache.purge(&idx);
++        self.txs_cache.purge(&idx);
++        Ok(())
++    }
++
++    pub async fn put_block_data_async(
++        &self,
++        idx: u64,
++        mf: L1BlockManifest,
++        txs: Vec<L1Tx>,
++    ) -> DbResult<()> {
++        self.ops.put_block_data_async(idx, mf, txs).await?;
++        self.manifest_cache.purge(&idx);
++        self.txs_cache.purge(&idx);
++        Ok(())
++    }
++
++    pub fn revert_to_height(&self, idx: u64) -> DbResult<()> {
++        let res = self.ops.revert_to_height_blocking(idx);
++
++        // Purge from cache
++        if let Some(tip) = self.ops.get_chain_tip_blocking()? {
++            for i in idx..=tip {
++                self.manifest_cache.purge(&i);
++            }
++        }
++
++        res
++    }
++
++    pub async fn revert_to_height_async(&self, idx: u64) -> DbResult<()> {
++        let res = self.ops.revert_to_height_async(idx).await;
++
++        // Purge from cache
++        if let Some(tip) = self.ops.get_chain_tip_blocking()? {
++            for i in idx..=tip {
++                self.manifest_cache.purge(&i);
++            }
++        }
++        res
++    }
++
++    pub fn get_chain_tip(&self) -> DbResult<Option<u64>> {
++        self.ops.get_chain_tip_blocking()
++    }
++
++    pub async fn get_chain_tip_async(&self) -> DbResult<Option<u64>> {
++        self.ops.get_chain_tip_async().await
++    }
++
++    pub fn get_block_manifest(&self, idx: u64) -> DbResult<Option<L1BlockManifest>> {
++        self.manifest_cache
++            .get_or_fetch_blocking(&idx, || self.ops.get_block_manifest_blocking(idx))
++    }
++
++    pub async fn get_block_manifest_async(&self, idx: u64) -> DbResult<Option<L1BlockManifest>> {
++        self.manifest_cache
++            .get_or_fetch(&idx, || self.ops.get_block_manifest_chan(idx))
++            .await
++    }
++
++    pub fn get_blockid_range(&self, start_idx: u64, end_idx: u64) -> DbResult<Vec<Buf32>> {
++        self.ops.get_blockid_range_blocking(start_idx, end_idx)
++    }
++
++    pub async fn get_blockid_range_async(
++        &self,
++        start_idx: u64,
++        end_idx: u64,
++    ) -> DbResult<Vec<Buf32>> {
++        self.ops.get_blockid_range_async(start_idx, end_idx).await
++    }
++
++    pub fn get_block_txs(&self, idx: u64) -> DbResult<Option<Vec<L1TxRef>>> {
++        self.txs_cache
++            .get_or_fetch_blocking(&idx, || self.ops.get_block_txs_blocking(idx))
++    }
++
++    pub async fn get_block_txs_async(&self, idx: u64) -> DbResult<Option<Vec<L1TxRef>>> {
++        self.txs_cache
++            .get_or_fetch(&idx, || self.ops.get_block_txs_chan(idx))
++            .await
++    }
++
++    pub fn get_tx(&self, tx_ref: L1TxRef) -> DbResult<Option<L1Tx>> {
++        // TODO: Might need to use a cache here, but let's keep it for when we use it
++        self.ops.get_tx_blocking(tx_ref)
++    }
++
++    pub async fn get_tx_async(&self, tx_ref: L1TxRef) -> DbResult<Option<L1Tx>> {
++        // TODO: Might need to use a cache here, but let's keep it for when we use it
++        self.ops.get_tx_async(tx_ref).await
++    }
++
++    pub fn get_txs_from(&self, start_idx: u64) -> DbResult<(Vec<L1Tx>, u64)> {
++        self.ops.get_txs_from_blocking(start_idx)
++    }
++
++    pub async fn get_txs_from_async(&self, start_idx: u64) -> DbResult<(Vec<L1Tx>, u64)> {
++        self.ops.get_txs_from_async(start_idx).await
++    }
++}
+diff --git a/crates/storage/src/managers/l2.rs b/crates/storage/src/managers/l2.rs
+index 5bd3b99255..160fcb0dd7 100644
+--- a/crates/storage/src/managers/l2.rs
++++ b/crates/storage/src/managers/l2.rs
+@@ -23,32 +23,32 @@ impl L2BlockManager {
+     }
+ 
+     /// Puts a block in the database, purging cache entry.
+-    pub async fn put_block_async(&self, bundle: L2BlockBundle) -> DbResult<()> {
++    pub async fn put_block_data_async(&self, bundle: L2BlockBundle) -> DbResult<()> {
+         let id = bundle.block().header().get_blockid();
+-        self.ops.put_block_async(bundle).await?;
++        self.ops.put_block_data_async(bundle).await?;
+         self.block_cache.purge(&id);
+         Ok(())
+     }
+ 
+     /// Puts in a block in the database, purging cache entry.
+-    pub fn put_block_blocking(&self, bundle: L2BlockBundle) -> DbResult<()> {
++    pub fn put_block_data_blocking(&self, bundle: L2BlockBundle) -> DbResult<()> {
+         let id = bundle.block().header().get_blockid();
+-        self.ops.put_block_blocking(bundle)?;
++        self.ops.put_block_data_blocking(bundle)?;
+         self.block_cache.purge(&id);
+         Ok(())
+     }
+ 
+     /// Gets a block either in the cache or from the underlying database.
+-    pub async fn get_block_async(&self, id: &L2BlockId) -> DbResult<Option<L2BlockBundle>> {
++    pub async fn get_block_data_async(&self, id: &L2BlockId) -> DbResult<Option<L2BlockBundle>> {
+         self.block_cache
+-            .get_or_fetch(id, || self.ops.get_block_chan(*id))
++            .get_or_fetch(id, || self.ops.get_block_data_chan(*id))
+             .await
+     }
+ 
+     /// Gets a block either in the cache or from the underlying database.
+-    pub fn get_block_blocking(&self, id: &L2BlockId) -> DbResult<Option<L2BlockBundle>> {
++    pub fn get_block_data_blocking(&self, id: &L2BlockId) -> DbResult<Option<L2BlockBundle>> {
+         self.block_cache
+-            .get_or_fetch_blocking(id, || self.ops.get_block_blocking(*id))
++            .get_or_fetch_blocking(id, || self.ops.get_block_data_blocking(*id))
+     }
+ 
+     /// Gets the block at a height.  Async.
+@@ -72,16 +72,16 @@ impl L2BlockManager {
+     }
+ 
+     /// Sets the block's verification status.  Async.
+-    pub async fn put_block_status_async(
++    pub async fn set_block_status_async(
+         &self,
+         id: &L2BlockId,
+         status: BlockStatus,
+     ) -> DbResult<()> {
+-        self.ops.put_block_status_async(*id, status).await
++        self.ops.set_block_status_async(*id, status).await
+     }
+ 
+     /// Sets the block's verification status.  Blocking.
+-    pub fn put_block_status_blocking(&self, id: &L2BlockId, status: BlockStatus) -> DbResult<()> {
+-        self.ops.put_block_status_blocking(*id, status)
++    pub fn set_block_status_blocking(&self, id: &L2BlockId, status: BlockStatus) -> DbResult<()> {
++        self.ops.set_block_status_blocking(*id, status)
+     }
+ }
+diff --git a/crates/storage/src/managers/mod.rs b/crates/storage/src/managers/mod.rs
+index 4a25f4f9a9..9c015a9d7b 100644
+--- a/crates/storage/src/managers/mod.rs
++++ b/crates/storage/src/managers/mod.rs
+@@ -1,2 +1,3 @@
+ pub mod checkpoint;
++pub mod l1;
+ pub mod l2;
+diff --git a/crates/storage/src/ops/l1.rs b/crates/storage/src/ops/l1.rs
+new file mode 100644
+index 0000000000..108bc5c962
+--- /dev/null
++++ b/crates/storage/src/ops/l1.rs
+@@ -0,0 +1,40 @@
++//! L1 data operation interface.
++
++use std::sync::Arc;
++
++use strata_db::traits::*;
++use strata_primitives::{
++    buf::Buf32,
++    l1::{L1BlockManifest, L1TxRef},
++};
++use strata_state::l1::L1Tx;
++
++use crate::exec::*;
++
++/// Database context for an database operation interface.
++pub struct Context<D: Database> {
++    db: Arc<D>,
++}
++
++impl<D: Database + Sync + Send + 'static> Context<D> {
++    pub fn new(db: Arc<D>) -> Self {
++        Self { db }
++    }
++
++    pub fn into_ops(self, pool: threadpool::ThreadPool) -> L1DataOps {
++        L1DataOps::new(pool, Arc::new(self))
++    }
++}
++
++inst_ops_auto! {
++    (l1_db, L1DataOps, Context<D: Database>) {
++        put_block_data(idx: u64, mf: L1BlockManifest, txs: Vec<L1Tx>) => ();
++        revert_to_height(idx: u64) => ();
++        get_chain_tip() => Option<u64>;
++        get_block_manifest(idx: u64) => Option<L1BlockManifest>;
++        get_blockid_range(start_idx: u64, end_idx: u64) => Vec<Buf32>;
++        get_block_txs(idx: u64) => Option<Vec<L1TxRef>>;
++        get_tx(tx_ref: L1TxRef) => Option<L1Tx>;
++        get_txs_from(start_idx: u64) => (Vec<L1Tx>, u64);
++    }
++}
+diff --git a/crates/storage/src/ops/l1tx_broadcast.rs b/crates/storage/src/ops/l1tx_broadcast.rs
+index 8ec33f0be9..2cd4516e18 100644
+--- a/crates/storage/src/ops/l1tx_broadcast.rs
++++ b/crates/storage/src/ops/l1tx_broadcast.rs
+@@ -1,10 +1,6 @@
+ use std::sync::Arc;
+ 
+-use strata_db::{
+-    traits::*,
+-    types::{L1TxEntry, L1TxStatus},
+-    DbResult,
+-};
++use strata_db::{traits::*, types::L1TxEntry, DbResult};
+ use strata_primitives::buf::Buf32;
+ 
+ use crate::exec::*;
+@@ -24,73 +20,13 @@ impl<D: BroadcastDatabase + Sync + Send + 'static> Context<D> {
+     }
+ }
+ 
+-inst_ops! {
+-    (BroadcastDbOps, Context<D: BroadcastDatabase>) {
++inst_ops_auto! {
++    (l1_broadcast_db, BroadcastDbOps, Context<D: BroadcastDatabase>) {
+         get_tx_entry(idx: u64) => Option<L1TxEntry>;
+         get_tx_entry_by_id(id: Buf32) => Option<L1TxEntry>;
+-        get_tx_status(id: Buf32) => Option<L1TxStatus>;
+         get_txid(idx: u64) => Option<Buf32>;
+         get_next_tx_idx() => u64;
+         put_tx_entry(id: Buf32, entry: L1TxEntry) => Option<u64>;
+         put_tx_entry_by_idx(idx: u64, entry: L1TxEntry) => ();
+     }
+ }
+-
+-fn get_tx_entry<D: BroadcastDatabase + Sync + Send + 'static>(
+-    context: &Context<D>,
+-    idx: u64,
+-) -> DbResult<Option<L1TxEntry>> {
+-    let bcast_db = context.db.l1_broadcast_db();
+-    bcast_db.get_tx_entry(idx)
+-}
+-
+-fn get_tx_entry_by_id<D: BroadcastDatabase + Sync + Send + 'static>(
+-    context: &Context<D>,
+-    id: Buf32,
+-) -> DbResult<Option<L1TxEntry>> {
+-    let bcast_db = context.db.l1_broadcast_db();
+-    bcast_db.get_tx_entry_by_id(id)
+-}
+-
+-fn get_txid<D: BroadcastDatabase + Sync + Send + 'static>(
+-    context: &Context<D>,
+-    idx: u64,
+-) -> DbResult<Option<Buf32>> {
+-    let bcast_db = context.db.l1_broadcast_db();
+-    bcast_db.get_txid(idx)
+-}
+-
+-fn get_tx_status<D: BroadcastDatabase + Sync + Send + 'static>(
+-    context: &Context<D>,
+-    id: Buf32,
+-) -> DbResult<Option<L1TxStatus>> {
+-    let bcast_db = context.db.l1_broadcast_db();
+-    Ok(bcast_db.get_tx_entry_by_id(id)?.map(|entry| entry.status))
+-}
+-
+-fn get_next_tx_idx<D: BroadcastDatabase + Sync + Send + 'static>(
+-    context: &Context<D>,
+-) -> DbResult<u64> {
+-    let bcast_db = context.db.l1_broadcast_db();
+-    bcast_db.get_next_tx_idx()
+-}
+-
+-fn put_tx_entry<D: BroadcastDatabase + Sync + Send + 'static>(
+-    context: &Context<D>,
+-    txid: Buf32,
+-    entry: L1TxEntry,
+-) -> DbResult<Option<u64>> {
+-    trace!(%txid, "insert_new_tx_entry");
+-    assert!(entry.try_to_tx().is_ok(), "invalid tx entry {entry:?}");
+-    let bcast_db = context.db.l1_broadcast_db();
+-    bcast_db.put_tx_entry(txid, entry)
+-}
+-
+-fn put_tx_entry_by_idx<D: BroadcastDatabase + Sync + Send + 'static>(
+-    context: &Context<D>,
+-    idx: u64,
+-    entry: L1TxEntry,
+-) -> DbResult<()> {
+-    let bcast_db = context.db.l1_broadcast_db();
+-    bcast_db.put_tx_entry_by_idx(idx, entry)
+-}
+diff --git a/crates/storage/src/ops/l2.rs b/crates/storage/src/ops/l2.rs
+index 562aad2c75..f57c258d53 100644
+--- a/crates/storage/src/ops/l2.rs
++++ b/crates/storage/src/ops/l2.rs
+@@ -22,44 +22,12 @@ impl<D: Database + Sync + Send + 'static> Context<D> {
+     }
+ }
+ 
+-inst_ops! {
+-    (L2DataOps, Context<D: Database>) {
+-        get_block(id: L2BlockId) => Option<L2BlockBundle>;
++inst_ops_auto! {
++    (l2_db, L2DataOps, Context<D: Database>) {
++        get_block_data(id: L2BlockId) => Option<L2BlockBundle>;
+         get_blocks_at_height(h: u64) => Vec<L2BlockId>;
+         get_block_status(id: L2BlockId) => Option<BlockStatus>;
+-        put_block(block: L2BlockBundle) => ();
+-        put_block_status(id: L2BlockId, status: BlockStatus) => ();
++        put_block_data(block: L2BlockBundle) => ();
++        set_block_status(id: L2BlockId, status: BlockStatus) => ();
+     }
+ }
+-
+-fn get_block<D: Database>(context: &Context<D>, id: L2BlockId) -> DbResult<Option<L2BlockBundle>> {
+-    let l2_db = context.db.l2_db();
+-    l2_db.get_block_data(id)
+-}
+-
+-fn get_blocks_at_height<D: Database>(context: &Context<D>, h: u64) -> DbResult<Vec<L2BlockId>> {
+-    let l2_db = context.db.l2_db();
+-    l2_db.get_blocks_at_height(h)
+-}
+-
+-fn get_block_status<D: Database>(
+-    context: &Context<D>,
+-    id: L2BlockId,
+-) -> DbResult<Option<BlockStatus>> {
+-    let l2_db = context.db.l2_db();
+-    l2_db.get_block_status(id)
+-}
+-
+-fn put_block<D: Database>(context: &Context<D>, block: L2BlockBundle) -> DbResult<()> {
+-    let l2_db = context.db.l2_db();
+-    l2_db.put_block_data(block)
+-}
+-
+-fn put_block_status<D: Database>(
+-    context: &Context<D>,
+-    id: L2BlockId,
+-    status: BlockStatus,
+-) -> DbResult<()> {
+-    let l2_db = context.db.l2_db();
+-    l2_db.set_block_status(id, status)
+-}
+diff --git a/crates/storage/src/ops/mod.rs b/crates/storage/src/ops/mod.rs
+index eae9c4d86f..3d215504f5 100644
+--- a/crates/storage/src/ops/mod.rs
++++ b/crates/storage/src/ops/mod.rs
+@@ -4,5 +4,6 @@ pub mod bridge_duty_index;
+ pub mod bridge_relay;
+ pub mod checkpoint;
+ pub mod inscription;
++pub mod l1;
+ pub mod l1tx_broadcast;
+ pub mod l2;
+diff --git a/crates/sync/src/state.rs b/crates/sync/src/state.rs
+index a1c62e4e3d..5f9eb430ae 100644
+--- a/crates/sync/src/state.rs
++++ b/crates/sync/src/state.rs
+@@ -62,7 +62,7 @@ pub fn initialize_from_db(
+     l2_block_manager: &L2BlockManager,
+ ) -> Result<L2SyncState, L2SyncError> {
+     let finalized_blockid = sync.finalized_blkid();
+-    let finalized_block = l2_block_manager.get_block_blocking(finalized_blockid)?;
++    let finalized_block = l2_block_manager.get_block_data_blocking(finalized_blockid)?;
+     let Some(finalized_block) = finalized_block else {
+         return Err(L2SyncError::MissingBlock(*finalized_blockid));
+     };
+diff --git a/crates/sync/src/worker.rs b/crates/sync/src/worker.rs
+index 44bbcf39f7..8bf97867d1 100644
+--- a/crates/sync/src/worker.rs
++++ b/crates/sync/src/worker.rs
+@@ -79,7 +79,7 @@ pub async fn sync_worker<T: SyncClient>(
+                 };
+ 
+                 let finalized_blockid = sync.finalized_blkid();
+-                let Ok(Some(finalized_block)) = context.l2_block_manager.get_block_async(finalized_blockid).await else {
++                let Ok(Some(finalized_block)) = context.l2_block_manager.get_block_data_async(finalized_blockid).await else {
+                     error!(finalized_blockid = ?finalized_blockid, "missing finalized block");
+                     continue;
+                 };
+@@ -192,7 +192,7 @@ async fn handle_new_block<T: SyncClient>(
+         state.attach_block(block.header())?;
+         context
+             .l2_block_manager
+-            .put_block_async(block.clone())
++            .put_block_data_async(block.clone())
+             .await?;
+         let block_idx = block.header().blockidx();
+         debug!(%block_idx, "l2 sync: sending chain tip msg");

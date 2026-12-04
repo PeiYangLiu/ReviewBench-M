@@ -1,0 +1,470 @@
+diff --git a/Makefile b/Makefile
+index ddc6fb0ed..41b53227a 100644
+--- a/Makefile
++++ b/Makefile
+@@ -104,7 +104,7 @@ psql:
+ 	@docker exec -it indexer-postgres psql -U rwuser indexer
+ 
+ shutdown-postgres:
+-	@docker rm postgres --force
++	@docker rm indexer-postgres --force
+ 
+ release-build:
+ 	@goreleaser release --rm-dist
+diff --git a/analyzer/consensus/consensus.go b/analyzer/consensus/consensus.go
+index 7ffd83a8e..5e6f3130c 100644
+--- a/analyzer/consensus/consensus.go
++++ b/analyzer/consensus/consensus.go
+@@ -300,6 +300,7 @@ func (m *Main) processBlock(ctx context.Context, height int64) error {
+ 		m.queueRuntimeStatusUpdates,
+ 		m.queueEntityEvents,
+ 		m.queueNodeEvents,
++		m.queueRegistryEvents,
+ 	} {
+ 		if err := f(batch, data.RegistryData); err != nil {
+ 			return err
+@@ -311,6 +312,7 @@ func (m *Main) processBlock(ctx context.Context, height int64) error {
+ 		m.queueBurns,
+ 		m.queueEscrows,
+ 		m.queueAllowanceChanges,
++		m.queueStakingEvents,
+ 	} {
+ 		if err := f(batch, data.StakingData); err != nil {
+ 			return err
+@@ -331,12 +333,17 @@ func (m *Main) processBlock(ctx context.Context, height int64) error {
+ 		m.queueExecutions,
+ 		m.queueFinalizations,
+ 		m.queueVotes,
++		m.queueGovernanceEvents,
+ 	} {
+ 		if err := f(batch, data.GovernanceData); err != nil {
+ 			return err
+ 		}
+ 	}
+ 
++	if err := m.queueRootHashEvents(batch, data.RootHashData); err != nil {
++		return err
++	}
++
+ 	// Update indexing progress.
+ 	batch.Queue(
+ 		m.qf.IndexingProgressQuery(),
+@@ -588,6 +595,95 @@ func (m *Main) queueNodeEvents(batch *storage.QueryBatch, data *storage.Registry
+ 	return nil
+ }
+ 
++func (m *Main) queueRegistryEvents(batch *storage.QueryBatch, data *storage.RegistryData) error {
++	eventInsertQuery := m.qf.ConsensusEventInsertQuery()
++	backend := analyzer.BackendRegistry
++
++	for _, event := range data.Events {
++		hash := util.SanitizeTxHash(event.TxHash.Hex())
++		if hash != nil {
++			continue
++		}
++
++		var ty analyzer.Event
++		var body []byte
++		var err error
++
++		switch {
++		case event.RuntimeEvent != nil:
++			ty = analyzer.EventRegistryRuntime
++			body, err = json.Marshal(event.RuntimeEvent)
++		case event.EntityEvent != nil:
++			ty = analyzer.EventRegistryEntity
++			body, err = json.Marshal(event.EntityEvent)
++		case event.NodeEvent != nil:
++			ty = analyzer.EventRegistryNode
++			body, err = json.Marshal(event.NodeEvent)
++		case event.NodeUnfrozenEvent != nil:
++			ty = analyzer.EventRegistryNodeUnfrozen
++			body, err = json.Marshal(event.NodeUnfrozenEvent)
++		}
++
++		if err != nil {
++			return err
++		}
++
++		batch.Queue(eventInsertQuery,
++			backend.String(),
++			ty.String(),
++			string(body),
++			data.Height,
++			hash,
++			nil,
++		)
++	}
++
++	return nil
++}
++
++func (m *Main) queueRootHashEvents(batch *storage.QueryBatch, data *storage.RootHashData) error {
++	eventInsertQuery := m.qf.ConsensusEventInsertQuery()
++	backend := analyzer.BackendRoothash
++
++	for _, event := range data.Events {
++		hash := util.SanitizeTxHash(event.TxHash.Hex())
++		if hash != nil {
++			continue
++		}
++
++		var ty analyzer.Event
++		var body []byte
++		var err error
++
++		switch {
++		case event.ExecutorCommitted != nil:
++			ty = analyzer.EventRoothashExecutorCommitted
++			body, err = json.Marshal(event.ExecutorCommitted)
++		case event.ExecutionDiscrepancyDetected != nil:
++			ty = analyzer.EventRoothashDiscrepancyDetected
++			body, err = json.Marshal(event.ExecutionDiscrepancyDetected)
++		case event.Finalized != nil:
++			ty = analyzer.EventRoothashFinalized
++			body, err = json.Marshal(event.Finalized)
++		}
++
++		if err != nil {
++			return err
++		}
++
++		batch.Queue(eventInsertQuery,
++			backend.String(),
++			ty.String(),
++			string(body),
++			data.Height,
++			hash,
++			nil,
++		)
++	}
++
++	return nil
++}
++
+ func (m *Main) queueTransfers(batch *storage.QueryBatch, data *storage.StakingData) error {
+ 	senderUpdateQuery := m.qf.ConsensusSenderUpdateQuery()
+ 	receiverUpsertQuery := m.qf.ConsensusReceiverUpdateQuery()
+@@ -719,6 +815,64 @@ func (m *Main) queueAllowanceChanges(batch *storage.QueryBatch, data *storage.St
+ 	return nil
+ }
+ 
++func (m *Main) queueStakingEvents(batch *storage.QueryBatch, data *storage.StakingData) error {
++	eventInsertQuery := m.qf.ConsensusEventInsertQuery()
++	backend := analyzer.BackendStaking
++
++	for _, event := range data.Events {
++		hash := util.SanitizeTxHash(event.TxHash.Hex())
++		if hash != nil {
++			continue
++		}
++
++		var ty analyzer.Event
++		var body []byte
++		var err error
++
++		switch {
++		case event.Transfer != nil:
++			ty = analyzer.EventStakingTransfer
++			body, err = json.Marshal(event.Transfer)
++		case event.Burn != nil:
++			ty = analyzer.EventStakingBurn
++			body, err = json.Marshal(event.Burn)
++		case event.Escrow != nil:
++			switch t := event.Escrow; {
++			case t.Add != nil:
++				ty = analyzer.EventStakingAddEscrow
++				body, err = json.Marshal(event.Escrow.Add)
++			case t.Take != nil:
++				ty = analyzer.EventStakingTakeEscrow
++				body, err = json.Marshal(event.Escrow.Take)
++			case t.DebondingStart != nil:
++				ty = analyzer.EventStakingDebondingStart
++				body, err = json.Marshal(event.Escrow.DebondingStart)
++			case t.Reclaim != nil:
++				ty = analyzer.EventStakingReclaimEscrow
++				body, err = json.Marshal(event.Escrow.Reclaim)
++			}
++		case event.AllowanceChange != nil:
++			ty = analyzer.EventStakingAllowanceChange
++			body, err = json.Marshal(event.AllowanceChange)
++		}
++
++		if err != nil {
++			return err
++		}
++
++		batch.Queue(eventInsertQuery,
++			backend.String(),
++			ty.String(),
++			string(body),
++			data.Height,
++			hash,
++			nil,
++		)
++	}
++
++	return nil
++}
++
+ func (m *Main) queueValidatorUpdates(batch *storage.QueryBatch, data *storage.SchedulerData) error {
+ 	validatorNodeUpdateQuery := m.qf.ConsensusValidatorNodeUpdateQuery()
+ 	for _, validator := range data.Validators {
+@@ -834,6 +988,52 @@ func (m *Main) queueVotes(batch *storage.QueryBatch, data *storage.GovernanceDat
+ 	return nil
+ }
+ 
++func (m *Main) queueGovernanceEvents(batch *storage.QueryBatch, data *storage.GovernanceData) error {
++	eventInsertQuery := m.qf.ConsensusEventInsertQuery()
++	backend := analyzer.BackendGovernance
++
++	for _, event := range data.Events {
++		hash := util.SanitizeTxHash(event.TxHash.Hex())
++		if hash != nil {
++			continue
++		}
++
++		var ty analyzer.Event
++		var body []byte
++		var err error
++
++		switch {
++		case event.ProposalSubmitted != nil:
++			ty = analyzer.EventGovernanceProposalSubmitted
++			body, err = json.Marshal(event.ProposalSubmitted)
++		case event.ProposalExecuted != nil:
++			ty = analyzer.EventGovernanceProposalExecuted
++			body, err = json.Marshal(event.ProposalExecuted)
++		case event.ProposalFinalized != nil:
++			ty = analyzer.EventGovernanceProposalExecuted
++			body, err = json.Marshal(event.ProposalFinalized)
++		case event.Vote != nil:
++			ty = analyzer.EventGovernanceVote
++			body, err = json.Marshal(event.Vote)
++		}
++
++		if err != nil {
++			return err
++		}
++
++		batch.Queue(eventInsertQuery,
++			backend.String(),
++			ty.String(),
++			string(body),
++			data.Height,
++			hash,
++			nil,
++		)
++	}
++
++	return nil
++}
++
+ // extractEventData extracts the type of an event.
+ //
+ // TODO: Eliminate this if possible.
+diff --git a/analyzer/util/util.go b/analyzer/util/util.go
+index de5246e41..5b4c69708 100644
+--- a/analyzer/util/util.go
++++ b/analyzer/util/util.go
+@@ -12,6 +12,8 @@ import (
+ const (
+ 	InitialTimeoutLowerBoundSeconds = 0
+ 	MaximumTimeoutUpperBoundSeconds = 60
++	// SHA256 of empty string.
++	EmptyTxHash = "c672b8d1ef56ed28ab87c3622c5114069bdd3ad7b8f9737498d0c01ecef0967a"
+ )
+ 
+ // Backoff implements retry backoff on failure.
+@@ -93,3 +95,11 @@ func CurrentBound(cs staking.CommissionSchedule, now beacon.EpochTime) (currentB
+ 
+ 	return latestStartedStep, uint64(cs.Bounds[i].Start - 1)
+ }
++
++func SanitizeTxHash(hash string) *string {
++	if hash == EmptyTxHash {
++		return nil
++	}
++
++	return &hash
++}
+diff --git a/config/docker-dev.yml b/config/docker-dev.yml
+index 0e3c3f50f..992a5f731 100644
+--- a/config/docker-dev.yml
++++ b/config/docker-dev.yml
+@@ -16,7 +16,7 @@ analysis:
+       chaincontext: b11b369e0da5bb230b220127f5e7b242d385ef8c6f54906243f30af63c815535
+       from: 2550000
+   storage:
+-    endpoint: postgresql://rwuser:password@postgres:5432/indexer?sslmode=disable
++    endpoint: postgresql://rwuser:password@indexer-postgres:5432/indexer?sslmode=disable
+     backend: postgres
+   migrations: file:///storage/migrations
+ 
+@@ -24,7 +24,7 @@ server:
+   chain_id: oasis-3
+   endpoint: 0.0.0.0:8008
+   storage:
+-    endpoint: postgresql://rwuser:password@postgres:5432/indexer?sslmode=disable
++    endpoint: postgresql://rwuser:password@indexer-postgres:5432/indexer?sslmode=disable
+     backend: postgres
+ 
+ log:
+diff --git a/storage/api.go b/storage/api.go
+index 073370fb3..f47eeb031 100644
+--- a/storage/api.go
++++ b/storage/api.go
+@@ -14,6 +14,7 @@ import (
+ 	genesisAPI "github.com/oasisprotocol/oasis-core/go/genesis/api"
+ 	governance "github.com/oasisprotocol/oasis-core/go/governance/api"
+ 	registry "github.com/oasisprotocol/oasis-core/go/registry/api"
++	roothash "github.com/oasisprotocol/oasis-core/go/roothash/api"
+ 	"github.com/oasisprotocol/oasis-core/go/roothash/api/block"
+ 	scheduler "github.com/oasisprotocol/oasis-core/go/scheduler/api"
+ 	staking "github.com/oasisprotocol/oasis-core/go/staking/api"
+@@ -111,6 +112,10 @@ type ConsensusSourceStorage interface {
+ 	// includes all proposals, their respective statuses and voting responses.
+ 	GovernanceData(ctx context.Context, height int64) (*GovernanceData, error)
+ 
++	// RootHashData gets root hash data at the specified height. This includes
++	// root hash events.
++	RootHashData(ctx context.Context, height int64) (*RootHashData, error)
++
+ 	// Name returns the name of the source storage.
+ 	Name() string
+ }
+@@ -119,6 +124,7 @@ type ConsensusAtHeightData struct {
+ 	BlockData      *ConsensusBlockData
+ 	BeaconData     *BeaconData
+ 	RegistryData   *RegistryData
++	RootHashData   *RootHashData
+ 	StakingData    *StakingData
+ 	SchedulerData  *SchedulerData
+ 	GovernanceData *GovernanceData
+@@ -149,6 +155,7 @@ type BeaconData struct {
+ type RegistryData struct {
+ 	Height int64
+ 
++	Events             []*registry.Event
+ 	RuntimeEvents      []*registry.RuntimeEvent
+ 	EntityEvents       []*registry.EntityEvent
+ 	NodeEvents         []*registry.NodeEvent
+@@ -166,12 +173,21 @@ type StakingData struct {
+ 	Height int64
+ 	Epoch  beacon.EpochTime
+ 
++	Events           []*staking.Event
+ 	Transfers        []*staking.TransferEvent
+ 	Burns            []*staking.BurnEvent
+ 	Escrows          []*staking.EscrowEvent
+ 	AllowanceChanges []*staking.AllowanceChangeEvent
+ }
+ 
++// RootHashData represents data for runtime processing at a given height.
++type RootHashData struct {
++	Height int64
++
++	Events []*roothash.Event
++	// TODO: Extend this interface to include runtime blocks.
++}
++
+ // SchedulerData represents data for elected committees and validators at a given height.
+ type SchedulerData struct {
+ 	Height int64
+@@ -187,6 +203,7 @@ type SchedulerData struct {
+ type GovernanceData struct {
+ 	Height int64
+ 
++	Events                []*governance.Event
+ 	ProposalSubmissions   []*governance.Proposal
+ 	ProposalExecutions    []*governance.ProposalExecutedEvent
+ 	ProposalFinalizations []*governance.Proposal
+diff --git a/storage/oasis/consensus.go b/storage/oasis/consensus.go
+index b8324c8ff..8c02af5ac 100644
+--- a/storage/oasis/consensus.go
++++ b/storage/oasis/consensus.go
+@@ -92,11 +92,16 @@ func (cc *ConsensusClient) AtHeightData(ctx context.Context, height int64) (*sto
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	rootHashData, err := cc.RootHashData(ctx, height)
++	if err != nil {
++		return nil, err
++	}
+ 
+ 	data := storage.ConsensusAtHeightData{
+ 		BlockData:      blockData,
+ 		BeaconData:     beaconData,
+ 		RegistryData:   registryData,
++		RootHashData:   rootHashData,
+ 		StakingData:    stakingData,
+ 		SchedulerData:  schedulerData,
+ 		GovernanceData: governanceData,
+@@ -131,6 +136,7 @@ func (cc *ConsensusClient) BlockData(ctx context.Context, height int64) (*storag
+ 	}
+ 
+ 	return &storage.ConsensusBlockData{
++		Height:       height,
+ 		BlockHeader:  block,
+ 		Epoch:        epoch,
+ 		Transactions: transactions,
+@@ -153,6 +159,7 @@ func (cc *ConsensusClient) BeaconData(ctx context.Context, height int64) (*stora
+ 	}
+ 
+ 	return &storage.BeaconData{
++		Height: height,
+ 		Epoch:  epoch,
+ 		Beacon: nil,
+ 	}, nil
+@@ -198,6 +205,8 @@ func (cc *ConsensusClient) RegistryData(ctx context.Context, height int64) (*sto
+ 	}
+ 
+ 	return &storage.RegistryData{
++		Height:               height,
++		Events:               events,
+ 		RuntimeEvents:        runtimeEvents,
+ 		EntityEvents:         entityEvents,
+ 		NodeEvents:           nodeEvents,
+@@ -288,7 +297,9 @@ func (cc *ConsensusClient) StakingData(ctx context.Context, height int64) (*stor
+ 	}
+ 
+ 	return &storage.StakingData{
++		Height:           height,
+ 		Epoch:            epoch,
++		Events:           events,
+ 		Transfers:        transfers,
+ 		Burns:            burns,
+ 		Escrows:          escrows,
+@@ -322,6 +333,7 @@ func (cc *ConsensusClient) SchedulerData(ctx context.Context, height int64) (*st
+ 	}
+ 
+ 	return &storage.SchedulerData{
++		Height:     height,
+ 		Validators: validators,
+ 		Committees: committees,
+ 	}, nil
+@@ -366,9 +378,24 @@ func (cc *ConsensusClient) GovernanceData(ctx context.Context, height int64) (*s
+ 		}
+ 	}
+ 	return &storage.GovernanceData{
++		Height:                height,
++		Events:                events,
+ 		ProposalSubmissions:   submissions,
+ 		ProposalExecutions:    executions,
+ 		ProposalFinalizations: finalizations,
+ 		Votes:                 votes,
+ 	}, nil
+ }
++
++// RootHashData retrieves roothash events at the provided block height.
++func (cc *ConsensusClient) RootHashData(ctx context.Context, height int64) (*storage.RootHashData, error) {
++	events, err := cc.client.RootHash().GetEvents(ctx, height)
++	if err != nil {
++		return nil, err
++	}
++
++	return &storage.RootHashData{
++		Height: height,
++		Events: events,
++	}, nil
++}

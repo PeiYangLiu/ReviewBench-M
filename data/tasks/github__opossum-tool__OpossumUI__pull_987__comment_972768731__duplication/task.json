@@ -1,0 +1,14 @@
+{
+  "id": "github__opossum-tool__OpossumUI__pull_987__comment_972768731__duplication",
+  "repo": "opossum-tool/OpossumUI",
+  "start_sha": "c53099d1f16c8f91c9470f1f9485b2c09c9fbeee",
+  "locality": {
+    "diff_hunk": "@@ -34,41 +43,80 @@ const ATTRIBUTION_PROPERTIES_ID_TO_DISPLAY_NAME: {\n export function aggregateLicensesAndSourcesFromAttributions(",
+    "line": 41,
+    "path": "src/Frontend/Components/ProjectStatisticsPopup/project-statistics-popup-helpers.ts",
+    "start_line": 41
+  },
+  "category": "duplication",
+  "task_instruction": "This function is too long. It is hard to understand. Also it uses too many side effects. The function should be split and logical peaces should be extracted into own functions and be testsed. In particular, we should keep the reuse of deduplication in our mind. For the refactor we should keep in mind that we want to reuse the deduplicated attributions also in other places, where `AttributionCountPerSourcePerLicense` is not a usable data structure to work with. Probably a data structure like establishing a mapping between \"unique licenses\" and the uuids of the attributions that are identified could be helpful to subsequently calculate all relevant quantities. Looping over `UniqueLicenseNameToAttributions` would then avoid motifying objects already looped over by side effects and allow to just work with groups of attributions that belong logically together.",
+  "inferred_language": "TypeScript"
+}

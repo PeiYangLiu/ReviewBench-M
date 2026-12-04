@@ -1,0 +1,19 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "test/**",
+    "app/CMakeLists.txt",
+    "app/demo-geant-integration/simple-cms-test.mac.in",
+    "app/data/simple-cms.gdml",
+    "app/data/simple-cms.org.json"
+  ],
+  "test_command": "cmake --build /opt/celeritas-build --target demo-geant-integration celeritas_phys_Particle celeritas_global_ActionRegistry celeritas_grid_Interpolator corecel_cont_Array --parallel 2 && ctest --test-dir /opt/celeritas-build --output-on-failure -R '^(app/demo-geant-integration|celeritas/phys/Particle|celeritas/global/ActionRegistry|celeritas/grid/Interpolator|corecel/cont/Array)$'",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C++ repository at /workspace (base image: gcc:12.5.0-bookworm); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

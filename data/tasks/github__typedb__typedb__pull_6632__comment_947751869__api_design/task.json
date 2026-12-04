@@ -1,0 +1,14 @@
+{
+  "id": "github__typedb__typedb__pull_6632__comment_947751869__api_design",
+  "repo": "typedb/typedb",
+  "start_sha": "774f23f4b34204dc8ce438de5cf6010dce92cea0",
+  "locality": {
+    "diff_hunk": "@@ -103,6 +106,14 @@ private FunctionalIterator<Rule> rulesWithNegations() {\n         return rules().filter(rule -> !rule.when().negations().isEmpty());\n     }\n \n+    public FunctionalIterator<Unifier> unifiers(Concludable concludable, Rule rule) {\n+        return iterate(applicableRules(concludable).getOrDefault(rule, new HashSet<>()));\n+    }\n+\n+    public Map<Rule, Set<Unifier>> applicableRules(Concludable concludable) {\n+        return logicCache.applicableRules().get(concludable, c -> c.applicableRules(conceptMgr, this));",
+    "line": 114,
+    "path": "logic/LogicManager.java",
+    "start_line": 109
+  },
+  "category": "api_design",
+  "task_instruction": "choose either just `applicableRules` returning the `Map`, or two APIs, one which returns `Rules` and the other which returns `Unifiers`",
+  "inferred_language": "Java"
+}

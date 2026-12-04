@@ -1,0 +1,14 @@
+{
+  "id": "github__dafny-lang__dafny__pull_4342__comment_1307681583__api_design",
+  "repo": "dafny-lang/dafny",
+  "start_sha": "853e95bdb48d77af644c0d53abbd251f83443c6f",
+  "locality": {
+    "diff_hunk": "@@ -0,0 +1,515 @@\n+using System;\n+using System.Collections.Generic;\n+using System.Diagnostics.Contracts;\n+using System.Linq;\n+using System.Numerics;\n+\n+namespace Microsoft.Dafny;\n+\n+/// <summary>\n+/// When Dafny is called with `--default-function-opacity autoRevealDependencies`, this rewriter computes\n+/// all transitive functional dependencies for each callable, and inserts (in-memory, on the AST) reveal stmts for each such dependency\n+/// at the top of the callable body, and also in a precondition.\n+///\n+/// For example:\n+///   function f()\n+///     ensures true\n+///   { g(h()) }\n+///\n+/// would get transformed to:\n+///   function f()\n+///     requires reveal g(); reveal h(); true\n+///     ensures true\n+///   {\n+///     reveal g(); reveal h();\n+///     g(h())\n+///   }\n+///\n+/// assuming that g() and h() don't have the `{:transparent}` attribute.\n+/// </summary>\n+public class AutoRevealFunctionDependencies : IRewriter {\n+  public AutoRevealFunctionDependencies(ErrorReporter reporter) : base(reporter) {\n+  }\n+\n+  internal override void PostResolveIntermediate(ModuleDefinition moduleDefinition) {\n+    Contract.Requires(moduleDefinition != null);\n+\n+    foreach (var decl in moduleDefinition.TopLevelDecls) {\n+      if (decl is TopLevelDeclWithMembers cl) {",
+    "line": 38,
+    "path": "Source/DafnyCore/Rewriters/AutoRevealFunctionDependencies.cs",
+    "start_line": 38
+  },
+  "category": "api_design",
+  "task_instruction": "Please refactor this huge code into Method, Function, SubsettypeDecl, Constant and others. You will typically have them extend a new interface, like ICanAutoReveal that would do all the transformations locally. It will make it easier to read and maintain the down the road. Your code could then look like:",
+  "inferred_language": "C#"
+}

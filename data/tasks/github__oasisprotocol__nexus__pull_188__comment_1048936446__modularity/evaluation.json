@@ -1,0 +1,16 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "analyzer/consensus/*.go",
+    "analyzer/consensus/**/*.go"
+  ],
+  "test_files": [
+    "analyzer/consensus/session_oracle_test.go"
+  ],
+  "test_command": "sh /opt/oracle/test.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Go 1.22.2; /workspace exact start_sha; grader copies oracle/ to /opt/oracle, never solver. Run original session oracle via sh /opt/oracle/test.sh with --network=none. Dependencies prefetched during build; GOTOOLCHAIN=local. {\"dependencies\": \"The exact historical Oasis Indexer Go module graph is used.\", \"toolchain\": \"System Go 1.22.2 against the repository's Go 1.18 module\"}",
+  "apply_oracle_repairs": true
+}

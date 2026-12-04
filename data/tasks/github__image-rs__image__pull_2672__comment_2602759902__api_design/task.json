@@ -1,0 +1,14 @@
+{
+  "id": "github__image-rs__image__pull_2672__comment_2602759902__api_design",
+  "repo": "image-rs/image",
+  "start_sha": "cdc0363a939fb9b8ee3f9e53018d07955aac4473",
+  "locality": {
+    "diff_hunk": "@@ -5,6 +5,25 @@ use crate::metadata::Orientation;\n \n /// The trait that all decoders implement\n pub trait ImageDecoder {\n+    /// Consume the header of the image, determining the image's layout.\n+    ///\n+    /// This should be implemented by a decoder that is performing actual IO. It should be called\n+    /// before a call to [`Self::read_image`] to ensure that the initial metadata has been read.\n+    /// Crucially, in contrast to a constructor it can be called after configuring limits and\n+    /// context which avoids resource issues for formats that buffer metadata.\n+    ///\n+    /// The layout returned by an implementation of [`ImageDecoder::next_layout`] must match the\n+    /// buffer expected in [`ImageDecoder::read_image`].\n+    fn next_layout(&mut self) -> ImageResult<crate::ImageLayout> {",
+    "line": 17,
+    "path": "src/io/decoder.rs",
+    "start_line": 17
+  },
+  "category": "api_design",
+  "task_instruction": "Judging from the name, this makes it seem like `ImageDecoder` is now an iterator-like interface. Did I get that right? If so, I like it a lot. However, if that is the intend, then the behavior of `next_layout` and its interaction with `read_image` need to be explained. I imagine the intended usage for sequences is something like this: Could you please explain: 1. What is returned by `next_layout` when the end is reached? 2. If I call `next_layout` twice (without an `read_image` between them), does it skip one sub-image? (I would expect it to.) 3. If I call `read_image` twice (without a `next_layout` between them), does it re-read the image, error, or do something else? (Personally, I would disallow this and say the result of subsequent calls to `read_image` without calling `next_layout` first is unspecified (but not UB). The implementation may panic, return an error, or read garbage.) 4. Calling `read_image` without calling `next_layout` first is probably disallowed. Does `read_image` panic or return an error? If it's an error, which one? --- Also, maybe it should return `ImageResult<Option<ImageLayout>>` instead? This would make it more obvious what happens at the end. It would also prevent an IO error from being discarded in a loop, since the loop would be `while let Some(layout) = decoder.next_layout()? { ... }`. Yes, the `Option` is annoying for simple use cases, so maybe we could declare that a decoder always contains at least one sub-image. This would mean that the first call always returns `Some`, so users could safely unwrap it. --- Also also, maybe `next_image` would be a more intuitive name? Makes the connection to `read_image` more obvious IMO.",
+  "inferred_language": "Rust"
+}

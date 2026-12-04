@@ -1,0 +1,389 @@
+diff --git a/src/GraphQL.ApiTests/net6/GraphQL.approved.txt b/src/GraphQL.ApiTests/net6/GraphQL.approved.txt
+index 863279c599..bb7ef96b70 100644
+--- a/src/GraphQL.ApiTests/net6/GraphQL.approved.txt
++++ b/src/GraphQL.ApiTests/net6/GraphQL.approved.txt
+@@ -202,6 +202,8 @@ namespace GraphQL
+     }
+     public static class GraphQLBuilderExtensions
+     {
++        public static GraphQL.DI.IGraphQLBuilder AddAutoClrMappings(this GraphQL.DI.IGraphQLBuilder builder, bool mapInputTypes = true, bool mapOutputTypes = true) { }
++        public static GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema AddAutoSchema<TQueryClrType>(this GraphQL.DI.IGraphQLBuilder builder) { }
+         public static GraphQL.DI.IGraphQLBuilder AddClrTypeMappings(this GraphQL.DI.IGraphQLBuilder builder) { }
+         public static GraphQL.DI.IGraphQLBuilder AddClrTypeMappings(this GraphQL.DI.IGraphQLBuilder builder, System.Reflection.Assembly assembly) { }
+         public static GraphQL.DI.IGraphQLBuilder AddComplexityAnalyzer(this GraphQL.DI.IGraphQLBuilder builder, System.Action<GraphQL.Validation.Complexity.ComplexityConfiguration>? action = null) { }
+@@ -314,6 +316,9 @@ namespace GraphQL
+         public static GraphQL.DI.IServiceRegister TryRegister<TService, TImplementation>(this GraphQL.DI.IServiceRegister services, System.Func<System.IServiceProvider, TImplementation> implementationFactory, GraphQL.DI.ServiceLifetime serviceLifetime, GraphQL.DI.RegistrationCompareMode mode = 0)
+             where TService :  class
+             where TImplementation :  class, TService { }
++        public static GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema WithMutation<TMutationClrType>(this GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema builder) { }
++        public static GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema WithSubscription<TSubscriptionClrType>(this GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema builder) { }
++        public interface IGraphQLBuilderOrConfigureAutoSchema : GraphQL.DI.IGraphQLBuilder { }
+     }
+     public static class GraphQLExtensions
+     {
+@@ -1593,6 +1598,12 @@ namespace GraphQL.Types
+         public virtual System.ValueTuple<GraphQL.Types.QueryArgument?, System.Linq.Expressions.LambdaExpression?> ConstructQueryArgument() { }
+         public void SetDelegate<TParameterType>(System.Func<GraphQL.IResolveFieldContext, TParameterType?> argumentDelegate) { }
+     }
++    public class AutoRegisteringGraphTypeMapping : GraphQL.Types.IGraphTypeMapping
++    {
++        public AutoRegisteringGraphTypeMapping() { }
++        public AutoRegisteringGraphTypeMapping(bool mapInputTypes, bool mapOutputTypes) { }
++        public System.Type? GetGraphTypeFromClrType(System.Type clrType, bool isInputType) { }
++    }
+     public static class AutoRegisteringHelper
+     {
+         public static GraphQL.Resolvers.IEventStreamResolver BuildEventStreamResolver(System.Reflection.MethodInfo methodInfo, System.Type? sourceType, GraphQL.Types.FieldType? fieldType, System.Linq.Expressions.LambdaExpression instanceExpression) { }
+@@ -1890,6 +1901,10 @@ namespace GraphQL.Types
+         string Name { get; set; }
+     }
+     public interface IGraphType : GraphQL.Types.INamedType, GraphQL.Types.IProvideDeprecationReason, GraphQL.Types.IProvideDescription, GraphQL.Types.IProvideMetadata { }
++    public interface IGraphTypeMapping
++    {
++        System.Type? GetGraphTypeFromClrType(System.Type clrType, bool isInputType);
++    }
+     public interface IHaveDefaultValue : GraphQL.Types.IProvideResolvedType
+     {
+         object? DefaultValue { get; }
+@@ -2212,12 +2227,14 @@ namespace GraphQL.Types
+     {
+         protected SchemaTypes() { }
+         public SchemaTypes(GraphQL.Types.ISchema schema, System.IServiceProvider serviceProvider) { }
++        public SchemaTypes(GraphQL.Types.ISchema schema, System.IServiceProvider serviceProvider, System.Collections.Generic.IEnumerable<GraphQL.Types.IGraphTypeMapping>? graphTypeMappings) { }
+         public int Count { get; }
+         protected virtual System.Collections.Generic.Dictionary<GraphQLParser.ROM, GraphQL.Types.IGraphType> Dictionary { get; }
+         public GraphQL.Types.IGraphType? this[GraphQLParser.ROM typeName] { get; }
+         protected virtual GraphQL.Types.FieldType SchemaMetaFieldType { get; }
+         protected virtual GraphQL.Types.FieldType TypeMetaFieldType { get; }
+         protected virtual GraphQL.Types.FieldType TypeNameMetaFieldType { get; }
++        public static System.Collections.ObjectModel.ReadOnlyDictionary<System.Type, System.Type> BuiltInScalarMappings { get; }
+         public void ApplyMiddleware(GraphQL.Instrumentation.IFieldMiddlewareBuilder fieldMiddlewareBuilder) { }
+         public void ApplyMiddleware(System.Func<GraphQL.Instrumentation.FieldMiddlewareDelegate, GraphQL.Instrumentation.FieldMiddlewareDelegate> transform) { }
+         protected virtual GraphQL.Types.IGraphType BuildGraphQLType(System.Type type, System.Func<System.Type, GraphQL.Types.IGraphType> resolve) { }
+@@ -2225,7 +2242,7 @@ namespace GraphQL.Types
+         protected virtual System.Type? GetGraphTypeFromClrType(System.Type clrType, bool isInputType, [System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                 "ClrType",
+                 "GraphType"})] System.Collections.Generic.List<System.ValueTuple<System.Type, System.Type>> typeMappings) { }
+-        protected void Initialize(GraphQL.Types.ISchema schema, System.IServiceProvider serviceProvider) { }
++        protected void Initialize(GraphQL.Types.ISchema schema, System.IServiceProvider serviceProvider, System.Collections.Generic.IEnumerable<GraphQL.Types.IGraphTypeMapping>? graphTypeMappings) { }
+     }
+     public class ShortGraphType : GraphQL.Types.ScalarGraphType
+     {
+diff --git a/src/GraphQL.ApiTests/netstandard20+netstandard21/GraphQL.approved.txt b/src/GraphQL.ApiTests/netstandard20+netstandard21/GraphQL.approved.txt
+index b0306b4bbc..6d112031fc 100644
+--- a/src/GraphQL.ApiTests/netstandard20+netstandard21/GraphQL.approved.txt
++++ b/src/GraphQL.ApiTests/netstandard20+netstandard21/GraphQL.approved.txt
+@@ -202,6 +202,8 @@ namespace GraphQL
+     }
+     public static class GraphQLBuilderExtensions
+     {
++        public static GraphQL.DI.IGraphQLBuilder AddAutoClrMappings(this GraphQL.DI.IGraphQLBuilder builder, bool mapInputTypes = true, bool mapOutputTypes = true) { }
++        public static GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema AddAutoSchema<TQueryClrType>(this GraphQL.DI.IGraphQLBuilder builder) { }
+         public static GraphQL.DI.IGraphQLBuilder AddClrTypeMappings(this GraphQL.DI.IGraphQLBuilder builder) { }
+         public static GraphQL.DI.IGraphQLBuilder AddClrTypeMappings(this GraphQL.DI.IGraphQLBuilder builder, System.Reflection.Assembly assembly) { }
+         public static GraphQL.DI.IGraphQLBuilder AddComplexityAnalyzer(this GraphQL.DI.IGraphQLBuilder builder, System.Action<GraphQL.Validation.Complexity.ComplexityConfiguration>? action = null) { }
+@@ -314,6 +316,9 @@ namespace GraphQL
+         public static GraphQL.DI.IServiceRegister TryRegister<TService, TImplementation>(this GraphQL.DI.IServiceRegister services, System.Func<System.IServiceProvider, TImplementation> implementationFactory, GraphQL.DI.ServiceLifetime serviceLifetime, GraphQL.DI.RegistrationCompareMode mode = 0)
+             where TService :  class
+             where TImplementation :  class, TService { }
++        public static GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema WithMutation<TMutationClrType>(this GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema builder) { }
++        public static GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema WithSubscription<TSubscriptionClrType>(this GraphQL.GraphQLBuilderExtensions.IGraphQLBuilderOrConfigureAutoSchema builder) { }
++        public interface IGraphQLBuilderOrConfigureAutoSchema : GraphQL.DI.IGraphQLBuilder { }
+     }
+     public static class GraphQLExtensions
+     {
+@@ -1593,6 +1598,12 @@ namespace GraphQL.Types
+         public virtual System.ValueTuple<GraphQL.Types.QueryArgument?, System.Linq.Expressions.LambdaExpression?> ConstructQueryArgument() { }
+         public void SetDelegate<TParameterType>(System.Func<GraphQL.IResolveFieldContext, TParameterType?> argumentDelegate) { }
+     }
++    public class AutoRegisteringGraphTypeMapping : GraphQL.Types.IGraphTypeMapping
++    {
++        public AutoRegisteringGraphTypeMapping() { }
++        public AutoRegisteringGraphTypeMapping(bool mapInputTypes, bool mapOutputTypes) { }
++        public System.Type? GetGraphTypeFromClrType(System.Type clrType, bool isInputType) { }
++    }
+     public static class AutoRegisteringHelper
+     {
+         public static GraphQL.Resolvers.IEventStreamResolver BuildEventStreamResolver(System.Reflection.MethodInfo methodInfo, System.Type? sourceType, GraphQL.Types.FieldType? fieldType, System.Linq.Expressions.LambdaExpression instanceExpression) { }
+@@ -1883,6 +1894,10 @@ namespace GraphQL.Types
+         string Name { get; set; }
+     }
+     public interface IGraphType : GraphQL.Types.INamedType, GraphQL.Types.IProvideDeprecationReason, GraphQL.Types.IProvideDescription, GraphQL.Types.IProvideMetadata { }
++    public interface IGraphTypeMapping
++    {
++        System.Type? GetGraphTypeFromClrType(System.Type clrType, bool isInputType);
++    }
+     public interface IHaveDefaultValue : GraphQL.Types.IProvideResolvedType
+     {
+         object? DefaultValue { get; }
+@@ -2205,12 +2220,14 @@ namespace GraphQL.Types
+     {
+         protected SchemaTypes() { }
+         public SchemaTypes(GraphQL.Types.ISchema schema, System.IServiceProvider serviceProvider) { }
++        public SchemaTypes(GraphQL.Types.ISchema schema, System.IServiceProvider serviceProvider, System.Collections.Generic.IEnumerable<GraphQL.Types.IGraphTypeMapping>? graphTypeMappings) { }
+         public int Count { get; }
+         protected virtual System.Collections.Generic.Dictionary<GraphQLParser.ROM, GraphQL.Types.IGraphType> Dictionary { get; }
+         public GraphQL.Types.IGraphType? this[GraphQLParser.ROM typeName] { get; }
+         protected virtual GraphQL.Types.FieldType SchemaMetaFieldType { get; }
+         protected virtual GraphQL.Types.FieldType TypeMetaFieldType { get; }
+         protected virtual GraphQL.Types.FieldType TypeNameMetaFieldType { get; }
++        public static System.Collections.ObjectModel.ReadOnlyDictionary<System.Type, System.Type> BuiltInScalarMappings { get; }
+         public void ApplyMiddleware(GraphQL.Instrumentation.IFieldMiddlewareBuilder fieldMiddlewareBuilder) { }
+         public void ApplyMiddleware(System.Func<GraphQL.Instrumentation.FieldMiddlewareDelegate, GraphQL.Instrumentation.FieldMiddlewareDelegate> transform) { }
+         protected virtual GraphQL.Types.IGraphType BuildGraphQLType(System.Type type, System.Func<System.Type, GraphQL.Types.IGraphType> resolve) { }
+@@ -2218,7 +2235,7 @@ namespace GraphQL.Types
+         protected virtual System.Type? GetGraphTypeFromClrType(System.Type clrType, bool isInputType, [System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                 "ClrType",
+                 "GraphType"})] System.Collections.Generic.List<System.ValueTuple<System.Type, System.Type>> typeMappings) { }
+-        protected void Initialize(GraphQL.Types.ISchema schema, System.IServiceProvider serviceProvider) { }
++        protected void Initialize(GraphQL.Types.ISchema schema, System.IServiceProvider serviceProvider, System.Collections.Generic.IEnumerable<GraphQL.Types.IGraphTypeMapping>? graphTypeMappings) { }
+     }
+     public class ShortGraphType : GraphQL.Types.ScalarGraphType
+     {
+diff --git a/src/GraphQL.Tests/Types/Collections/SchemaTypesTests.cs b/src/GraphQL.Tests/Types/Collections/SchemaTypesTests.cs
+index aae22448a7..d648caec19 100644
+--- a/src/GraphQL.Tests/Types/Collections/SchemaTypesTests.cs
++++ b/src/GraphQL.Tests/Types/Collections/SchemaTypesTests.cs
+@@ -41,6 +41,7 @@ public void does_not_request_instance_more_than_once()
+             mock.Verify(x => x.GetService(typeof(HumanType)), Times.Once);
+             mock.Verify(x => x.GetService(typeof(EpisodeEnum)), Times.Once);
+             mock.Verify(x => x.GetService(typeof(IEnumerable<IConfigureSchema>)), Times.Once);
++            mock.Verify(x => x.GetService(typeof(IEnumerable<IGraphTypeMapping>)), Times.Once);
+             mock.VerifyNoOtherCalls();
+         }
+ 
+@@ -60,8 +61,8 @@ public SchemaTypes_Test_Cannot_Initialize_More_Than_Once()
+                     Query = new ObjectGraphType()
+                 };
+                 schema.Query.AddField(new FieldType { Name = "field1", Type = typeof(IntGraphType) });
+-                Initialize(schema, serviceProvider);
+-                Should.Throw<InvalidOperationException>(() => Initialize(schema, serviceProvider));
++                Initialize(schema, serviceProvider, null);
++                Should.Throw<InvalidOperationException>(() => Initialize(schema, serviceProvider, null));
+             }
+         }
+     }
+diff --git a/src/GraphQL/GraphQLBuilderExtensions.cs b/src/GraphQL/GraphQLBuilderExtensions.cs
+index 078dc88d03..ef9c25cca3 100644
+--- a/src/GraphQL/GraphQLBuilderExtensions.cs
++++ b/src/GraphQL/GraphQLBuilderExtensions.cs
+@@ -219,6 +219,42 @@ public static IGraphQLBuilder AddSchema<TSchema>(this IGraphQLBuilder builder, F
+         }
+         #endregion
+ 
++        #region - AddAutoSchema / WithMutation / WithSubscription -
++        public static IGraphQLBuilderOrConfigureAutoSchema AddAutoSchema<TQueryClrType>(this IGraphQLBuilder builder)
++        {
++            builder.AddSchema<Schema>(ServiceLifetime.Singleton);
++            builder.Services.TryRegister<IGraphTypeMapping, AutoRegisteringGraphTypeMapping>(ServiceLifetime.Singleton);
++            builder.ConfigureSchema((schema, provider) => schema.Query = provider.GetRequiredService<AutoRegisteringObjectGraphType<TQueryClrType>>());
++            return new GraphQLBuilderOrConfigureAutoSchema(builder);
++        }
++
++        public static IGraphQLBuilderOrConfigureAutoSchema WithMutation<TMutationClrType>(this IGraphQLBuilderOrConfigureAutoSchema builder)
++        {
++            builder.ConfigureSchema((schema, provider) => schema.Query = provider.GetRequiredService<AutoRegisteringObjectGraphType<TMutationClrType>>());
++            return builder;
++        }
++
++        public static IGraphQLBuilderOrConfigureAutoSchema WithSubscription<TSubscriptionClrType>(this IGraphQLBuilderOrConfigureAutoSchema builder)
++        {
++            builder.ConfigureSchema((schema, provider) => schema.Query = provider.GetRequiredService<AutoRegisteringObjectGraphType<TSubscriptionClrType>>());
++            return builder;
++        }
++
++        public interface IGraphQLBuilderOrConfigureAutoSchema : IGraphQLBuilder
++        {
++        }
++
++        private class GraphQLBuilderOrConfigureAutoSchema : IGraphQLBuilderOrConfigureAutoSchema
++        {
++            public GraphQLBuilderOrConfigureAutoSchema(IGraphQLBuilder baseBuilder)
++            {
++                Services = baseBuilder.Services;
++            }
++
++            public IServiceRegister Services { get; }
++        }
++        #endregion
++
+         #region - AddDocumentExecuter -
+         /// <summary>
+         /// Registers <typeparamref name="TDocumentExecuter"/> as a singleton of type <see cref="IDocumentExecuter"/> within the
+@@ -523,6 +559,14 @@ public static IGraphQLBuilder AddClrTypeMappings(this IGraphQLBuilder builder, A
+         }
+         #endregion
+ 
++        #region - AddAutoClrMappings -
++        public static IGraphQLBuilder AddAutoClrMappings(this IGraphQLBuilder builder, bool mapInputTypes = true, bool mapOutputTypes = true)
++        {
++            builder.Services.Register<IGraphTypeMapping>(_ => new AutoRegisteringGraphTypeMapping(mapInputTypes, mapOutputTypes), ServiceLifetime.Singleton);
++            return builder;
++        }
++        #endregion
++
+         #region - AddDocumentListener -
+         /// <summary>
+         /// Registers <typeparamref name="TDocumentListener"/> with the dependency injection framework as both <typeparamref name="TDocumentListener"/> and
+diff --git a/src/GraphQL/Types/Collections/AutoRegisteringGraphTypeMapping.cs b/src/GraphQL/Types/Collections/AutoRegisteringGraphTypeMapping.cs
+new file mode 100644
+index 0000000000..54b466e07f
+--- /dev/null
++++ b/src/GraphQL/Types/Collections/AutoRegisteringGraphTypeMapping.cs
+@@ -0,0 +1,41 @@
++namespace GraphQL.Types;
++
++/// <summary>
++/// Maps unmapped complex types to <see cref="AutoRegisteringObjectGraphType{TSourceType}"/>
++/// and <see cref="AutoRegisteringInputObjectGraphType{TSourceType}"/>.
++/// </summary>
++public class AutoRegisteringGraphTypeMapping : IGraphTypeMapping
++{
++    private readonly bool _mapInputTypes;
++    private readonly bool _mapOutputTypes;
++
++    /// <summary>
++    /// Creates an instance that maps both input and output types.
++    /// </summary>
++    public AutoRegisteringGraphTypeMapping()
++        : this(true, true)
++    {
++    }
++
++    /// <summary>
++    /// Creates an instance that maps input and/or output types, as specified.
++    /// </summary>
++    public AutoRegisteringGraphTypeMapping(bool mapInputTypes, bool mapOutputTypes)
++    {
++        _mapInputTypes = mapInputTypes;
++        _mapOutputTypes = mapOutputTypes;
++    }
++
++    /// <inheritdoc/>
++    public Type? GetGraphTypeFromClrType(Type clrType, bool isInputType)
++    {
++        if (isInputType && !_mapInputTypes ||
++            !isInputType && !_mapOutputTypes ||
++            clrType.IsEnum ||
++            SchemaTypes.BuiltInScalarMappings.ContainsKey(clrType))
++            return null;
++
++        return (isInputType ? typeof(AutoRegisteringInputObjectGraphType<>) : typeof(AutoRegisteringObjectGraphType<>))
++            .MakeGenericType(clrType);
++    }
++}
+diff --git a/src/GraphQL/Types/Collections/IGraphTypeMapping.cs b/src/GraphQL/Types/Collections/IGraphTypeMapping.cs
+new file mode 100644
+index 0000000000..d4de832a5f
+--- /dev/null
++++ b/src/GraphQL/Types/Collections/IGraphTypeMapping.cs
+@@ -0,0 +1,12 @@
++namespace GraphQL.Types;
++
++/// <summary>
++/// Provides a mapping from CLR types to graph types.
++/// </summary>
++public interface IGraphTypeMapping
++{
++    /// <summary>
++    /// Returns a graph type for a given CLR type, or <see langword="null"/> if no mapping is available.
++    /// </summary>
++    Type? GetGraphTypeFromClrType(Type clrType, bool isInputType);
++}
+diff --git a/src/GraphQL/Types/Collections/SchemaTypes.cs b/src/GraphQL/Types/Collections/SchemaTypes.cs
+index b6363452cc..bd7808e366 100644
+--- a/src/GraphQL/Types/Collections/SchemaTypes.cs
++++ b/src/GraphQL/Types/Collections/SchemaTypes.cs
+@@ -1,4 +1,5 @@
+ using System.Collections;
++using System.Collections.ObjectModel;
+ using System.Diagnostics;
+ using System.Numerics;
+ using GraphQL.Conversion;
+@@ -19,7 +20,7 @@ namespace GraphQL.Types
+     /// </summary>
+     public class SchemaTypes : IEnumerable<IGraphType>
+     {
+-        internal static readonly Dictionary<Type, Type> BuiltInScalarMappings = new Dictionary<Type, Type>
++        public static ReadOnlyDictionary<Type, Type> BuiltInScalarMappings { get; } = new(new Dictionary<Type, Type>
+         {
+             [typeof(int)] = typeof(IntGraphType),
+             [typeof(long)] = typeof(LongGraphType),
+@@ -44,7 +45,7 @@ public class SchemaTypes : IEnumerable<IGraphType>
+             [typeof(byte)] = typeof(ByteGraphType),
+             [typeof(sbyte)] = typeof(SByteGraphType),
+             [typeof(Uri)] = typeof(UriGraphType),
+-        };
++        });
+ 
+         // Introspection types http://spec.graphql.org/June2018/#sec-Schema-Introspection
+         private Dictionary<Type, IGraphType> _introspectionTypes;
+@@ -88,6 +89,7 @@ public class SchemaTypes : IEnumerable<IGraphType>
+ 
+         private TypeCollectionContext _context;
+         private INameConverter _nameConverter;
++        private IEnumerable<IGraphTypeMapping>? _graphTypeMappings;
+ 
+         /// <summary>
+         /// Initializes a new instance with no types registered.
+@@ -103,11 +105,22 @@ protected SchemaTypes()
+         /// </summary>
+         /// <param name="schema">A schema for which this instance is created.</param>
+         /// <param name="serviceProvider">A service provider used to resolve graph types.</param>
+-#pragma warning disable CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider declaring as nullable.
+         public SchemaTypes(ISchema schema, IServiceProvider serviceProvider)
++            : this(schema, serviceProvider, (IEnumerable<IGraphTypeMapping>?)serviceProvider.GetService(typeof(IEnumerable<IGraphTypeMapping>)))
++        {
++        }
++
++        /// <summary>
++        /// Initializes a new instance for the specified schema, and with the specified type resolver.
++        /// </summary>
++        /// <param name="schema">A schema for which this instance is created.</param>
++        /// <param name="serviceProvider">A service provider used to resolve graph types.</param>
++        /// <param name="graphTypeMappings">A service used to map CLR types to graph types.</param>
++#pragma warning disable CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider declaring as nullable.
++        public SchemaTypes(ISchema schema, IServiceProvider serviceProvider, IEnumerable<IGraphTypeMapping>? graphTypeMappings)
+ #pragma warning restore CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider declaring as nullable.
+         {
+-            Initialize(schema, serviceProvider);
++            Initialize(schema, serviceProvider, graphTypeMappings);
+         }
+ 
+         private bool _initialized = false;
+@@ -116,7 +129,8 @@ public SchemaTypes(ISchema schema, IServiceProvider serviceProvider)
+         /// </summary>
+         /// <param name="schema">A schema for which this instance is created.</param>
+         /// <param name="serviceProvider">A service provider used to resolve graph types.</param>
+-        protected void Initialize(ISchema schema, IServiceProvider serviceProvider)
++        /// <param name="graphTypeMappings">A service used to map CLR types to graph types.</param>
++        protected void Initialize(ISchema schema, IServiceProvider serviceProvider, IEnumerable<IGraphTypeMapping>? graphTypeMappings)
+         {
+             if (schema == null)
+                 throw new ArgumentNullException(nameof(schema));
+@@ -126,6 +140,7 @@ protected void Initialize(ISchema schema, IServiceProvider serviceProvider)
+                 throw new InvalidOperationException("SchemaTypes has already been initialized.");
+             _initialized = true;
+ 
++            _graphTypeMappings = graphTypeMappings;
+             var types = GetSchemaTypes(schema, serviceProvider);
+             var typeMappingsEnumerable = schema.TypeMappings ?? throw new ArgumentNullException(nameof(schema) + "." + nameof(ISchema.TypeMappings));
+             var typeMappings = typeMappingsEnumerable is List<(Type, Type)> typeMappingsList ? typeMappingsList : typeMappingsEnumerable.ToList();
+@@ -681,6 +696,17 @@ private object GetGraphType(Type clrType, bool input, List<(Type clr, Type graph
+                 }
+             }
+ 
++            // then an available IGraphTypeMapping instance
++            if (_graphTypeMappings != null)
++            {
++                foreach (var mapping in _graphTypeMappings)
++                {
++                    var type = mapping.GetGraphTypeFromClrType(clrType, isInputType);
++                    if (type != null)
++                        return type;
++                }
++            }
++
+             // then built-in mappings
+             if (BuiltInScalarMappings.TryGetValue(clrType, out var graphType))
+                 return graphType;

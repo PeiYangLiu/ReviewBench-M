@@ -1,0 +1,19 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "staging/src/k8s.io/apiserver/pkg/storage/cacher/watcher_test.go",
+    "staging/src/k8s.io/apiserver/pkg/storage/cacher/cacher_whitebox_test.go",
+    "staging/src/k8s.io/apiserver/pkg/storage/cacher/cache_watcher_test.go",
+    "staging/src/k8s.io/apiserver/pkg/storage/testing/watcher_tests.go",
+    "staging/src/k8s.io/apiserver/pkg/storage/testing/watch_expectations.go"
+  ],
+  "test_command": "cd /workspace && go test -mod=vendor -p 2 -parallel 2 -count=1 -timeout=25m -v k8s.io/apiserver/pkg/storage/cacher -run '^(TestWatch|TestStartDispatchingSelectsWatchers|TestCacheWatcherDrainingNoBookmarkAfterResourceVersionSent|TestCachingObjects)$'",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline Go repository at /workspace (base image: golang:1.27.4-bookworm); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

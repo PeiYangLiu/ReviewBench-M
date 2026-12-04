@@ -1,0 +1,3700 @@
+diff --git a/examples/fast_blur/main.rs b/examples/fast_blur/main.rs
+index 4523934e9a..7cdb917fe5 100644
+--- a/examples/fast_blur/main.rs
++++ b/examples/fast_blur/main.rs
+@@ -1,12 +1,12 @@
+ use image::imageops::GaussianBlurParameters;
+-use image::ImageReader;
++use image::ImageFile;
+ 
+ fn main() {
+     let path = concat!(
+         env!("CARGO_MANIFEST_DIR"),
+         "/tests/images/tiff/testsuite/mandrill.tiff"
+     );
+-    let img = ImageReader::open(path).unwrap().decode().unwrap();
++    let img = ImageFile::open(path).unwrap().decode().unwrap();
+ 
+     let img2 = img.blur_advanced(GaussianBlurParameters::new_from_sigma(10.0));
+ 
+diff --git a/src/codecs/bmp/decoder.rs b/src/codecs/bmp/decoder.rs
+index 43d4aade4a..76385b6968 100644
+--- a/src/codecs/bmp/decoder.rs
++++ b/src/codecs/bmp/decoder.rs
+@@ -1387,6 +1387,14 @@ impl<R: BufRead + Seek> BmpDecoder<R> {
+ }
+ 
+ impl<R: BufRead + Seek> ImageDecoder for BmpDecoder<R> {
++    fn next_layout(&mut self) -> ImageResult<crate::ImageLayout> {
++        Ok(crate::ImageLayout {
++            width: self.width as u32,
++            height: self.height as u32,
++            color: self.color_type(),
++        })
++    }
++
+     fn dimensions(&self) -> (u32, u32) {
+         (self.width as u32, self.height as u32)
+     }
+@@ -1405,14 +1413,11 @@ impl<R: BufRead + Seek> ImageDecoder for BmpDecoder<R> {
+         Ok(self.icc_profile.clone())
+     }
+ 
+-    fn read_image(mut self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let layout = self.next_layout()?;
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+         self.read_image_data(buf)
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+ 
+ impl<R: BufRead + Seek> ImageDecoderRect for BmpDecoder<R> {
+@@ -1425,6 +1430,7 @@ impl<R: BufRead + Seek> ImageDecoderRect for BmpDecoder<R> {
+         buf: &mut [u8],
+         row_pitch: usize,
+     ) -> ImageResult<()> {
++        let layout = self.next_layout()?;
+         let start = self.reader.stream_position()?;
+         load_rect(
+             x,
+@@ -1434,7 +1440,7 @@ impl<R: BufRead + Seek> ImageDecoderRect for BmpDecoder<R> {
+             buf,
+             row_pitch,
+             self,
+-            self.total_bytes() as usize,
++            layout.total_bytes() as usize,
+             |_, _| Ok(()),
+             |s, buf| s.read_image_data(buf),
+         )?;
+@@ -1497,8 +1503,9 @@ mod test {
+             0x4d, 0x00, 0x2a, 0x00,
+         ];
+ 
+-        let decoder = BmpDecoder::new(Cursor::new(&data)).unwrap();
+-        let mut buf = vec![0; usize::try_from(decoder.total_bytes()).unwrap()];
++        let mut decoder = BmpDecoder::new(Cursor::new(&data)).unwrap();
++        let layout = decoder.next_layout().unwrap();
++        let mut buf = vec![0; usize::try_from(layout.total_bytes()).unwrap()];
+         assert!(decoder.read_image(&mut buf).is_ok());
+     }
+ 
+diff --git a/src/codecs/bmp/encoder.rs b/src/codecs/bmp/encoder.rs
+index 4cff61e21a..5bf657cfea 100644
+--- a/src/codecs/bmp/encoder.rs
++++ b/src/codecs/bmp/encoder.rs
+@@ -376,9 +376,9 @@ mod tests {
+                 .expect("could not encode image");
+         }
+ 
+-        let decoder = BmpDecoder::new(Cursor::new(&encoded_data)).expect("failed to decode");
+-
+-        let mut buf = vec![0; decoder.total_bytes() as usize];
++        let mut decoder = BmpDecoder::new(Cursor::new(&encoded_data)).expect("failed to decode");
++        let layout = decoder.next_layout().unwrap();
++        let mut buf = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut buf).expect("failed to decode");
+         buf
+     }
+diff --git a/src/codecs/dds.rs b/src/codecs/dds.rs
+index d66a5d9de4..a6e23cf12e 100644
+--- a/src/codecs/dds.rs
++++ b/src/codecs/dds.rs
+@@ -334,13 +334,9 @@ impl<R: Read> ImageDecoder for DdsDecoder<R> {
+         self.inner.color_type()
+     }
+ 
+-    fn read_image(self, buf: &mut [u8]) -> ImageResult<()> {
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
+         self.inner.read_image(buf)
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/src/codecs/dxt.rs b/src/codecs/dxt.rs
+index ca9d2e68b8..5296aafd42 100644
+--- a/src/codecs/dxt.rs
++++ b/src/codecs/dxt.rs
+@@ -137,8 +137,9 @@ impl<R: Read> ImageDecoder for DxtDecoder<R> {
+         self.variant.color_type()
+     }
+ 
+-    fn read_image(mut self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let layout = self.next_layout()?;
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+ 
+         #[allow(deprecated)]
+         for chunk in buf.chunks_mut(self.scanline_bytes().max(1) as usize) {
+@@ -146,10 +147,6 @@ impl<R: Read> ImageDecoder for DxtDecoder<R> {
+         }
+         Ok(())
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+ 
+ /**
+diff --git a/src/codecs/farbfeld.rs b/src/codecs/farbfeld.rs
+index a38897058a..98e38c9f9d 100644
+--- a/src/codecs/farbfeld.rs
++++ b/src/codecs/farbfeld.rs
+@@ -204,15 +204,12 @@ impl<R: Read> ImageDecoder for FarbfeldDecoder<R> {
+         ColorType::Rgba16
+     }
+ 
+-    fn read_image(mut self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let layout = self.next_layout()?;
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+         self.reader.read_exact(buf)?;
+         Ok(())
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+ 
+ impl<R: Read + Seek> ImageDecoderRect for FarbfeldDecoder<R> {
+diff --git a/src/codecs/gif.rs b/src/codecs/gif.rs
+index e0248bec4b..67284f5e89 100644
+--- a/src/codecs/gif.rs
++++ b/src/codecs/gif.rs
+@@ -48,21 +48,53 @@ use crate::{
+ 
+ /// GIF decoder
+ pub struct GifDecoder<R: Read> {
+-    reader: gif::Decoder<R>,
++    options: gif::DecodeOptions,
++    reader: Option<R>,
++    decoder: Option<gif::Decoder<R>>,
+     limits: Limits,
+ }
+ 
+ impl<R: Read> GifDecoder<R> {
+     /// Creates a new decoder that decodes the input steam `r`
+     pub fn new(r: R) -> ImageResult<GifDecoder<R>> {
+-        let mut decoder = gif::DecodeOptions::new();
+-        decoder.set_color_output(ColorOutput::RGBA);
++        let mut options = gif::DecodeOptions::new();
++        options.set_color_output(ColorOutput::RGBA);
+ 
+         Ok(GifDecoder {
+-            reader: decoder.read_info(r).map_err(ImageError::from_decoding)?,
++            options,
++            reader: Some(r),
++            decoder: None,
+             limits: Limits::no_limits(),
+         })
+     }
++
++    fn ensure_decoder(&mut self) -> ImageResult<&mut gif::Decoder<R>> {
++        if self.decoder.is_some() {
++            return Ok(self.decoder.as_mut().unwrap());
++        }
++
++        let Some(reader) = self.reader.take() else {
++            return Err(ImageError::Parameter(ParameterError::from_kind(
++                ParameterErrorKind::FailedAlready,
++            )));
++        };
++
++        let decoder = self
++            .options
++            .clone()
++            .read_info(reader)
++            .map_err(ImageError::from_decoding)?;
++
++        Ok(self.decoder.insert(decoder))
++    }
++
++    fn layout_from_decoder(decoder: &gif::Decoder<R>) -> crate::ImageLayout {
++        crate::ImageLayout {
++            width: u32::from(decoder.width()),
++            height: u32::from(decoder.height()),
++            color: ColorType::Rgba8,
++        }
++    }
+ }
+ 
+ /// Wrapper struct around a `Cursor<Vec<u8>>`
+@@ -86,11 +118,17 @@ impl<R> Read for GifReader<R> {
+ }
+ 
+ impl<R: BufRead + Seek> ImageDecoder for GifDecoder<R> {
++    fn next_layout(&mut self) -> ImageResult<crate::ImageLayout> {
++        let decoder = self.ensure_decoder()?;
++        Ok(Self::layout_from_decoder(decoder))
++    }
++
+     fn dimensions(&self) -> (u32, u32) {
+-        (
+-            u32::from(self.reader.width()),
+-            u32::from(self.reader.height()),
+-        )
++        if let Some(ref decoder) = self.decoder {
++            (u32::from(decoder.width()), u32::from(decoder.height()))
++        } else {
++            (0, 0)
++        }
+     }
+ 
+     fn color_type(&self) -> ColorType {
+@@ -108,11 +146,13 @@ impl<R: BufRead + Seek> ImageDecoder for GifDecoder<R> {
+         Ok(())
+     }
+ 
+-    fn read_image(mut self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let decoder = self.ensure_decoder()?;
++        let layout @ crate::ImageLayout { width, height, .. } = Self::layout_from_decoder(decoder);
++
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+ 
+-        let frame = match self
+-            .reader
++        let frame = match decoder
+             .next_frame_info()
+             .map_err(ImageError::from_decoding)?
+         {
+@@ -124,8 +164,6 @@ impl<R: BufRead + Seek> ImageDecoder for GifDecoder<R> {
+             }
+         };
+ 
+-        let (width, height) = self.dimensions();
+-
+         if frame.left == 0
+             && frame.width == width
+             && (u64::from(frame.top) + u64::from(frame.height) <= u64::from(height))
+@@ -135,7 +173,7 @@ impl<R: BufRead + Seek> ImageDecoder for GifDecoder<R> {
+             // we can directly write it into the buffer without causing line wraparound.
+             let line_length = usize::try_from(width)
+                 .unwrap()
+-                .checked_mul(self.color_type().bytes_per_pixel() as usize)
++                .checked_mul(ColorType::Rgba8.bytes_per_pixel() as usize)
+                 .unwrap();
+ 
+             // isolate the portion of the buffer to read the frame data into.
+@@ -145,14 +183,15 @@ impl<R: BufRead + Seek> ImageDecoder for GifDecoder<R> {
+             let (buf, blank_bottom) =
+                 rest.split_at_mut(line_length.checked_mul(frame.height as usize).unwrap());
+ 
+-            debug_assert_eq!(buf.len(), self.reader.buffer_size());
++            debug_assert_eq!(buf.len(), decoder.buffer_size());
+ 
+             // this is only necessary in case the buffer is not zeroed
+             for b in blank_top {
+                 *b = 0;
+             }
++
+             // fill the middle section with the frame data
+-            self.reader
++            decoder
+                 .read_into_buffer(buf)
+                 .map_err(ImageError::from_decoding)?;
+             // this is only necessary in case the buffer is not zeroed
+@@ -173,7 +212,9 @@ impl<R: BufRead + Seek> ImageDecoder for GifDecoder<R> {
+             let mut frame_buffer = vec![0; buffer_size];
+             self.limits.free_usize(buffer_size);
+ 
+-            self.reader
++            let decoder = self.ensure_decoder()?;
++
++            decoder
+                 .read_into_buffer(&mut frame_buffer[..])
+                 .map_err(ImageError::from_decoding)?;
+ 
+@@ -215,22 +256,20 @@ impl<R: BufRead + Seek> ImageDecoder for GifDecoder<R> {
+     }
+ 
+     fn icc_profile(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        let decoder = self.ensure_decoder()?;
+         // Similar to XMP metadata
+-        Ok(self.reader.icc_profile().map(Vec::from))
++        Ok(decoder.icc_profile().map(Vec::from))
+     }
+ 
+     fn xmp_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        let decoder = self.ensure_decoder()?;
+         // XMP metadata must be part of the header which is read with `read_info`.
+-        Ok(self.reader.xmp_metadata().map(Vec::from))
+-    }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
++        Ok(decoder.xmp_metadata().map(Vec::from))
+     }
+ }
+ 
+ struct GifFrameIterator<R: Read> {
+-    reader: gif::Decoder<R>,
++    decoder: Option<gif::Decoder<R>>,
+ 
+     width: u32,
+     height: u32,
+@@ -250,7 +289,7 @@ impl<R: BufRead + Seek> GifFrameIterator<R> {
+         // intentionally ignore the background color for web compatibility
+ 
+         GifFrameIterator {
+-            reader: decoder.reader,
++            decoder: decoder.decoder,
+             width,
+             height,
+             non_disposed_frame: None,
+@@ -291,8 +330,9 @@ impl<R: Read> Iterator for GifFrameIterator<R> {
+         let non_disposed_frame = self.non_disposed_frame.as_mut().unwrap();
+ 
+         // begin looping over each frame
++        let decoder = self.decoder.as_mut()?;
+ 
+-        let frame = match self.reader.next_frame_info() {
++        let frame = match decoder.next_frame_info() {
+             Ok(frame_info) => {
+                 if let Some(frame) = frame_info {
+                     FrameInfo::new_from_frame(frame)
+@@ -326,8 +366,8 @@ impl<R: Read> Iterator for GifFrameIterator<R> {
+             return Some(Err(e));
+         }
+         // Allocate the buffer now that the limits allowed it
+-        let mut vec = vec![0; self.reader.buffer_size()];
+-        if let Err(err) = self.reader.read_into_buffer(&mut vec) {
++        let mut vec = vec![0; decoder.buffer_size()];
++        if let Err(err) = decoder.read_into_buffer(&mut vec) {
+             return Some(Err(ImageError::from_decoding(err)));
+         }
+ 
+@@ -681,9 +721,10 @@ mod test {
+             0x77, 0xF5, 0x6D, 0x14, 0x00, 0x3B,
+         ];
+ 
+-        let decoder = GifDecoder::new(Cursor::new(data)).unwrap();
+-        let mut buf = vec![0u8; decoder.total_bytes() as usize];
++        let mut decoder = GifDecoder::new(Cursor::new(data)).unwrap();
++        let layout = decoder.next_layout().unwrap();
+ 
++        let mut buf = vec![0u8; layout.total_bytes() as usize];
+         assert!(decoder.read_image(&mut buf).is_ok());
+     }
+ }
+diff --git a/src/codecs/hdr/decoder.rs b/src/codecs/hdr/decoder.rs
+index a308d78940..253c38651b 100644
+--- a/src/codecs/hdr/decoder.rs
++++ b/src/codecs/hdr/decoder.rs
+@@ -263,7 +263,7 @@ impl<R: Read> HdrDecoder<R> {
+ 
+     /// Consumes decoder and returns a vector of transformed pixels
+     fn read_image_transform<T: Send, F: Send + Sync + Fn(Rgbe8Pixel) -> T>(
+-        mut self,
++        &mut self,
+         f: F,
+         output_slice: &mut [T],
+     ) -> ImageResult<()> {
+@@ -288,6 +288,7 @@ impl<R: Read> HdrDecoder<R> {
+                 *dst = f(pix);
+             }
+         }
++
+         Ok(())
+     }
+ }
+@@ -301,8 +302,9 @@ impl<R: Read> ImageDecoder for HdrDecoder<R> {
+         ColorType::Rgb32F
+     }
+ 
+-    fn read_image(self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let layout = self.next_layout()?;
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+ 
+         let mut img = vec![Rgb([0.0, 0.0, 0.0]); self.width as usize * self.height as usize];
+         self.read_image_transform(|pix| pix.to_hdr(), &mut img[..])?;
+@@ -313,10 +315,6 @@ impl<R: Read> ImageDecoder for HdrDecoder<R> {
+ 
+         Ok(())
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+ 
+ // Precondition: buf.len() > 0
+diff --git a/src/codecs/ico/decoder.rs b/src/codecs/ico/decoder.rs
+index f04edc63e0..1cd86c9474 100644
+--- a/src/codecs/ico/decoder.rs
++++ b/src/codecs/ico/decoder.rs
+@@ -249,14 +249,23 @@ impl DirEntry {
+         self.seek_to_start(&mut r)?;
+ 
+         if is_png {
+-            Ok(Png(Box::new(PngDecoder::new(r)?)))
++            Ok(Png(Box::new(PngDecoder::new(r))))
+         } else {
+             Ok(Bmp(BmpDecoder::new_with_ico_format(r)?))
+         }
+     }
+ }
+ 
++// We forward everything to png or bmp decoder.
++#[deny(clippy::missing_trait_methods)]
+ impl<R: BufRead + Seek> ImageDecoder for IcoDecoder<R> {
++    fn next_layout(&mut self) -> ImageResult<crate::ImageLayout> {
++        match &mut self.inner_decoder {
++            Bmp(decoder) => decoder.next_layout(),
++            Png(decoder) => decoder.next_layout(),
++        }
++    }
++
+     fn dimensions(&self) -> (u32, u32) {
+         match self.inner_decoder {
+             Bmp(ref decoder) => decoder.dimensions(),
+@@ -271,9 +280,8 @@ impl<R: BufRead + Seek> ImageDecoder for IcoDecoder<R> {
+         }
+     }
+ 
+-    fn read_image(self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
+-        match self.inner_decoder {
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        match &mut self.inner_decoder {
+             Png(decoder) => {
+                 if self.selected_entry.image_length < PNG_SIGNATURE.len() as u32 {
+                     return Err(DecoderError::PngShorterThanHeader.into());
+@@ -301,7 +309,7 @@ impl<R: BufRead + Seek> ImageDecoder for IcoDecoder<R> {
+ 
+                 decoder.read_image(buf)
+             }
+-            Bmp(mut decoder) => {
++            Bmp(decoder) => {
+                 let (width, height) = decoder.dimensions();
+                 if !self.selected_entry.matches_dimensions(width, height) {
+                     return Err(DecoderError::ImageEntryDimensionMismatch {
+@@ -373,8 +381,53 @@ impl<R: BufRead + Seek> ImageDecoder for IcoDecoder<R> {
+         }
+     }
+ 
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
++    fn original_color_type(&self) -> crate::ExtendedColorType {
++        match &self.inner_decoder {
++            Bmp(decoder) => decoder.original_color_type(),
++            Png(decoder) => decoder.original_color_type(),
++        }
++    }
++
++    fn icc_profile(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        match &mut self.inner_decoder {
++            Bmp(decoder) => decoder.icc_profile(),
++            Png(decoder) => decoder.icc_profile(),
++        }
++    }
++
++    fn exif_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        match &mut self.inner_decoder {
++            Bmp(decoder) => decoder.exif_metadata(),
++            Png(decoder) => decoder.exif_metadata(),
++        }
++    }
++
++    fn xmp_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        match &mut self.inner_decoder {
++            Bmp(decoder) => decoder.xmp_metadata(),
++            Png(decoder) => decoder.xmp_metadata(),
++        }
++    }
++
++    fn iptc_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        match &mut self.inner_decoder {
++            Bmp(decoder) => decoder.iptc_metadata(),
++            Png(decoder) => decoder.iptc_metadata(),
++        }
++    }
++
++    fn orientation(&mut self) -> ImageResult<crate::metadata::Orientation> {
++        match &mut self.inner_decoder {
++            Bmp(decoder) => decoder.orientation(),
++            Png(decoder) => decoder.orientation(),
++        }
++    }
++
++    fn set_limits(&mut self, limits: crate::Limits) -> ImageResult<()> {
++        match &mut self.inner_decoder {
++            Bmp(decoder) => decoder.set_limits(limits),
++            Png(decoder) => decoder.set_limits(limits),
++        }
+     }
+ }
+ 
+@@ -436,8 +489,9 @@ mod test {
+             0x50, 0x37, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc7, 0x37, 0x61,
+         ];
+ 
+-        let decoder = IcoDecoder::new(std::io::Cursor::new(&data)).unwrap();
+-        let mut buf = vec![0; usize::try_from(decoder.total_bytes()).unwrap()];
++        let mut decoder = IcoDecoder::new(std::io::Cursor::new(&data)).unwrap();
++        let bytes = decoder.next_layout().unwrap().total_bytes();
++        let mut buf = vec![0; usize::try_from(bytes).unwrap()];
+         assert!(decoder.read_image(&mut buf).is_err());
+     }
+ }
+diff --git a/src/codecs/jpeg/decoder.rs b/src/codecs/jpeg/decoder.rs
+index 96c433f627..5b6bf5f296 100644
+--- a/src/codecs/jpeg/decoder.rs
++++ b/src/codecs/jpeg/decoder.rs
+@@ -75,6 +75,14 @@ impl<R: BufRead + Seek> JpegDecoder<R> {
+ }
+ 
+ impl<R: BufRead + Seek> ImageDecoder for JpegDecoder<R> {
++    fn next_layout(&mut self) -> ImageResult<crate::ImageLayout> {
++        Ok(crate::ImageLayout {
++            width: u32::from(self.width),
++            height: u32::from(self.height),
++            color: ColorType::from_jpeg(self.orig_color_space),
++        })
++    }
++
+     fn dimensions(&self) -> (u32, u32) {
+         (u32::from(self.width), u32::from(self.height))
+     }
+@@ -145,8 +153,10 @@ impl<R: BufRead + Seek> ImageDecoder for JpegDecoder<R> {
+         Ok(self.orientation.unwrap())
+     }
+ 
+-    fn read_image(self, buf: &mut [u8]) -> ImageResult<()> {
+-        let advertised_len = self.total_bytes();
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let layout = self.next_layout()?;
++
++        let advertised_len = layout.total_bytes();
+         let actual_len = buf.len() as u64;
+ 
+         if actual_len != advertised_len {
+@@ -160,7 +170,7 @@ impl<R: BufRead + Seek> ImageDecoder for JpegDecoder<R> {
+             )));
+         }
+ 
+-        let mut decoder = new_zune_decoder(&self.input, self.orig_color_space, self.limits);
++        let mut decoder = new_zune_decoder(&self.input, self.orig_color_space, &self.limits);
+         decoder.decode_into(buf).map_err(ImageError::from_jpeg)?;
+         Ok(())
+     }
+@@ -172,10 +182,6 @@ impl<R: BufRead + Seek> ImageDecoder for JpegDecoder<R> {
+         self.limits = limits;
+         Ok(())
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+ 
+ impl ColorType {
+@@ -204,11 +210,11 @@ fn to_supported_color_space(orig: ZuneColorSpace) -> ZuneColorSpace {
+     }
+ }
+ 
+-fn new_zune_decoder(
+-    input: &[u8],
++fn new_zune_decoder<'input>(
++    input: &'input [u8],
+     orig_color_space: ZuneColorSpace,
+-    limits: Limits,
+-) -> zune_jpeg::JpegDecoder<ZCursor<&[u8]>> {
++    limits: &Limits,
++) -> zune_jpeg::JpegDecoder<ZCursor<&'input [u8]>> {
+     let target_color_space = to_supported_color_space(orig_color_space);
+     let mut options = zune_core::options::DecoderOptions::default()
+         .jpeg_set_out_colorspace(target_color_space)
+diff --git a/src/codecs/jpeg/encoder.rs b/src/codecs/jpeg/encoder.rs
+index 45cb99af5e..d2c20ba596 100644
+--- a/src/codecs/jpeg/encoder.rs
++++ b/src/codecs/jpeg/encoder.rs
+@@ -307,9 +307,9 @@ mod tests {
+     use super::super::{JpegDecoder, JpegEncoder};
+ 
+     fn decode(encoded: &[u8]) -> Vec<u8> {
+-        let decoder = JpegDecoder::new(Cursor::new(encoded)).expect("Could not decode image");
+-
+-        let mut decoded = vec![0; decoder.total_bytes() as usize];
++        let mut decoder = JpegDecoder::new(Cursor::new(encoded)).expect("Could not decode image");
++        let layout = decoder.next_layout().unwrap();
++        let mut decoded = vec![0; layout.total_bytes() as usize];
+         decoder
+             .read_image(&mut decoded)
+             .expect("Could not decode image");
+diff --git a/src/codecs/openexr.rs b/src/codecs/openexr.rs
+index 096d323f7d..f368a70843 100644
+--- a/src/codecs/openexr.rs
++++ b/src/codecs/openexr.rs
+@@ -22,7 +22,10 @@
+ //!     - (chroma) subsampling not supported yet by the exr library
+ use exr::prelude::*;
+ 
+-use crate::error::{DecodingError, ImageFormatHint, UnsupportedError, UnsupportedErrorKind};
++use crate::error::{
++    DecodingError, ImageFormatHint, ParameterError, ParameterErrorKind, UnsupportedError,
++    UnsupportedErrorKind,
++};
+ use crate::{
+     ColorType, ExtendedColorType, ImageDecoder, ImageEncoder, ImageError, ImageFormat, ImageResult,
+ };
+@@ -32,7 +35,7 @@ use std::io::{BufRead, Seek, Write};
+ /// An OpenEXR decoder. Immediately reads the meta data from the file.
+ #[derive(Debug)]
+ pub struct OpenExrDecoder<R> {
+-    exr_reader: exr::block::reader::Reader<R>,
++    exr_reader: Option<exr::block::reader::Reader<R>>,
+ 
+     // select a header that is rgb and not deep
+     header_index: usize,
+@@ -92,26 +95,24 @@ impl<R: BufRead + Seek> OpenExrDecoder<R> {
+ 
+         Ok(Self {
+             alpha_preference,
+-            exr_reader,
++            exr_reader: Some(exr_reader),
+             header_index,
+             alpha_present_in_file: has_alpha,
+         })
+     }
+-
+-    // does not leak exrs-specific meta data into public api, just does it for this module
+-    fn selected_exr_header(&self) -> &exr::meta::header::Header {
+-        &self.exr_reader.meta_data().headers[self.header_index]
+-    }
+ }
+ 
+ impl<R: BufRead + Seek> ImageDecoder for OpenExrDecoder<R> {
+     fn dimensions(&self) -> (u32, u32) {
+-        let size = self
+-            .selected_exr_header()
+-            .shared_attributes
+-            .display_window
+-            .size;
+-        (size.width() as u32, size.height() as u32)
++        match &self.exr_reader {
++            Some(exr) => {
++                let header = &exr.meta_data().headers[self.header_index];
++                let size = header.shared_attributes.display_window.size;
++                (size.width() as u32, size.height() as u32)
++            }
++            // We have already ended..
++            None => (0, 0),
++        }
+     }
+ 
+     fn color_type(&self) -> ColorType {
+@@ -132,18 +133,28 @@ impl<R: BufRead + Seek> ImageDecoder for OpenExrDecoder<R> {
+     }
+ 
+     // reads with or without alpha, depending on `self.alpha_preference` and `self.alpha_present_in_file`
+-    fn read_image(self, unaligned_bytes: &mut [u8]) -> ImageResult<()> {
+-        let _blocks_in_header = self.selected_exr_header().chunk_count as u64;
++    fn read_image(&mut self, unaligned_bytes: &mut [u8]) -> ImageResult<()> {
++        let (width, height) = self.dimensions();
++
++        let reader = self.exr_reader.take().ok_or_else(|| {
++            ImageError::Parameter(ParameterError::from_kind(ParameterErrorKind::NoMoreData))
++        })?;
++
++        let _blocks_in_header = reader.headers()[self.header_index].chunk_count as u64;
+         let channel_count = self.color_type().channel_count() as usize;
+ 
+-        let display_window = self.selected_exr_header().shared_attributes.display_window;
+-        let data_window_offset =
+-            self.selected_exr_header().own_attributes.layer_position - display_window.position;
++        let display_window = reader.headers()[self.header_index]
++            .shared_attributes
++            .display_window;
++
++        let data_window_offset = reader.headers()[self.header_index]
++            .own_attributes
++            .layer_position
++            - display_window.position;
+ 
+         {
+             // check whether the buffer is large enough for the dimensions of the file
+-            let (width, height) = self.dimensions();
+-            let bytes_per_pixel = self.color_type().bytes_per_pixel() as usize;
++            let bytes_per_pixel = usize::from(self.color_type().bytes_per_pixel());
+             let expected_byte_count = (width as usize)
+                 .checked_mul(height as usize)
+                 .and_then(|size| size.checked_mul(bytes_per_pixel));
+@@ -192,7 +203,7 @@ impl<R: BufRead + Seek> ImageDecoder for OpenExrDecoder<R> {
+             )
+             .first_valid_layer() // TODO select exact layer by self.header_index?
+             .all_attributes()
+-            .from_chunks(self.exr_reader)
++            .from_chunks(reader)
+             .map_err(to_image_err)?;
+ 
+         // TODO this copy is strictly not necessary, but the exr api is a little too simple for reading into a borrowed target slice
+@@ -202,11 +213,8 @@ impl<R: BufRead + Seek> ImageDecoder for OpenExrDecoder<R> {
+         unaligned_bytes.copy_from_slice(bytemuck::cast_slice(
+             result.layer_data.channel_data.pixels.as_slice(),
+         ));
+-        Ok(())
+-    }
+ 
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
++        Ok(())
+     }
+ }
+ 
+@@ -385,9 +393,9 @@ mod test {
+ 
+     /// Read the file from the specified path into an `Rgb32FImage`.
+     fn read_as_rgb_image(read: impl BufRead + Seek) -> ImageResult<Rgb32FImage> {
+-        let decoder = OpenExrDecoder::with_alpha_preference(read, Some(false))?;
++        let mut decoder = OpenExrDecoder::with_alpha_preference(read, Some(false))?;
+         let (width, height) = decoder.dimensions();
+-        let buffer: Vec<f32> = decoder_to_vec(decoder)?;
++        let buffer: Vec<f32> = decoder_to_vec(&mut decoder)?;
+ 
+         ImageBuffer::from_raw(width, height, buffer)
+             // this should be the only reason for the "from raw" call to fail,
+@@ -399,9 +407,9 @@ mod test {
+ 
+     /// Read the file from the specified path into an `Rgba32FImage`.
+     fn read_as_rgba_image(read: impl BufRead + Seek) -> ImageResult<Rgba32FImage> {
+-        let decoder = OpenExrDecoder::with_alpha_preference(read, Some(true))?;
++        let mut decoder = OpenExrDecoder::with_alpha_preference(read, Some(true))?;
+         let (width, height) = decoder.dimensions();
+-        let buffer: Vec<f32> = decoder_to_vec(decoder)?;
++        let buffer: Vec<f32> = decoder_to_vec(&mut decoder)?;
+ 
+         ImageBuffer::from_raw(width, height, buffer)
+             // this should be the only reason for the "from raw" call to fail,
+diff --git a/src/codecs/png.rs b/src/codecs/png.rs
+index daffddb950..3944e9784a 100644
+--- a/src/codecs/png.rs
++++ b/src/codecs/png.rs
+@@ -4,7 +4,6 @@
+ //!
+ //! # Related Links
+ //! * <http://www.w3.org/TR/PNG/> - The PNG Specification
+-
+ use std::borrow::Cow;
+ use std::io::{BufRead, Seek, Write};
+ 
+@@ -30,27 +29,48 @@ const IPTC_KEYS: &[&str] = &["Raw profile type iptc", "Raw profile type 8bim"];
+ 
+ /// PNG decoder
+ pub struct PngDecoder<R: BufRead + Seek> {
++    decoder: Option<png::Decoder<R>>,
++    reader: Option<png::Reader<R>>,
+     color_type: ColorType,
+-    reader: png::Reader<R>,
+     limits: Limits,
+ }
+ 
+ impl<R: BufRead + Seek> PngDecoder<R> {
+     /// Creates a new decoder that decodes from the stream ```r```
+-    pub fn new(r: R) -> ImageResult<PngDecoder<R>> {
++    pub fn new(r: R) -> PngDecoder<R> {
+         Self::with_limits(r, Limits::no_limits())
+     }
+ 
+     /// Creates a new decoder that decodes from the stream ```r``` with the given limits.
+-    pub fn with_limits(r: R, limits: Limits) -> ImageResult<PngDecoder<R>> {
+-        limits.check_support(&crate::LimitSupport::default())?;
+-
++    pub fn with_limits(r: R, limits: Limits) -> PngDecoder<R> {
+         let max_bytes = usize::try_from(limits.max_alloc.unwrap_or(u64::MAX)).unwrap_or(usize::MAX);
+         let mut decoder = png::Decoder::new_with_limits(r, png::Limits { bytes: max_bytes });
+         decoder.set_ignore_text_chunk(false);
+ 
++        PngDecoder {
++            decoder: Some(decoder),
++            // We'll replace this once we have a reader.
++            color_type: ColorType::L8,
++            reader: None,
++            limits,
++        }
++    }
++
++    fn ensure_reader_and_header(&mut self) -> ImageResult<&mut png::Reader<R>> {
++        if self.reader.is_some() {
++            // We do this for borrow-checking issues, do not borrow self outside the conditional
++            // branch. So the None/Err case here is not reachable.
++            return self.reader.as_mut().ok_or_else(|| unreachable!());
++        }
++
++        let Some(mut decoder) = self.decoder.take() else {
++            return Err(reader_finished_already());
++        };
++
++        self.limits.check_support(&crate::LimitSupport::default())?;
++
+         let info = decoder.read_header_info().map_err(ImageError::from_png)?;
+-        limits.check_dimensions(info.width, info.height)?;
++        self.limits.check_dimensions(info.width, info.height)?;
+ 
+         // By default the PNG decoder will scale 16 bpc to 8 bpc, so custom
+         // transformations must be set. EXPAND preserves the default behavior
+@@ -58,6 +78,7 @@ impl<R: BufRead + Seek> PngDecoder<R> {
+         decoder.set_transformations(png::Transformations::EXPAND);
+         let reader = decoder.read_info().map_err(ImageError::from_png)?;
+         let (color_type, bits) = reader.output_color_type();
++
+         let color_type = match (color_type, bits) {
+             (png::ColorType::Grayscale, png::BitDepth::Eight) => ColorType::L8,
+             (png::ColorType::Grayscale, png::BitDepth::Sixteen) => ColorType::L16,
+@@ -112,11 +133,8 @@ impl<R: BufRead + Seek> PngDecoder<R> {
+             }
+         };
+ 
+-        Ok(PngDecoder {
+-            color_type,
+-            reader,
+-            limits,
+-        })
++        self.color_type = color_type;
++        Ok(self.reader.insert(reader))
+     }
+ 
+     /// Returns the gamma value of the image or None if no gamma value is indicated.
+@@ -128,8 +146,11 @@ impl<R: BufRead + Seek> PngDecoder<R> {
+     /// > capable of colour management are recommended to ignore the gAMA and cHRM chunks, and use
+     /// > the values given above as if they had appeared in gAMA and cHRM chunks.
+     pub fn gamma_value(&self) -> ImageResult<Option<f64>> {
+-        Ok(self
+-            .reader
++        let Some(reader) = &self.reader else {
++            return Err(decoding_not_yet_started());
++        };
++
++        Ok(reader
+             .info()
+             .source_gamma
+             .map(|x| f64::from(x.into_scaled()) / 100_000.0))
+@@ -146,7 +167,7 @@ impl<R: BufRead + Seek> PngDecoder<R> {
+     /// them will fail and an error will be returned instead of the frame. No further frames will
+     /// be returned.
+     pub fn apng(self) -> ImageResult<ApngDecoder<R>> {
+-        Ok(ApngDecoder::new(self))
++        ApngDecoder::read_sequence_data(self)
+     }
+ 
+     /// Returns if the image contains an animation.
+@@ -156,7 +177,13 @@ impl<R: BufRead + Seek> PngDecoder<R> {
+     ///
+     /// If a non-animated image is converted into an `ApngDecoder` then its iterator is empty.
+     pub fn is_apng(&self) -> ImageResult<bool> {
+-        Ok(self.reader.info().animation_control.is_some())
++        let Some(reader) = &self.reader else {
++            return Err(ImageError::Parameter(ParameterError::from_kind(
++                ParameterErrorKind::FailedAlready,
++            )));
++        };
++
++        Ok(reader.info().animation_control.is_some())
+     }
+ }
+ 
+@@ -167,9 +194,36 @@ fn unsupported_color(ect: ExtendedColorType) -> ImageError {
+     ))
+ }
+ 
++fn decoding_not_yet_started() -> ImageError {
++    ImageError::Parameter(ParameterError::from_kind(ParameterErrorKind::NoMoreData))
++}
++
++fn decoding_started_already() -> ImageError {
++    ImageError::Parameter(ParameterError::from_kind(ParameterErrorKind::NoMoreData))
++}
++
++fn reader_finished_already() -> ImageError {
++    ImageError::Parameter(ParameterError::from_kind(ParameterErrorKind::NoMoreData))
++}
++
+ impl<R: BufRead + Seek> ImageDecoder for PngDecoder<R> {
++    fn next_layout(&mut self) -> ImageResult<crate::ImageLayout> {
++        let reader = self.ensure_reader_and_header()?;
++        let (width, height) = reader.info().size();
++
++        Ok(crate::ImageLayout {
++            width,
++            height,
++            color: self.color_type,
++        })
++    }
++
+     fn dimensions(&self) -> (u32, u32) {
+-        self.reader.info().size()
++        if let Some(reader) = &self.reader {
++            reader.info().size()
++        } else {
++            (0, 0)
++        }
+     }
+ 
+     fn color_type(&self) -> ColorType {
+@@ -177,21 +231,19 @@ impl<R: BufRead + Seek> ImageDecoder for PngDecoder<R> {
+     }
+ 
+     fn icc_profile(&mut self) -> ImageResult<Option<Vec<u8>>> {
+-        Ok(self.reader.info().icc_profile.as_ref().map(|x| x.to_vec()))
++        let reader = self.ensure_reader_and_header()?;
++        Ok(reader.info().icc_profile.as_ref().map(|x| x.to_vec()))
+     }
+ 
+     fn exif_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
+-        Ok(self
+-            .reader
+-            .info()
+-            .exif_metadata
+-            .as_ref()
+-            .map(|x| x.to_vec()))
++        let reader = self.ensure_reader_and_header()?;
++        Ok(reader.info().exif_metadata.as_ref().map(|x| x.to_vec()))
+     }
+ 
+     fn xmp_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
+-        if let Some(mut itx_chunk) = self
+-            .reader
++        let reader = self.ensure_reader_and_header()?;
++
++        if let Some(mut itx_chunk) = reader
+             .info()
+             .utf8_text
+             .iter()
+@@ -204,12 +256,14 @@ impl<R: BufRead + Seek> ImageDecoder for PngDecoder<R> {
+                 .map(|text| Some(text.as_bytes().to_vec()))
+                 .map_err(ImageError::from_png);
+         }
++
+         Ok(None)
+     }
+ 
+     fn iptc_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
+-        if let Some(mut text_chunk) = self
+-            .reader
++        let reader = self.ensure_reader_and_header()?;
++
++        if let Some(mut text_chunk) = reader
+             .info()
+             .compressed_latin1_text
+             .iter()
+@@ -223,8 +277,7 @@ impl<R: BufRead + Seek> ImageDecoder for PngDecoder<R> {
+                 .map_err(ImageError::from_png);
+         }
+ 
+-        if let Some(text_chunk) = self
+-            .reader
++        if let Some(text_chunk) = reader
+             .info()
+             .uncompressed_latin1_text
+             .iter()
+@@ -236,16 +289,18 @@ impl<R: BufRead + Seek> ImageDecoder for PngDecoder<R> {
+         Ok(None)
+     }
+ 
+-    fn read_image(mut self, buf: &mut [u8]) -> ImageResult<()> {
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
+         use byteorder_lite::{BigEndian, ByteOrder, NativeEndian};
++        let layout = self.next_layout()?;
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+ 
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
+-        self.reader.next_frame(buf).map_err(ImageError::from_png)?;
++        let reader = self.ensure_reader_and_header()?;
++        reader.next_frame(buf).map_err(ImageError::from_png)?;
+         // PNG images are big endian. For 16 bit per channel and larger types,
+         // the buffer may need to be reordered to native endianness per the
+         // contract of `read_image`.
+         // TODO: assumes equal channel bit depth.
+-        let bpc = self.color_type().bytes_per_pixel() / self.color_type().channel_count();
++        let bpc = layout.color.bytes_per_pixel() / layout.color.channel_count();
+ 
+         match bpc {
+             1 => (), // No reodering necessary for u8
+@@ -258,18 +313,22 @@ impl<R: BufRead + Seek> ImageDecoder for PngDecoder<R> {
+         Ok(())
+     }
+ 
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+-
+     fn set_limits(&mut self, limits: Limits) -> ImageResult<()> {
+         limits.check_support(&crate::LimitSupport::default())?;
+-        let info = self.reader.info();
+-        limits.check_dimensions(info.width, info.height)?;
+-        self.limits = limits;
+-        // TODO: add `png::Reader::change_limits()` and call it here
+-        // to also constrain the internal buffer allocations in the PNG crate
+-        Ok(())
++
++        if let Some(decoder) = &mut self.decoder {
++            decoder.set_limits(png::Limits {
++                bytes: match limits.max_alloc {
++                    None => usize::MAX,
++                    Some(limit) => limit.try_into().unwrap_or(usize::MAX),
++                },
++            });
++
++            self.limits = limits;
++            Ok(())
++        } else {
++            Err(decoding_started_already())
++        }
+     }
+ }
+ 
+@@ -298,17 +357,19 @@ pub struct ApngDecoder<R: BufRead + Seek> {
+ }
+ 
+ impl<R: BufRead + Seek> ApngDecoder<R> {
+-    fn new(inner: PngDecoder<R>) -> Self {
+-        let info = inner.reader.info();
+-        let remaining = match info.animation_control() {
++    fn read_sequence_data(mut inner: PngDecoder<R>) -> ImageResult<Self> {
++        let reader = inner.ensure_reader_and_header()?;
++        let remaining = match reader.info().animation_control() {
+             // The expected number of fcTL in the remaining image.
+             Some(actl) => actl.num_frames,
+             None => 0,
+         };
++
+         // If the IDAT has no fcTL then it is not part of the animation counted by
+         // num_frames. All following fdAT chunks must be preceded by an fcTL
+-        let has_thumbnail = info.frame_control.is_none();
+-        ApngDecoder {
++        let has_thumbnail = reader.info().frame_control.is_none();
++
++        Ok(ApngDecoder {
+             inner,
+             current: None,
+             previous: None,
+@@ -316,7 +377,7 @@ impl<R: BufRead + Seek> ApngDecoder<R> {
+             dispose_region: None,
+             remaining,
+             has_thumbnail,
+-        }
++        })
+     }
+ 
+     // TODO: thumbnail(&mut self) -> Option<impl ImageDecoder<'_>>
+@@ -355,8 +416,9 @@ impl<R: BufRead + Seek> ApngDecoder<R> {
+         if self.has_thumbnail {
+             // Clone the limits so that our one-off allocation that's destroyed after this scope doesn't persist
+             let mut limits = self.inner.limits.clone();
++            let reader = self.inner.ensure_reader_and_header()?;
+ 
+-            let buffer_size = self.inner.reader.output_buffer_size().ok_or_else(|| {
++            let buffer_size = reader.output_buffer_size().ok_or_else(|| {
+                 ImageError::Limits(LimitError::from_kind(LimitErrorKind::InsufficientMemory))
+             })?;
+ 
+@@ -364,8 +426,7 @@ impl<R: BufRead + Seek> ApngDecoder<R> {
+             let mut buffer = vec![0; buffer_size];
+             // TODO: add `png::Reader::change_limits()` and call it here
+             // to also constrain the internal buffer allocations in the PNG crate
+-            self.inner
+-                .reader
++            reader
+                 .next_frame(&mut buffer)
+                 .map_err(ImageError::from_png)?;
+             self.has_thumbnail = false;
+@@ -416,9 +477,10 @@ impl<R: BufRead + Seek> ApngDecoder<R> {
+         // and will be destroyed at the end of the scope.
+         // Clone the limits so that any changes to them die with the allocations.
+         let mut limits = self.inner.limits.clone();
++        let reader = self.inner.ensure_reader_and_header()?;
+ 
+         // Read next frame data.
+-        let raw_frame_size = self.inner.reader.output_buffer_size().ok_or_else(|| {
++        let raw_frame_size = reader.output_buffer_size().ok_or_else(|| {
+             ImageError::Limits(LimitError::from_kind(LimitErrorKind::InsufficientMemory))
+         })?;
+ 
+@@ -426,14 +488,14 @@ impl<R: BufRead + Seek> ApngDecoder<R> {
+         let mut buffer = vec![0; raw_frame_size];
+         // TODO: add `png::Reader::change_limits()` and call it here
+         // to also constrain the internal buffer allocations in the PNG crate
+-        self.inner
+-            .reader
++        reader
+             .next_frame(&mut buffer)
+             .map_err(ImageError::from_png)?;
+-        let info = self.inner.reader.info();
++        let info = reader.info();
+ 
+         // Find out how to interpret the decoded frame.
+         let (width, height, px, py, blend);
++
+         match info.frame_control() {
+             None => {
+                 width = info.width;
+@@ -526,16 +588,22 @@ impl<'a, R: BufRead + Seek + 'a> AnimationDecoder<'a> for ApngDecoder<R> {
+                     Err(err) => return Some(Err(err)),
+                 };
+ 
+-                let info = self.0.inner.reader.info();
+-                let fc = info.frame_control().unwrap();
+-                // PNG delays are rations in seconds.
+-                let num = u32::from(fc.delay_num) * 1_000u32;
+-                let denom = match fc.delay_den {
+-                    // The standard dictates to replace by 100 when the denominator is 0.
+-                    0 => 100,
+-                    d => u32::from(d),
++                let reader = self.0.inner.reader.as_ref();
++                let fc = reader.and_then(|r| r.info().frame_control());
++
++                let delay = if let Some(fc) = fc {
++                    // PNG delays are rations in seconds.
++                    let num = u32::from(fc.delay_num) * 1_000u32;
++                    let denom = match fc.delay_den {
++                        // The standard dictates to replace by 100 when the denominator is 0.
++                        0 => 100,
++                        d => u32::from(d),
++                    };
++                    Delay::from_ratio(Ratio::new(num, denom))
++                } else {
++                    Delay::from_ratio(Ratio::new(0, 100))
+                 };
+-                let delay = Delay::from_ratio(Ratio::new(num, denom));
++
+                 Some(Ok(Frame::from_parts(image, 0, 0, delay)))
+             }
+         }
+@@ -810,11 +878,13 @@ mod tests {
+ 
+     #[test]
+     fn ensure_no_decoder_off_by_one() {
+-        let dec = PngDecoder::new(BufReader::new(
++        let mut dec = PngDecoder::new(BufReader::new(
+             std::fs::File::open("tests/images/png/bugfixes/debug_triangle_corners_widescreen.png")
+                 .unwrap(),
+-        ))
+-        .expect("Unable to read PNG file (does it exist?)");
++        ));
++
++        dec.next_layout()
++            .expect("Unable to read PNG file (does it exist?)");
+ 
+         assert_eq![(2000, 1000), dec.dimensions()];
+ 
+@@ -824,7 +894,7 @@ mod tests {
+             "Image MUST have the Rgb8 format"
+         ];
+ 
+-        let correct_bytes = decoder_to_vec(dec)
++        let correct_bytes = decoder_to_vec(&mut dec)
+             .expect("Unable to read file")
+             .bytes()
+             .map(|x| x.expect("Unable to read byte"))
+@@ -842,7 +912,9 @@ mod tests {
+                 .unwrap();
+         not_png[0] = 0;
+ 
+-        let error = PngDecoder::new(Cursor::new(&not_png)).err().unwrap();
++        let mut decoder = PngDecoder::new(Cursor::new(&not_png));
++        let error = decoder.next_layout().err().unwrap();
++
+         let _ = error
+             .source()
+             .unwrap()
+diff --git a/src/codecs/pnm/decoder.rs b/src/codecs/pnm/decoder.rs
+index 2a67fc310c..7f26a5d2dc 100644
+--- a/src/codecs/pnm/decoder.rs
++++ b/src/codecs/pnm/decoder.rs
+@@ -627,8 +627,9 @@ impl<R: Read> ImageDecoder for PnmDecoder<R> {
+         }
+     }
+ 
+-    fn read_image(mut self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let layout = self.next_layout()?;
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+         match self.tuple {
+             TupleType::PbmBit => self.read_samples::<PbmBit>(1, buf),
+             TupleType::BWBit => self.read_samples::<BWBit>(1, buf),
+@@ -643,10 +644,6 @@ impl<R: Read> ImageDecoder for PnmDecoder<R> {
+             TupleType::GrayAlphaU16 => self.read_samples::<U16>(2, buf),
+         }
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+ 
+ impl<R: Read> PnmDecoder<R> {
+@@ -972,13 +969,14 @@ TUPLTYPE BLACKANDWHITE
+ # Comment line
+ ENDHDR
+ \x01\x00\x00\x01\x01\x00\x00\x01\x01\x00\x00\x01\x01\x00\x00\x01";
+-        let decoder = PnmDecoder::new(&pamdata[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pamdata[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::L8);
+         assert_eq!(decoder.original_color_type(), ExtendedColorType::L1);
+         assert_eq!(decoder.dimensions(), (4, 4));
+         assert_eq!(decoder.subtype(), PnmSubtype::ArbitraryMap);
+ 
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(
+             image,
+@@ -1018,13 +1016,14 @@ TUPLTYPE BLACKANDWHITE_ALPHA
+ # Comment line
+ ENDHDR
+ \x01\x00\x00\x01\x01\x00\x00\x01";
+-        let decoder = PnmDecoder::new(&pamdata[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pamdata[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::La8);
+         assert_eq!(decoder.original_color_type(), ExtendedColorType::La1);
+         assert_eq!(decoder.dimensions(), (2, 2));
+         assert_eq!(decoder.subtype(), PnmSubtype::ArbitraryMap);
+ 
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(image, vec![0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF,]);
+         match PnmDecoder::new(&pamdata[..]).unwrap().into_inner() {
+@@ -1058,12 +1057,13 @@ TUPLTYPE GRAYSCALE
+ # Comment line
+ ENDHDR
+ \xde\xad\xbe\xef\xde\xad\xbe\xef\xde\xad\xbe\xef\xde\xad\xbe\xef";
+-        let decoder = PnmDecoder::new(&pamdata[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pamdata[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::L8);
+         assert_eq!(decoder.dimensions(), (4, 4));
+         assert_eq!(decoder.subtype(), PnmSubtype::ArbitraryMap);
+ 
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(
+             image,
+@@ -1103,13 +1103,14 @@ TUPLTYPE GRAYSCALE_ALPHA
+ # Comment line
+ ENDHDR
+ \xdc\xba\x32\x10\xdc\xba\x32\x10";
+-        let decoder = PnmDecoder::new(&pamdata[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pamdata[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::La16);
+         assert_eq!(decoder.original_color_type(), ExtendedColorType::La16);
+         assert_eq!(decoder.dimensions(), (2, 1));
+         assert_eq!(decoder.subtype(), PnmSubtype::ArbitraryMap);
+ 
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(
+             image,
+@@ -1152,12 +1153,13 @@ WIDTH 2
+ HEIGHT 2
+ ENDHDR
+ \xde\xad\xbe\xef\xde\xad\xbe\xef\xde\xad\xbe\xef";
+-        let decoder = PnmDecoder::new(&pamdata[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pamdata[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::Rgb8);
+         assert_eq!(decoder.dimensions(), (2, 2));
+         assert_eq!(decoder.subtype(), PnmSubtype::ArbitraryMap);
+ 
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(
+             image,
+@@ -1194,13 +1196,14 @@ TUPLTYPE RGB_ALPHA
+ # Comment line
+ ENDHDR
+ \x00\x01\x02\x03\x0a\x0b\x0c\x0d\x05\x06\x07\x08";
+-        let decoder = PnmDecoder::new(&pamdata[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pamdata[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::Rgba8);
+         assert_eq!(decoder.original_color_type(), ExtendedColorType::Rgba8);
+         assert_eq!(decoder.dimensions(), (1, 3));
+         assert_eq!(decoder.subtype(), PnmSubtype::ArbitraryMap);
+ 
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(image, b"\x00\x11\x22\x33\xaa\xbb\xcc\xdd\x55\x66\x77\x88",);
+         match PnmDecoder::new(&pamdata[..]).unwrap().into_inner() {
+@@ -1227,7 +1230,7 @@ ENDHDR
+         // The data contains two rows of the image (each line is padded to the full byte). For
+         // comments on its format, see documentation of `impl SampleType for PbmBit`.
+         let pbmbinary = [&b"P4 6 2\n"[..], &[0b0110_1100_u8, 0b1011_0111]].concat();
+-        let decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::L8);
+         assert_eq!(decoder.original_color_type(), ExtendedColorType::L1);
+         assert_eq!(decoder.dimensions(), (6, 2));
+@@ -1235,7 +1238,9 @@ ENDHDR
+             decoder.subtype(),
+             PnmSubtype::Bitmap(SampleEncoding::Binary)
+         );
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(image, vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 255, 0]);
+         match PnmDecoder::new(&pbmbinary[..]).unwrap().into_inner() {
+@@ -1275,8 +1280,9 @@ ENDHDR
+ 
+         let pbmbinary = BufReader::new(FailRead(Cursor::new(b"P1 1 1\n")));
+ 
+-        let decoder = PnmDecoder::new(pbmbinary).unwrap();
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let mut decoder = PnmDecoder::new(pbmbinary).unwrap();
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder
+             .read_image(&mut image)
+             .expect_err("Image is malformed");
+@@ -1288,13 +1294,14 @@ ENDHDR
+         // comments on its format, see documentation of `impl SampleType for PbmBit`.  Tests all
+         // whitespace characters that should be allowed (the 6 characters according to POSIX).
+         let pbmbinary = b"P1 6 2\n 0 1 1 0 1 1\n1 0 1 1 0\t\n\x0b\x0c\r1";
+-        let decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::L8);
+         assert_eq!(decoder.original_color_type(), ExtendedColorType::L1);
+         assert_eq!(decoder.dimensions(), (6, 2));
+         assert_eq!(decoder.subtype(), PnmSubtype::Bitmap(SampleEncoding::Ascii));
+ 
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(image, vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 255, 0]);
+         match PnmDecoder::new(&pbmbinary[..]).unwrap().into_inner() {
+@@ -1320,13 +1327,14 @@ ENDHDR
+         // it is completely within specification for the ascii data not to contain separating
+         // whitespace for the pbm format or any mix.
+         let pbmbinary = b"P1 6 2\n011011101101";
+-        let decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::L8);
+         assert_eq!(decoder.original_color_type(), ExtendedColorType::L1);
+         assert_eq!(decoder.dimensions(), (6, 2));
+         assert_eq!(decoder.subtype(), PnmSubtype::Bitmap(SampleEncoding::Ascii));
+ 
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(image, vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 255, 0]);
+         match PnmDecoder::new(&pbmbinary[..]).unwrap().into_inner() {
+@@ -1352,14 +1360,16 @@ ENDHDR
+         // comments on its format, see documentation of `impl SampleType for PbmBit`.
+         let elements = (0..16).collect::<Vec<_>>();
+         let pbmbinary = [&b"P5 4 4 255\n"[..], &elements].concat();
+-        let decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::L8);
+         assert_eq!(decoder.dimensions(), (4, 4));
+         assert_eq!(
+             decoder.subtype(),
+             PnmSubtype::Graymap(SampleEncoding::Binary)
+         );
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(image, elements);
+         match PnmDecoder::new(&pbmbinary[..]).unwrap().into_inner() {
+@@ -1385,14 +1395,16 @@ ENDHDR
+         // The data contains two rows of the image (each line is padded to the full byte). For
+         // comments on its format, see documentation of `impl SampleType for PbmBit`.
+         let pbmbinary = b"P2 4 4 255\n 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15";
+-        let decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
++        let mut decoder = PnmDecoder::new(&pbmbinary[..]).unwrap();
+         assert_eq!(decoder.color_type(), ColorType::L8);
+         assert_eq!(decoder.dimensions(), (4, 4));
+         assert_eq!(
+             decoder.subtype(),
+             PnmSubtype::Graymap(SampleEncoding::Ascii)
+         );
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(image, (0..16).collect::<Vec<_>>());
+         match PnmDecoder::new(&pbmbinary[..]).unwrap().into_inner() {
+@@ -1416,8 +1428,9 @@ ENDHDR
+     #[test]
+     fn ppm_ascii() {
+         let ascii = b"P3 1 1 2000\n0 1000 2000";
+-        let decoder = PnmDecoder::new(&ascii[..]).unwrap();
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let mut decoder = PnmDecoder::new(&ascii[..]).unwrap();
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         decoder.read_image(&mut image).unwrap();
+         assert_eq!(
+             image,
+@@ -1459,16 +1472,18 @@ ENDHDR
+         ];
+         // Validate: we have a header. Note: we might already calculate that this will fail but
+         // then we could not return information about the header to the caller.
+-        let decoder = PnmDecoder::new(&data[..]).unwrap();
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let mut decoder = PnmDecoder::new(&data[..]).unwrap();
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         let _ = decoder.read_image(&mut image);
+     }
+ 
+     #[test]
+     fn data_too_short() {
+         let data = b"P3 16 16 1\n";
+-        let decoder = PnmDecoder::new(&data[..]).unwrap();
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let mut decoder = PnmDecoder::new(&data[..]).unwrap();
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+ 
+         let _ = decoder.read_image(&mut image).unwrap_err();
+     }
+@@ -1488,8 +1503,9 @@ ENDHDR
+     #[test]
+     fn leading_zeros() {
+         let data = b"P2 03 00000000000002 00100\n011 22 033\n44 055 66\n";
+-        let decoder = PnmDecoder::new(&data[..]).unwrap();
+-        let mut image = vec![0; decoder.total_bytes() as usize];
++        let mut decoder = PnmDecoder::new(&data[..]).unwrap();
++        let layout = decoder.next_layout().unwrap();
++        let mut image = vec![0; layout.total_bytes() as usize];
+         assert!(decoder.read_image(&mut image).is_ok());
+     }
+ 
+diff --git a/src/codecs/pnm/mod.rs b/src/codecs/pnm/mod.rs
+index ef4efcd5d3..e1d66bf5f9 100644
+--- a/src/codecs/pnm/mod.rs
++++ b/src/codecs/pnm/mod.rs
+@@ -36,9 +36,10 @@ mod tests {
+         }
+ 
+         let (header, loaded_color, loaded_image) = {
+-            let decoder = PnmDecoder::new(&encoded_buffer[..]).unwrap();
++            let mut decoder = PnmDecoder::new(&encoded_buffer[..]).unwrap();
+             let color_type = decoder.color_type();
+-            let mut image = vec![0; decoder.total_bytes() as usize];
++            let layout = decoder.next_layout().unwrap();
++            let mut image = vec![0; layout.total_bytes() as usize];
+             decoder
+                 .read_image(&mut image)
+                 .expect("Failed to decode the image");
+@@ -69,9 +70,10 @@ mod tests {
+         }
+ 
+         let (header, loaded_color, loaded_image) = {
+-            let decoder = PnmDecoder::new(&encoded_buffer[..]).unwrap();
++            let mut decoder = PnmDecoder::new(&encoded_buffer[..]).unwrap();
+             let color_type = decoder.color_type();
+-            let mut image = vec![0; decoder.total_bytes() as usize];
++            let layout = decoder.next_layout().unwrap();
++            let mut image = vec![0; layout.total_bytes() as usize];
+             decoder
+                 .read_image(&mut image)
+                 .expect("Failed to decode the image");
+@@ -97,9 +99,10 @@ mod tests {
+         }
+ 
+         let (header, loaded_color, loaded_image) = {
+-            let decoder = PnmDecoder::new(&encoded_buffer[..]).unwrap();
++            let mut decoder = PnmDecoder::new(&encoded_buffer[..]).unwrap();
+             let color_type = decoder.color_type();
+-            let mut image = vec![0; decoder.total_bytes() as usize];
++            let layout = decoder.next_layout().unwrap();
++            let mut image = vec![0; layout.total_bytes() as usize];
+             decoder
+                 .read_image(&mut image)
+                 .expect("Failed to decode the image");
+diff --git a/src/codecs/qoi.rs b/src/codecs/qoi.rs
+index ab76cb75ad..eb7ae4120a 100644
+--- a/src/codecs/qoi.rs
++++ b/src/codecs/qoi.rs
+@@ -34,14 +34,10 @@ impl<R: Read> ImageDecoder for QoiDecoder<R> {
+         }
+     }
+ 
+-    fn read_image(mut self, buf: &mut [u8]) -> ImageResult<()> {
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
+         self.decoder.decode_to_buf(buf).map_err(decoding_error)?;
+         Ok(())
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+ 
+ fn decoding_error(error: qoi::Error) -> ImageError {
+diff --git a/src/codecs/tga/decoder.rs b/src/codecs/tga/decoder.rs
+index 7841fd79be..18b82053b1 100644
+--- a/src/codecs/tga/decoder.rs
++++ b/src/codecs/tga/decoder.rs
+@@ -376,8 +376,9 @@ impl<R: Read> ImageDecoder for TgaDecoder<R> {
+             .unwrap_or_else(|| self.color_type().into())
+     }
+ 
+-    fn read_image(mut self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let layout = self.next_layout()?;
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+ 
+         // Decode the raw data
+         //
+@@ -407,8 +408,4 @@ impl<R: Read> ImageDecoder for TgaDecoder<R> {
+ 
+         Ok(())
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+diff --git a/src/codecs/tga/encoder.rs b/src/codecs/tga/encoder.rs
+index 496e1e5647..df475e9ced 100644
+--- a/src/codecs/tga/encoder.rs
++++ b/src/codecs/tga/encoder.rs
+@@ -367,9 +367,11 @@ mod tests {
+                     .encode(image, width, height, c)
+                     .expect("could not encode image");
+             }
+-            let decoder = TgaDecoder::new(Cursor::new(&encoded_data)).expect("failed to decode");
+ 
+-            let mut buf = vec![0; decoder.total_bytes() as usize];
++            let mut decoder =
++                TgaDecoder::new(Cursor::new(&encoded_data)).expect("failed to decode");
++            let layout = decoder.next_layout().unwrap();
++            let mut buf = vec![0; layout.total_bytes() as usize];
+             decoder.read_image(&mut buf).expect("failed to decode");
+             buf
+         }
+@@ -479,9 +481,10 @@ mod tests {
+                     .expect("could not encode image");
+             }
+ 
+-            let decoder = TgaDecoder::new(Cursor::new(&encoded_data)).expect("failed to decode");
+-
+-            let mut buf = vec![0; decoder.total_bytes() as usize];
++            let mut decoder =
++                TgaDecoder::new(Cursor::new(&encoded_data)).expect("failed to decode");
++            let layout = decoder.next_layout().unwrap();
++            let mut buf = vec![0; layout.total_bytes() as usize];
+             decoder.read_image(&mut buf).expect("failed to decode");
+             buf
+         }
+diff --git a/src/codecs/tiff.rs b/src/codecs/tiff.rs
+index b475b611ff..8764a3a370 100644
+--- a/src/codecs/tiff.rs
++++ b/src/codecs/tiff.rs
+@@ -249,6 +249,20 @@ impl<R> Read for TiffReader<R> {
+ }
+ 
+ impl<R: BufRead + Seek> ImageDecoder for TiffDecoder<R> {
++    fn next_layout(&mut self) -> ImageResult<crate::ImageLayout> {
++        if self.inner.is_none() {
++            return Err(ImageError::Parameter(ParameterError::from_kind(
++                ParameterErrorKind::FailedAlready,
++            )));
++        };
++
++        Ok(crate::ImageLayout {
++            width: self.dimensions.0,
++            height: self.dimensions.1,
++            color: self.color_type,
++        })
++    }
++
+     fn dimensions(&self) -> (u32, u32) {
+         self.dimensions
+     }
+@@ -319,15 +333,17 @@ impl<R: BufRead + Seek> ImageDecoder for TiffDecoder<R> {
+         Ok(())
+     }
+ 
+-    fn read_image(self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let layout = self.next_layout()?;
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+ 
+-        match self
+-            .inner
+-            .unwrap()
+-            .read_image()
+-            .map_err(ImageError::from_tiff_decode)?
+-        {
++        let Some(reader) = &mut self.inner else {
++            return Err(ImageError::Parameter(ParameterError::from_kind(
++                ParameterErrorKind::FailedAlready,
++            )));
++        };
++
++        match reader.read_image().map_err(ImageError::from_tiff_decode)? {
+             DecodingResult::U8(v) if self.original_color_type == ExtendedColorType::Cmyk8 => {
+                 let mut out_cur = Cursor::new(buf);
+                 for cmyk in v.chunks_exact(4) {
+@@ -385,10 +401,6 @@ impl<R: BufRead + Seek> ImageDecoder for TiffDecoder<R> {
+         }
+         Ok(())
+     }
+-
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+ }
+ 
+ /// Encoder for tiff images
+diff --git a/src/codecs/webp/decoder.rs b/src/codecs/webp/decoder.rs
+index c6fca68894..002bbfcf1e 100644
+--- a/src/codecs/webp/decoder.rs
++++ b/src/codecs/webp/decoder.rs
+@@ -51,18 +51,15 @@ impl<R: BufRead + Seek> ImageDecoder for WebPDecoder<R> {
+         }
+     }
+ 
+-    fn read_image(mut self, buf: &mut [u8]) -> ImageResult<()> {
+-        assert_eq!(u64::try_from(buf.len()), Ok(self.total_bytes()));
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        let layout = self.next_layout()?;
++        assert_eq!(u64::try_from(buf.len()), Ok(layout.total_bytes()));
+ 
+         self.inner
+             .read_image(buf)
+             .map_err(ImageError::from_webp_decode)
+     }
+ 
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        (*self).read_image(buf)
+-    }
+-
+     fn icc_profile(&mut self) -> ImageResult<Option<Vec<u8>>> {
+         self.inner
+             .icc_profile()
+diff --git a/src/hooks.rs b/src/hooks.rs
+index d9bbd8bf44..cef3fdbda5 100644
+--- a/src/hooks.rs
++++ b/src/hooks.rs
+@@ -184,7 +184,7 @@ pub(crate) fn guess_format_extension(start: &[u8]) -> Option<OsString> {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    use crate::{ColorType, DynamicImage, ImageReader};
++    use crate::{ColorType, DynamicImage, ImageFile};
+     use std::io::Cursor;
+ 
+     const MOCK_HOOK_EXTENSION: &str = "MOCKHOOK";
+@@ -198,13 +198,10 @@ mod tests {
+         fn color_type(&self) -> ColorType {
+             ColorType::Rgb8
+         }
+-        fn read_image(self, buf: &mut [u8]) -> ImageResult<()> {
++        fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
+             buf[..MOCK_IMAGE_OUTPUT.len()].copy_from_slice(&MOCK_IMAGE_OUTPUT);
+             Ok(())
+         }
+-        fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-            (*self).read_image(buf)
+-        }
+     }
+     fn is_mock_decoder_output(image: DynamicImage) -> bool {
+         image.as_rgb8().unwrap().as_raw() == &MOCK_IMAGE_OUTPUT
+@@ -220,7 +217,7 @@ mod tests {
+         assert!(decoding_hook_registered(OsStr::new(MOCK_HOOK_EXTENSION)));
+         assert!(get_decoding_hook(OsStr::new(MOCK_HOOK_EXTENSION)).is_some());
+ 
+-        let image = ImageReader::open("tests/images/hook/extension.MoCkHoOk")
++        let image = ImageFile::open("tests/images/hook/extension.MoCkHoOk")
+             .unwrap()
+             .decode()
+             .unwrap();
+@@ -250,7 +247,7 @@ mod tests {
+             Some(OsStr::new(MOCK_HOOK_EXTENSION).to_ascii_lowercase())
+         );
+ 
+-        let image = ImageReader::new(Cursor::new(TEST_INPUT_IMAGE))
++        let image = ImageFile::new(Cursor::new(TEST_INPUT_IMAGE))
+             .with_guessed_format()
+             .unwrap()
+             .decode()
+diff --git a/src/images/dynimage.rs b/src/images/dynimage.rs
+index 85deb6d389..8b9e707870 100644
+--- a/src/images/dynimage.rs
++++ b/src/images/dynimage.rs
+@@ -19,7 +19,7 @@ use crate::{
+     imageops,
+     metadata::{Cicp, CicpColorPrimaries, CicpTransferCharacteristics},
+     ConvertColorOptions, ExtendedColorType, GenericImage, GenericImageView, ImageDecoder,
+-    ImageEncoder, ImageFormat, ImageReader, Luma, LumaA,
++    ImageEncoder, ImageFile, ImageFormat, Luma, LumaA,
+ };
+ 
+ /// A Dynamic Image
+@@ -240,8 +240,16 @@ impl DynamicImage {
+     }
+ 
+     /// Decodes an encoded image into a dynamic image.
+-    pub fn from_decoder(decoder: impl ImageDecoder) -> ImageResult<Self> {
+-        decoder_to_image(decoder)
++    pub fn from_decoder(mut decoder: impl ImageDecoder) -> ImageResult<Self> {
++        let layout = decoder.next_layout()?;
++        decoder_to_image(&mut decoder, layout)
++    }
++
++    pub(crate) fn decoder_to_image(
++        decoder: &mut dyn ImageDecoder,
++        layout: crate::ImageLayout,
++    ) -> ImageResult<Self> {
++        decoder_to_image(decoder, layout)
+     }
+ 
+     /// Encodes a dynamic image into a buffer.
+@@ -1540,9 +1548,15 @@ impl Default for DynamicImage {
+ }
+ 
+ /// Decodes an image and stores it into a dynamic image
+-fn decoder_to_image<I: ImageDecoder>(decoder: I) -> ImageResult<DynamicImage> {
+-    let (w, h) = decoder.dimensions();
+-    let color_type = decoder.color_type();
++pub(crate) fn decoder_to_image(
++    decoder: &mut dyn ImageDecoder,
++    layout: crate::ImageLayout,
++) -> ImageResult<DynamicImage> {
++    let crate::ImageLayout {
++        width: w,
++        height: h,
++        color: color_type,
++    } = layout;
+ 
+     let mut image = match color_type {
+         color::ColorType::Rgb8 => {
+@@ -1619,7 +1633,7 @@ pub fn open<P>(path: P) -> ImageResult<DynamicImage>
+ where
+     P: AsRef<Path>,
+ {
+-    ImageReader::open(path)?.decode()
++    ImageFile::open(path)?.decode()
+ }
+ 
+ /// Read a tuple containing the (width, height) of the image located at the specified path.
+@@ -1631,7 +1645,7 @@ pub fn image_dimensions<P>(path: P) -> ImageResult<(u32, u32)>
+ where
+     P: AsRef<Path>,
+ {
+-    ImageReader::open(path)?.into_dimensions()
++    ImageFile::open(path)?.into_dimensions()
+ }
+ 
+ /// Writes the supplied buffer to a writer in the specified format.
+diff --git a/src/io.rs b/src/io.rs
+index 9f8232df93..c90a4948cc 100644
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -13,9 +13,6 @@ pub(crate) mod free_functions;
+ pub(crate) mod image_reader_type;
+ pub(crate) mod limits;
+ 
+-#[deprecated(note = "this type has been moved and renamed to image::ImageReader")]
+-/// Deprecated re-export of `ImageReader` as `Reader`
+-pub type Reader<R> = ImageReader<R>;
+ #[deprecated(note = "this type has been moved to image::Limits")]
+ /// Deprecated re-export of `Limits`
+ pub type Limits = limits::Limits;
+@@ -23,8 +20,6 @@ pub type Limits = limits::Limits;
+ /// Deprecated re-export of `LimitSupport`
+ pub type LimitSupport = limits::LimitSupport;
+ 
+-pub(crate) use self::image_reader_type::ImageReader;
+-
+ /// Adds `read_exact_vec`
+ pub(crate) trait ReadExt {
+     fn read_exact_vec(&mut self, vec: &mut Vec<u8>, len: usize) -> io::Result<()>;
+@@ -43,3 +38,42 @@ impl<R: io::Read> ReadExt for R {
+         }
+     }
+ }
++
++/// Communicate the layout of an image.
++///
++/// Describes a packed rectangular layout with given bit-depth in [`ImageDecoder::init`]. Layouts
++/// from `image` are row-major with no padding between rows and pixels packed by consecutive
++/// channels.
++#[non_exhaustive]
++pub struct ImageLayout {
++    /// The color model of each pixel.
++    pub color: crate::ColorType,
++    /// The number of pixels in the horizontal direction.
++    pub width: u32,
++    /// The number of pixels in the vertical direction.
++    pub height: u32,
++}
++
++impl ImageLayout {
++    /// A layout with no pixels, of the given [`ColorType`][`crate::ColorType`].
++    pub fn empty(color: crate::ColorType) -> Self {
++        ImageLayout {
++            color,
++            width: 0,
++            height: 0,
++        }
++    }
++
++    /// Returns the total number of bytes in the decoded image.
++    ///
++    /// This is the size of the buffer that must be passed to `read_image` or
++    /// `read_image_with_progress`. The returned value may exceed `usize::MAX`, in
++    /// which case it isn't actually possible to construct a buffer to decode all the image data
++    /// into. If, however, the size does not fit in a u64 then `u64::MAX` is returned.
++    pub fn total_bytes(&self) -> u64 {
++        let ImageLayout { width, height, .. } = *self;
++        let total_pixels = u64::from(width) * u64::from(height);
++        let bytes_per_pixel = u64::from(self.color.bytes_per_pixel());
++        total_pixels.saturating_mul(bytes_per_pixel)
++    }
++}
+diff --git a/src/io/decoder.rs b/src/io/decoder.rs
+index e71c83ea76..5f705cfc4c 100644
+--- a/src/io/decoder.rs
++++ b/src/io/decoder.rs
+@@ -5,6 +5,25 @@ use crate::metadata::Orientation;
+ 
+ /// The trait that all decoders implement
+ pub trait ImageDecoder {
++    /// Consume the header of the image, determining the image's layout.
++    ///
++    /// This should be implemented by a decoder that is performing actual IO. It should be called
++    /// before a call to [`Self::read_image`] to ensure that the initial metadata has been read.
++    /// Crucially, in contrast to a constructor it can be called after configuring limits and
++    /// context which avoids resource issues for formats that buffer metadata.
++    ///
++    /// The layout returned by an implementation of [`ImageDecoder::next_layout`] must match the
++    /// buffer expected in [`ImageDecoder::read_image`].
++    fn next_layout(&mut self) -> ImageResult<crate::ImageLayout> {
++        let (width, height) = self.dimensions();
++
++        Ok(crate::ImageLayout {
++            color: self.color_type(),
++            width,
++            height,
++        })
++    }
++
+     /// Returns a tuple containing the width and height of the image
+     fn dimensions(&self) -> (u32, u32);
+ 
+@@ -57,19 +76,6 @@ pub trait ImageDecoder {
+             .unwrap_or(Orientation::NoTransforms))
+     }
+ 
+-    /// Returns the total number of bytes in the decoded image.
+-    ///
+-    /// This is the size of the buffer that must be passed to `read_image` or
+-    /// `read_image_with_progress`. The returned value may exceed `usize::MAX`, in
+-    /// which case it isn't actually possible to construct a buffer to decode all the image data
+-    /// into. If, however, the size does not fit in a u64 then `u64::MAX` is returned.
+-    fn total_bytes(&self) -> u64 {
+-        let dimensions = self.dimensions();
+-        let total_pixels = u64::from(dimensions.0) * u64::from(dimensions.1);
+-        let bytes_per_pixel = u64::from(self.color_type().bytes_per_pixel());
+-        total_pixels.saturating_mul(bytes_per_pixel)
+-    }
+-
+     /// Returns all the bytes in the image.
+     ///
+     /// This function takes a slice of bytes and writes the pixel data of the image into it.
+@@ -88,15 +94,14 @@ pub trait ImageDecoder {
+     ///
+     /// ```
+     /// # use image::ImageDecoder;
+-    /// fn read_16bit_image(decoder: impl ImageDecoder) -> Vec<u16> {
+-    ///     let mut buf: Vec<u16> = vec![0; (decoder.total_bytes() / 2) as usize];
+-    ///     decoder.read_image(bytemuck::cast_slice_mut(&mut buf));
++    /// fn read_16bit_image(mut decoder: impl ImageDecoder) -> Vec<u16> {
++    ///     let layout = decoder.next_layout().unwrap();
++    ///     let mut buf: Vec<u16> = vec![0; (layout.total_bytes() / 2) as usize];
++    ///     decoder.read_image(bytemuck::cast_slice_mut(&mut buf)).unwrap();
+     ///     buf
+     /// }
+     /// ```
+-    fn read_image(self, buf: &mut [u8]) -> ImageResult<()>
+-    where
+-        Self: Sized;
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()>;
+ 
+     /// Set the decoder to have the specified limits. See [`Limits`] for the different kinds of
+     /// limits that is possible to set.
+@@ -119,21 +124,35 @@ pub trait ImageDecoder {
+         Ok(())
+     }
+ 
+-    /// Use `read_image` instead; this method is an implementation detail needed so the trait can
+-    /// be object safe.
++    /// Request the decoder to only decode the specified viewbox for the _next_ image.
+     ///
+-    /// Note to implementors: This method should be implemented by calling `read_image` on
+-    /// the boxed decoder...
+-    /// ```ignore
+-    /// fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-    ///     (*self).read_image(buf)
+-    /// }
+-    /// ```
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()>;
++    /// The decoder should attempt to restrict the amount of decoder image data to the indicated
++    /// box. It should return `Ok` if it supports the viewbox directly, or `Err` if it does not
++    /// support that exact viewbox. In the either case the decoder must indicate the new image
++    /// dimensions in subsequent calls to [`Self::init`].
++    ///
++    /// In the error case the value contains another viewbox. The decoder should try to
++    /// overestimate the requested viewbox as little as possible and return the relative viewbox
++    /// according to that best effort restriction. In particular, if it does not support any
++    /// viewboxing it should not change how it decodes its image and return the original request as
++    /// an error. The default implementation always returns an error this way.
++    ///
++    /// This should only be implemented by decoders that support it without a significant amount of
++    /// extra buffering. A good default is to check that only a constant allocation overhead may be
++    /// spent on it.
++    ///
++    /// It is up to the caller, the [`ImageReader`](crate::ImageReader), to adapt to an unsupported
++    /// viewbox.
++    fn viewbox(&mut self, rect: crate::math::Rect) -> Result<(), crate::math::Rect> {
++        Err(rect)
++    }
+ }
+ 
+ #[deny(clippy::missing_trait_methods)]
+ impl<T: ?Sized + ImageDecoder> ImageDecoder for Box<T> {
++    fn next_layout(&mut self) -> ImageResult<crate::ImageLayout> {
++        (**self).next_layout()
++    }
+     fn dimensions(&self) -> (u32, u32) {
+         (**self).dimensions()
+     }
+@@ -158,17 +177,8 @@ impl<T: ?Sized + ImageDecoder> ImageDecoder for Box<T> {
+     fn orientation(&mut self) -> ImageResult<Orientation> {
+         (**self).orientation()
+     }
+-    fn total_bytes(&self) -> u64 {
+-        (**self).total_bytes()
+-    }
+-    fn read_image(self, buf: &mut [u8]) -> ImageResult<()>
+-    where
+-        Self: Sized,
+-    {
+-        T::read_image_boxed(self, buf)
+-    }
+-    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-        T::read_image_boxed(*self, buf)
++    fn read_image(&mut self, buf: &mut [u8]) -> ImageResult<()> {
++        (**self).read_image(buf)
+     }
+     fn set_limits(&mut self, limits: crate::Limits) -> ImageResult<()> {
+         (**self).set_limits(limits)
+@@ -208,6 +218,7 @@ mod tests {
+     #[test]
+     fn total_bytes_overflow() {
+         struct D;
++
+         impl ImageDecoder for D {
+             fn color_type(&self) -> ColorType {
+                 ColorType::Rgb8
+@@ -215,16 +226,13 @@ mod tests {
+             fn dimensions(&self) -> (u32, u32) {
+                 (0xffff_ffff, 0xffff_ffff)
+             }
+-            fn read_image(self, _buf: &mut [u8]) -> ImageResult<()> {
+-                unimplemented!()
+-            }
+-            fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-                (*self).read_image(buf)
++            fn read_image(&mut self, _buf: &mut [u8]) -> ImageResult<()> {
++                unreachable!("Must not be called in this test")
+             }
+         }
+-        assert_eq!(D.total_bytes(), u64::MAX);
+ 
+-        let v: ImageResult<Vec<u8>> = crate::io::free_functions::decoder_to_vec(D);
++        assert_eq!(D.next_layout().unwrap().total_bytes(), u64::MAX);
++        let v: ImageResult<Vec<u8>> = crate::io::free_functions::decoder_to_vec(&mut D);
+         assert!(v.is_err());
+     }
+ }
+diff --git a/src/io/free_functions.rs b/src/io/free_functions.rs
+index 33afbd3dc0..76baac823e 100644
+--- a/src/io/free_functions.rs
++++ b/src/io/free_functions.rs
+@@ -4,7 +4,7 @@ use std::path::Path;
+ use std::{iter, mem::size_of};
+ 
+ use crate::io::encoder::ImageEncoderBoxed;
+-use crate::{codecs::*, ExtendedColorType, ImageReader};
++use crate::{codecs::*, ExtendedColorType, ImageFile};
+ 
+ use crate::error::{
+     ImageError, ImageFormatHint, ImageResult, LimitError, LimitErrorKind, ParameterError,
+@@ -19,7 +19,7 @@ use crate::{DynamicImage, ImageDecoder, ImageFormat};
+ ///
+ /// Try [`ImageReader`] for more advanced uses.
+ pub fn load<R: BufRead + Seek>(r: R, format: ImageFormat) -> ImageResult<DynamicImage> {
+-    let mut reader = ImageReader::new(r);
++    let mut reader = ImageFile::new(r);
+     reader.set_format(format);
+     reader.decode()
+ }
+@@ -193,10 +193,11 @@ where
+         u64::from(width),
+         u64::from(height),
+     );
+-    let dimensions = decoder.dimensions();
+-    let bytes_per_pixel = u64::from(decoder.color_type().bytes_per_pixel());
+-    let row_bytes = bytes_per_pixel * u64::from(dimensions.0);
+-    let total_bytes = width * height * bytes_per_pixel;
++
++    let layout = decoder.next_layout()?;
++    let bytes_per_pixel = u64::from(layout.color.bytes_per_pixel());
++    let row_bytes = bytes_per_pixel * width;
++    let total_bytes = row_bytes * height;
+ 
+     assert!(
+         buf.len() >= usize::try_from(total_bytes).unwrap_or(usize::MAX),
+@@ -266,8 +267,8 @@ where
+                 Ok(())
+             };
+ 
+-        if x + width > u64::from(dimensions.0)
+-            || y + height > u64::from(dimensions.1)
++        if x + width > u64::from(layout.width)
++            || y + height > u64::from(layout.height)
+             || width == 0
+             || height == 0
+         {
+@@ -281,7 +282,7 @@ where
+             )));
+         }
+ 
+-        if x == 0 && width == u64::from(dimensions.0) && row_pitch == row_bytes {
++        if x == 0 && width == u64::from(layout.width) && row_pitch == row_bytes {
+             let start = x * bytes_per_pixel + y * row_bytes;
+             let end = (x + width) * bytes_per_pixel + (y + height - 1) * row_bytes;
+             read_image_range(start, end, buf)?;
+@@ -302,11 +303,11 @@ where
+ /// of the output buffer is guaranteed.
+ ///
+ /// Panics if there isn't enough memory to decode the image.
+-pub(crate) fn decoder_to_vec<T>(decoder: impl ImageDecoder) -> ImageResult<Vec<T>>
++pub(crate) fn decoder_to_vec<T>(decoder: &mut (impl ImageDecoder + ?Sized)) -> ImageResult<Vec<T>>
+ where
+     T: crate::traits::Primitive + bytemuck::Pod,
+ {
+-    let total_bytes = usize::try_from(decoder.total_bytes());
++    let total_bytes = usize::try_from(decoder.next_layout()?.total_bytes());
+     if total_bytes.is_err() || total_bytes.unwrap() > isize::MAX as usize {
+         return Err(ImageError::Limits(LimitError::from_kind(
+             LimitErrorKind::InsufficientMemory,
+@@ -338,12 +339,9 @@ mod tests {
+             fn color_type(&self) -> ColorType {
+                 ColorType::L8
+             }
+-            fn read_image(self, _buf: &mut [u8]) -> ImageResult<()> {
++            fn read_image(&mut self, _buf: &mut [u8]) -> ImageResult<()> {
+                 unimplemented!()
+             }
+-            fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-                (*self).read_image(buf)
+-            }
+         }
+ 
+         const DATA: [u8; 25] = [
+@@ -463,12 +461,9 @@ mod tests {
+             fn color_type(&self) -> ColorType {
+                 ColorType::L8
+             }
+-            fn read_image(self, _buf: &mut [u8]) -> ImageResult<()> {
++            fn read_image(&mut self, _buf: &mut [u8]) -> ImageResult<()> {
+                 unimplemented!()
+             }
+-            fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {
+-                (*self).read_image(buf)
+-            }
+         }
+ 
+         // Ensure that seek scanline is called only once.
+diff --git a/src/io/image_reader_type.rs b/src/io/image_reader_type.rs
+index d1a46e427b..a67788de5c 100644
+--- a/src/io/image_reader_type.rs
++++ b/src/io/image_reader_type.rs
+@@ -18,8 +18,9 @@ enum Format {
+ 
+ /// A multi-format image reader.
+ ///
+-/// Wraps an input reader to facilitate automatic detection of an image's format, appropriate
+-/// decoding method, and dispatches into the set of supported [`ImageDecoder`] implementations.
++/// Wraps an input stream to facilitate automatic detection of an image's format, appropriate
++/// decoding method, and turn it into an [`ImageDecoder`] implementation. For convenience, it also
++/// allows directly decoding into a [`DynamicImage`].
+ ///
+ /// ## Usage
+ ///
+@@ -28,9 +29,9 @@ enum Format {
+ ///
+ /// ```no_run
+ /// # use image::ImageError;
+-/// # use image::ImageReader;
++/// # use image::ImageFile;
+ /// # fn main() -> Result<(), ImageError> {
+-/// let image = ImageReader::open("path/to/image.png")?
++/// let image = ImageFile::open("path/to/image.png")?
+ ///     .decode()?;
+ /// # Ok(()) }
+ /// ```
+@@ -41,7 +42,7 @@ enum Format {
+ ///
+ /// ```
+ /// # use image::ImageError;
+-/// # use image::ImageReader;
++/// # use image::ImageFile;
+ /// # fn main() -> Result<(), ImageError> {
+ /// use std::io::Cursor;
+ /// use image::ImageFormat;
+@@ -50,7 +51,7 @@ enum Format {
+ ///     0 1\n\
+ ///     1 0\n";
+ ///
+-/// let mut reader = ImageReader::new(Cursor::new(raw_data))
++/// let mut reader = ImageFile::new(Cursor::new(raw_data))
+ ///     .with_guessed_format()
+ ///     .expect("Cursor io never fails");
+ /// assert_eq!(reader.format(), Some(ImageFormat::Pnm));
+@@ -65,7 +66,7 @@ enum Format {
+ ///
+ /// [`set_format`]: #method.set_format
+ /// [`ImageDecoder`]: ../trait.ImageDecoder.html
+-pub struct ImageReader<R: Read + Seek> {
++pub struct ImageFile<R: Read + Seek> {
+     /// The reader. Should be buffered.
+     inner: R,
+     /// The format, if one has been set or deduced.
+@@ -74,7 +75,24 @@ pub struct ImageReader<R: Read + Seek> {
+     limits: Limits,
+ }
+ 
+-impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
++/// An abstracted image reader.
++///
++/// Wraps an input reader after its format was determined. It provides more detailed decoding
++/// methods than [`ImageFile`] and under the hood dispatches into the set of supported
++/// [`ImageDecoder`] implementations. For decoder interface that are provided for efficiency it
++/// negotiates support with the underlying decoder and then emulates them if necessary.
++pub struct ImageReader<'lt> {
++    /// The reader. Should be buffered.
++    inner: Box<dyn ImageDecoder + 'lt>,
++    /// An additional viewbox to apply after decoding.
++    ///
++    /// This is only used if the inner decoder does not support viewboxes directly.
++    viewbox: Option<crate::math::Rect>,
++    /// Remaining limits for allocations by the reader.
++    limits: Limits,
++}
++
++impl<'a, R: 'a + BufRead + Seek> ImageFile<R> {
+     /// Create a new image reader without a preset format.
+     ///
+     /// Assumes the reader is already buffered. For optimal performance,
+@@ -86,7 +104,7 @@ impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
+     /// [`with_guessed_format`]: #method.with_guessed_format
+     /// [`set_format`]: method.set_format
+     pub fn new(buffered_reader: R) -> Self {
+-        ImageReader {
++        ImageFile {
+             inner: buffered_reader,
+             format: None,
+             limits: Limits::default(),
+@@ -98,7 +116,7 @@ impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
+     /// Assumes the reader is already buffered. For optimal performance,
+     /// consider wrapping the reader with a `BufReader::new()`.
+     pub fn with_format(buffered_reader: R, format: ImageFormat) -> Self {
+-        ImageReader {
++        ImageFile {
+             inner: buffered_reader,
+             format: Some(Format::BuiltIn(format)),
+             limits: Limits::default(),
+@@ -147,11 +165,7 @@ impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
+     /// For all formats except PNG, the limits are ignored and can be set with
+     /// `ImageDecoder::set_limits` after calling this function. PNG is handled specially because that
+     /// decoder has a different API which does not allow setting limits after construction.
+-    fn make_decoder(
+-        format: Format,
+-        reader: R,
+-        limits_for_png: Limits,
+-    ) -> ImageResult<Box<dyn ImageDecoder + 'a>> {
++    fn make_decoder(format: Format, reader: R) -> ImageResult<Box<dyn ImageDecoder + 'a>> {
+         #[allow(unused)]
+         use crate::codecs::*;
+ 
+@@ -174,7 +188,7 @@ impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
+             #[cfg(feature = "avif-native")]
+             ImageFormat::Avif => Box::new(avif::AvifDecoder::new(reader)?),
+             #[cfg(feature = "png")]
+-            ImageFormat::Png => Box::new(png::PngDecoder::with_limits(reader, limits_for_png)?),
++            ImageFormat::Png => Box::new(png::PngDecoder::new(reader)),
+             #[cfg(feature = "gif")]
+             ImageFormat::Gif => Box::new(gif::GifDecoder::new(reader)?),
+             #[cfg(feature = "jpeg")]
+@@ -209,14 +223,28 @@ impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
+         })
+     }
+ 
+-    /// Convert the reader into a decoder.
++    /// Convert the file into a decoder ready to read an image.
+     pub fn into_decoder(mut self) -> ImageResult<impl ImageDecoder + 'a> {
+-        let mut decoder =
+-            Self::make_decoder(self.require_format()?, self.inner, self.limits.clone())?;
++        let mut decoder = Self::make_decoder(self.require_format()?, self.inner)?;
+         decoder.set_limits(self.limits)?;
++        decoder.next_layout()?;
+         Ok(decoder)
+     }
+ 
++    /// Convert the file into a reader object.
++    pub fn into_reader(mut self) -> ImageResult<ImageReader<'a>> {
++        let format = self.require_format()?;
++
++        let mut decoder = Self::make_decoder(format, self.inner)?;
++        decoder.set_limits(self.limits.clone())?;
++
++        Ok(ImageReader {
++            inner: decoder,
++            viewbox: None,
++            limits: self.limits,
++        })
++    }
++
+     /// Make a format guess based on the content, replacing it on success.
+     ///
+     /// Returns `Ok` with the guess if no io error occurs. Additionally, replaces the current
+@@ -232,15 +260,15 @@ impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
+     ///
+     /// ## Usage
+     ///
+-    /// This supplements the path based type deduction from [`ImageReader::open()`] with content based deduction.
++    /// This supplements the path based type deduction from [`ImageFile::open()`] with content based deduction.
+     /// This is more common in Linux and UNIX operating systems and also helpful if the path can
+     /// not be directly controlled.
+     ///
+     /// ```no_run
+     /// # use image::ImageError;
+-    /// # use image::ImageReader;
++    /// # use image::ImageFile;
+     /// # fn main() -> Result<(), ImageError> {
+-    /// let image = ImageReader::open("image.unknown")?
++    /// let image = ImageFile::open("image.unknown")?
+     ///     .with_guessed_format()?
+     ///     .decode()?;
+     /// # Ok(()) }
+@@ -282,7 +310,9 @@ impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
+     ///
+     /// If no format was determined, returns an `ImageError::Unsupported`.
+     pub fn into_dimensions(self) -> ImageResult<(u32, u32)> {
+-        self.into_decoder().map(|d| d.dimensions())
++        let mut decoder = self.into_decoder()?;
++        let layout = decoder.next_layout()?;
++        Ok((layout.width, layout.height))
+     }
+ 
+     /// Read the image (replaces `load`).
+@@ -290,18 +320,9 @@ impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
+     /// Uses the current format to construct the correct reader for the format.
+     ///
+     /// If no format was determined, returns an `ImageError::Unsupported`.
+-    pub fn decode(mut self) -> ImageResult<DynamicImage> {
+-        let format = self.require_format()?;
+-
+-        let mut limits = self.limits;
+-        let mut decoder = Self::make_decoder(format, self.inner, limits.clone())?;
+-
+-        // Check that we do not allocate a bigger buffer than we are allowed to
+-        // FIXME: should this rather go in `DynamicImage::from_decoder` somehow?
+-        limits.reserve(decoder.total_bytes())?;
+-        decoder.set_limits(limits)?;
+-
+-        DynamicImage::from_decoder(decoder)
++    pub fn decode(self) -> ImageResult<DynamicImage> {
++        let mut reader = self.into_reader()?;
++        reader.decode()
+     }
+ 
+     fn require_format(&mut self) -> ImageResult<Format> {
+@@ -314,7 +335,7 @@ impl<'a, R: 'a + BufRead + Seek> ImageReader<R> {
+     }
+ }
+ 
+-impl ImageReader<BufReader<File>> {
++impl ImageFile<BufReader<File>> {
+     /// Open a file to read, format will be guessed from path.
+     ///
+     /// This will not attempt any io operation on the opened file.
+@@ -336,10 +357,85 @@ impl ImageReader<BufReader<File>> {
+             .filter(|ext| !ext.is_empty())
+             .map(|ext| Format::Extension(ext.to_owned()));
+ 
+-        Ok(ImageReader {
++        Ok(ImageFile {
+             inner: BufReader::new(File::open(path)?),
+             format,
+             limits: Limits::default(),
+         })
+     }
+ }
++
++impl ImageReader<'_> {
++    /// Decode the next image into a `DynamicImage`.
++    pub fn decode(&mut self) -> ImageResult<DynamicImage> {
++        // Try to resolve the viewbox via the decoder, fallback to `crop` if that is not possible.
++        let residual_vb = self.viewbox.and_then(|vb| self.inner.viewbox(vb).err());
++
++        let layout = self.inner.next_layout()?;
++        // This is technically redundant but it's also cheap.
++        self.limits.check_dimensions(layout.width, layout.height)?;
++        // Check that we do not allocate a bigger buffer than we are allowed to
++        // FIXME: should this rather go in `DynamicImage::from_decoder` somehow?
++        self.limits.reserve(layout.total_bytes())?;
++
++        let mut image = DynamicImage::decoder_to_image(self.inner.as_mut(), layout)?;
++
++        // Apply the profile. If the profile itself is not valid or not present you get the default
++        // presumption: `sRGB`. Otherwise we will try to make sense of the profile and if it is not
++        // RGB we'll treat it as unspecified so that downstream will know that our handling of this
++        // _existing_ profile was not / could not be done with full fidelity.
++        if let Some(icc) = self.inner.icc_profile()? {
++            if let Some(cicp) = crate::metadata::cms_provider().parse_icc(&icc) {
++                // We largely ignore the error itself here, you just get the image with no color
++                // space attached to it.
++                if let Ok(rgb) = cicp.try_into_rgb() {
++                    image.set_rgb_primaries(rgb.primaries);
++                    image.set_transfer_function(rgb.transfer);
++                } else {
++                    image.set_rgb_primaries(crate::metadata::CicpColorPrimaries::Unspecified);
++                    image.set_transfer_function(
++                        crate::metadata::CicpTransferCharacteristics::Unspecified,
++                    );
++                }
++            }
++        }
++
++        Ok(if let Some(vb) = residual_vb {
++            // Crop the image. This re-allocates a completely new buffer. For other types it may be
++            // possible to do so with less work but not the normalized `ImageBuffer`.
++            image.crop_imm(vb.x, vb.y, vb.width, vb.height)
++        } else {
++            image
++        })
++    }
++
++    /// Query the layout that the image will have.
++    pub fn layout(&mut self) -> ImageResult<crate::ImageLayout> {
++        self.inner.next_layout()
++    }
++
++    /// Set the viewbox to apply when decoding images.
++    pub fn set_viewbox(&mut self, viewbox: crate::math::Rect) {
++        self.viewbox = Some(viewbox);
++    }
++
++    /// Get the previously decoded EXIF metadata if any.
++    pub fn exif_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        self.inner.exif_metadata()
++    }
++
++    /// Get the previously decoded ICC profile if any.
++    pub fn icc_profile(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        self.inner.icc_profile()
++    }
++
++    /// Get the previously decoded XMP metadata if any.
++    pub fn xmp_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        self.inner.xmp_metadata()
++    }
++
++    /// Get the previously decoded IPTC metadata if any.
++    pub fn iptc_metadata(&mut self) -> ImageResult<Option<Vec<u8>>> {
++        self.inner.iptc_metadata()
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 811833ab40..649366f8d6 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -13,16 +13,16 @@
+ //!
+ //! # High level API
+ //!
+-//! Load images using [`ImageReader`](crate::ImageReader):
++//! Load images using [`ImageFile`](crate::ImageFile):
+ //!
+ //! ```rust,no_run
+ //! use std::io::Cursor;
+-//! use image::ImageReader;
++//! use image::ImageFile;
+ //! # fn main() -> Result<(), image::ImageError> {
+ //! # let bytes = vec![0u8];
+ //!
+-//! let img = ImageReader::open("myimage.png")?.decode()?;
+-//! let img2 = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.decode()?;
++//! let img = ImageFile::open("myimage.png")?.decode()?;
++//! let img2 = ImageFile::new(Cursor::new(bytes)).with_guessed_format()?.decode()?;
+ //! # Ok(())
+ //! # }
+ //! ```
+@@ -49,7 +49,6 @@
+ //!
+ //! [`save`]: enum.DynamicImage.html#method.save
+ //! [`write_to`]: enum.DynamicImage.html#method.write_to
+-//! [`ImageReader`]: struct.Reader.html
+ //!
+ //! # Image buffers
+ //!
+@@ -99,7 +98,9 @@
+ //! # use image::codecs::png::PngDecoder;
+ //! # let img: DynamicImage = unimplemented!();
+ //! # let reader: BufReader<Cursor<&[u8]>> = unimplemented!();
+-//! let decoder = PngDecoder::new(&mut reader)?;
++//! let mut decoder = PngDecoder::new(&mut reader);
++//! decoder.init()?;
++//!
+ //! let icc = decoder.icc_profile();
+ //! let img = DynamicImage::from_decoder(decoder)?;
+ //! # Ok(())
+@@ -158,14 +159,16 @@ pub use crate::images::dynimage::{
+     image_dimensions, load_from_memory, load_from_memory_with_format, open,
+     write_buffer_with_format,
+ };
++
+ pub use crate::io::free_functions::{guess_format, load, save_buffer, save_buffer_with_format};
+ 
+ pub use crate::io::{
+     decoder::{AnimationDecoder, ImageDecoder, ImageDecoderRect},
+     encoder::ImageEncoder,
+     format::ImageFormat,
+-    image_reader_type::ImageReader,
++    image_reader_type::{ImageFile, ImageReader},
+     limits::{LimitSupport, Limits},
++    ImageLayout,
+ };
+ 
+ pub use crate::images::dynimage::DynamicImage;
+diff --git a/src/metadata.rs b/src/metadata.rs
+index f0e55e5a70..bf01440576 100644
+--- a/src/metadata.rs
++++ b/src/metadata.rs
+@@ -1,5 +1,6 @@
+ //! Types describing image metadata
+ pub(crate) mod cicp;
++mod moxcms;
+ 
+ use std::io::{Cursor, Read};
+ 
+@@ -10,6 +11,15 @@ pub use self::cicp::{
+     CicpVideoFullRangeFlag,
+ };
+ 
++pub(crate) trait CmsProvider {
++    fn transform(&self, from: Cicp, to: Cicp) -> Option<CicpTransform>;
++    fn parse_icc(&self, icc: &[u8]) -> Option<Cicp>;
++}
++
++pub(crate) fn cms_provider() -> &'static dyn CmsProvider {
++    &moxcms::Moxcms
++}
++
+ /// Describes the transformations to be applied to the image.
+ /// Compatible with [Exif orientation](https://web.archive.org/web/20200412005226/https://www.impulseadventure.com/photo/exif-orientation.html).
+ ///
+diff --git a/src/metadata/cicp.rs b/src/metadata/cicp.rs
+index eabe4b2309..cb1ae59ac2 100644
+--- a/src/metadata/cicp.rs
++++ b/src/metadata/cicp.rs
+@@ -90,27 +90,6 @@ pub enum CicpColorPrimaries {
+     Industry22 = 22,
+ }
+ 
+-impl CicpColorPrimaries {
+-    fn to_moxcms(self) -> moxcms::CicpColorPrimaries {
+-        use moxcms::CicpColorPrimaries as M;
+-
+-        match self {
+-            CicpColorPrimaries::SRgb => M::Bt709,
+-            CicpColorPrimaries::Unspecified => M::Unspecified,
+-            CicpColorPrimaries::RgbM => M::Bt470M,
+-            CicpColorPrimaries::RgbB => M::Bt470Bg,
+-            CicpColorPrimaries::Bt601 => M::Bt601,
+-            CicpColorPrimaries::Rgb240m => M::Smpte240,
+-            CicpColorPrimaries::GenericFilm => M::GenericFilm,
+-            CicpColorPrimaries::Rgb2020 => M::Bt2020,
+-            CicpColorPrimaries::Xyz => M::Xyz,
+-            CicpColorPrimaries::SmpteRp431 => M::Smpte431,
+-            CicpColorPrimaries::SmpteRp432 => M::Smpte432,
+-            CicpColorPrimaries::Industry22 => M::Ebu3213,
+-        }
+-    }
+-}
+-
+ /// The transfer characteristics, expressing relation between encoded values and linear color
+ /// values.
+ ///
+@@ -170,32 +149,6 @@ pub enum CicpTransferCharacteristics {
+     Bt2100Hlg = 18,
+ }
+ 
+-impl CicpTransferCharacteristics {
+-    fn to_moxcms(self) -> moxcms::TransferCharacteristics {
+-        use moxcms::TransferCharacteristics as T;
+-
+-        match self {
+-            CicpTransferCharacteristics::Bt709 => T::Bt709,
+-            CicpTransferCharacteristics::Unspecified => T::Unspecified,
+-            CicpTransferCharacteristics::Bt470M => T::Bt470M,
+-            CicpTransferCharacteristics::Bt470BG => T::Bt470Bg,
+-            CicpTransferCharacteristics::Bt601 => T::Bt601,
+-            CicpTransferCharacteristics::Smpte240m => T::Smpte240,
+-            CicpTransferCharacteristics::Linear => T::Linear,
+-            CicpTransferCharacteristics::Log100 => T::Log100,
+-            CicpTransferCharacteristics::LogSqrt => T::Log100sqrt10,
+-            CicpTransferCharacteristics::Iec61966_2_4 => T::Iec61966,
+-            CicpTransferCharacteristics::Bt1361 => T::Bt1361,
+-            CicpTransferCharacteristics::SRgb => T::Srgb,
+-            CicpTransferCharacteristics::Bt2020_10bit => T::Bt202010bit,
+-            CicpTransferCharacteristics::Bt2020_12bit => T::Bt202012bit,
+-            CicpTransferCharacteristics::Smpte2084 => T::Smpte2084,
+-            CicpTransferCharacteristics::Smpte428 => T::Smpte428,
+-            CicpTransferCharacteristics::Bt2100Hlg => T::Hlg,
+-        }
+-    }
+-}
+-
+ ///
+ /// Refer to Rec H.273 Table 4.
+ #[repr(u8)]
+@@ -251,32 +204,6 @@ pub enum CicpMatrixCoefficients {
+     YCgCoRo = 17,
+ }
+ 
+-impl CicpMatrixCoefficients {
+-    fn to_moxcms(self) -> Option<moxcms::MatrixCoefficients> {
+-        use moxcms::MatrixCoefficients as M;
+-
+-        Some(match self {
+-            CicpMatrixCoefficients::Identity => M::Identity,
+-            CicpMatrixCoefficients::Unspecified => M::Unspecified,
+-            CicpMatrixCoefficients::Bt709 => M::Bt709,
+-            CicpMatrixCoefficients::UsFCC => M::Fcc,
+-            CicpMatrixCoefficients::Bt470BG => M::Bt470Bg,
+-            CicpMatrixCoefficients::Smpte170m => M::Smpte170m,
+-            CicpMatrixCoefficients::Smpte240m => M::Smpte240m,
+-            CicpMatrixCoefficients::YCgCo => M::YCgCo,
+-            CicpMatrixCoefficients::Bt2020NonConstant => M::Bt2020Ncl,
+-            CicpMatrixCoefficients::Bt2020Constant => M::Bt2020Cl,
+-            CicpMatrixCoefficients::Smpte2085 => M::Smpte2085,
+-            CicpMatrixCoefficients::ChromaticityDerivedNonConstant => M::ChromaticityDerivedNCL,
+-            CicpMatrixCoefficients::ChromaticityDerivedConstant => M::ChromaticityDerivedCL,
+-            CicpMatrixCoefficients::Bt2100 => M::ICtCp,
+-            CicpMatrixCoefficients::IptPqC2
+-            | CicpMatrixCoefficients::YCgCoRe
+-            | CicpMatrixCoefficients::YCgCoRo => return None,
+-        })
+-    }
+-}
+-
+ /// The used encoded value range.
+ #[repr(u8)]
+ #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+@@ -310,23 +237,23 @@ pub(crate) enum DerivedLuminance {
+ /// that some particular combination is supported.
+ #[derive(Clone)]
+ pub struct CicpTransform {
+-    from: Cicp,
+-    into: Cicp,
+-    u8: RgbTransforms<u8>,
+-    u16: RgbTransforms<u16>,
+-    f32: RgbTransforms<f32>,
++    pub(crate) from: Cicp,
++    pub(crate) into: Cicp,
++    pub(crate) u8: RgbTransforms<u8>,
++    pub(crate) u16: RgbTransforms<u16>,
++    pub(crate) f32: RgbTransforms<f32>,
+     // Converting RGB to Y in the output.
+-    output_coefs: [f32; 3],
++    pub(crate) output_coefs: [f32; 3],
+ }
+ 
+ pub(crate) type CicpApplicable<'lt, C> = dyn Fn(&[C], &mut [C]) + Send + Sync + 'lt;
+ 
+ #[derive(Clone)]
+-struct RgbTransforms<C> {
+-    slices: [Arc<CicpApplicable<'static, C>>; 4],
+-    luma_rgb: [Arc<CicpApplicable<'static, C>>; 4],
+-    rgb_luma: [Arc<CicpApplicable<'static, C>>; 4],
+-    luma_luma: [Arc<CicpApplicable<'static, C>>; 4],
++pub(crate) struct RgbTransforms<C> {
++    pub(crate) slices: [Arc<CicpApplicable<'static, C>>; 4],
++    pub(crate) luma_rgb: [Arc<CicpApplicable<'static, C>>; 4],
++    pub(crate) rgb_luma: [Arc<CicpApplicable<'static, C>>; 4],
++    pub(crate) luma_luma: [Arc<CicpApplicable<'static, C>>; 4],
+ }
+ 
+ impl CicpTransform {
+@@ -343,76 +270,7 @@ impl CicpTransform {
+     /// [`ImageBuffer::copy_from_color_space`][`crate::ImageBuffer::copy_from_color_space`],
+     /// [`DynamicImage::copy_from_color_space`][`DynamicImage::copy_from_color_space`].
+     pub fn new(from: Cicp, into: Cicp) -> Option<Self> {
+-        if !from.qualify_stability() || !into.qualify_stability() {
+-            // To avoid regressions, we do not support all kinds of transforms from the start.
+-            // Instead, a selected list will be gradually enlarged as more in-depth tests are done
+-            // and the selected implementation library is checked for suitability in use.
+-            return None;
+-        }
+-
+-        // Unused, but introduces symmetry to the supported color space transforms. That said we
+-        // calculate the derived luminance coefficients for all color that have a matching moxcms
+-        // profile so this really should not block anything.
+-        let _input_coefs = from.into_rgb().derived_luminance()?;
+-        let output_coefs = into.into_rgb().derived_luminance()?;
+-
+-        let mox_from = from.to_moxcms_compute_profile()?;
+-        let mox_into = into.to_moxcms_compute_profile()?;
+-
+-        let opt = moxcms::TransformOptions::default();
+-
+-        let f32_fallback = {
+-            let try_f32 = Self::LAYOUTS.map(|(from_layout, into_layout)| {
+-                let (from, from_layout) = mox_from.map_layout(from_layout);
+-                let (into, into_layout) = mox_into.map_layout(into_layout);
+-
+-                from.create_transform_f32(from_layout, into, into_layout, opt)
+-                    .map(Arc::<dyn moxcms::TransformExecutor<f32> + Send + Sync>::from)
+-                    .ok()
+-            });
+-
+-            if try_f32.iter().any(Option::is_none) {
+-                return None;
+-            }
+-
+-            try_f32.map(Option::unwrap)
+-        };
+-
+-        // TODO: really these should be lazy, eh?
+-        Some(CicpTransform {
+-            from,
+-            into,
+-            u8: Self::build_transforms(
+-                Self::LAYOUTS.map(|(from_layout, into_layout)| {
+-                    let (from, from_layout) = mox_from.map_layout(from_layout);
+-                    let (into, into_layout) = mox_into.map_layout(into_layout);
+-
+-                    from.create_transform_8bit(from_layout, into, into_layout, opt)
+-                        .map(Arc::<dyn moxcms::TransformExecutor<_> + Send + Sync>::from)
+-                        .ok()
+-                }),
+-                f32_fallback.clone(),
+-                output_coefs,
+-            )?,
+-            u16: Self::build_transforms(
+-                Self::LAYOUTS.map(|(from_layout, into_layout)| {
+-                    let (from, from_layout) = mox_from.map_layout(from_layout);
+-                    let (into, into_layout) = mox_into.map_layout(into_layout);
+-
+-                    from.create_transform_16bit(from_layout, into, into_layout, opt)
+-                        .map(Arc::<dyn moxcms::TransformExecutor<_> + Send + Sync>::from)
+-                        .ok()
+-                }),
+-                f32_fallback.clone(),
+-                output_coefs,
+-            )?,
+-            f32: Self::build_transforms(
+-                f32_fallback.clone().map(Some),
+-                f32_fallback.clone(),
+-                output_coefs,
+-            )?,
+-            output_coefs,
+-        })
++        crate::metadata::cms_provider().transform(from, into)
+     }
+ 
+     /// For a Pixel with known color layout (`ColorType`) get a transform that is accurate.
+@@ -447,228 +305,6 @@ impl CicpTransform {
+ 
+         Ok(())
+     }
+-
+-    fn build_transforms<P: ColorComponentForCicp + Default + 'static>(
+-        trs: [Option<Arc<dyn moxcms::TransformExecutor<P> + Send + Sync>>; 4],
+-        f32: [Arc<dyn moxcms::TransformExecutor<f32> + Send + Sync>; 4],
+-        output_coef: [f32; 3],
+-    ) -> Option<RgbTransforms<P>> {
+-        // We would use `[array]::try_map` here, but it is not stable yet.
+-        if trs.iter().any(Option::is_none) {
+-            return None;
+-        }
+-
+-        let trs = trs.map(Option::unwrap);
+-
+-        // rgb-rgb transforms are done directly via moxcms.
+-        let slices = trs.clone().map(|tr| {
+-            Arc::new(move |input: &[P], output: &mut [P]| {
+-                tr.transform(input, output).expect("transform failed")
+-            }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>
+-        });
+-
+-        const N: usize = 256;
+-
+-        // luma-rgb transforms expand the Luma to Rgb (and LumaAlpha to Rgba)
+-        let luma_rgb = {
+-            let [tr33, tr34, tr43, tr44] = f32.clone();
+-
+-            [
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    let mut ibuffer = [0.0f32; 3 * N];
+-                    let mut obuffer = [0.0f32; 3 * N];
+-
+-                    for (luma, output) in input.chunks(N).zip(output.chunks_mut(3 * N)) {
+-                        let n = luma.len();
+-                        let ibuffer = &mut ibuffer[..3 * n];
+-                        let obuffer = &mut obuffer[..3 * n];
+-                        Self::expand_luma_rgb(luma, ibuffer);
+-                        tr33.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgb(obuffer, output);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    let mut ibuffer = [0.0f32; 3 * N];
+-                    let mut obuffer = [0.0f32; 4 * N];
+-
+-                    for (luma, output) in input.chunks(N).zip(output.chunks_mut(4 * N)) {
+-                        let n = luma.len();
+-                        let ibuffer = &mut ibuffer[..3 * n];
+-                        let obuffer = &mut obuffer[..4 * n];
+-                        Self::expand_luma_rgb(luma, ibuffer);
+-                        tr34.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgba(obuffer, output);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    let mut ibuffer = [0.0f32; 4 * N];
+-                    let mut obuffer = [0.0f32; 3 * N];
+-
+-                    for (luma, output) in input.chunks(2 * N).zip(output.chunks_mut(3 * N)) {
+-                        let n = luma.len() / 2;
+-                        let ibuffer = &mut ibuffer[..4 * n];
+-                        let obuffer = &mut obuffer[..3 * n];
+-                        Self::expand_luma_rgba(luma, ibuffer);
+-                        tr43.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgb(obuffer, output);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    let mut ibuffer = [0.0f32; 4 * N];
+-                    let mut obuffer = [0.0f32; 4 * N];
+-
+-                    for (luma, output) in input.chunks(2 * N).zip(output.chunks_mut(4 * N)) {
+-                        let n = luma.len() / 2;
+-                        let ibuffer = &mut ibuffer[..4 * n];
+-                        let obuffer = &mut obuffer[..4 * n];
+-                        Self::expand_luma_rgba(luma, ibuffer);
+-                        tr44.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgba(obuffer, output);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-            ]
+-        };
+-
+-        // rgb-luma transforms contract Rgb to Luma (and Rgba to LumaAlpha)
+-        let rgb_luma = {
+-            let [tr33, tr34, tr43, tr44] = f32.clone();
+-
+-            [
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    debug_assert_eq!(input.len() / 3, output.len());
+-
+-                    let mut ibuffer = [0.0f32; 3 * N];
+-                    let mut obuffer = [0.0f32; 3 * N];
+-
+-                    for (rgb, output) in input.chunks(3 * N).zip(output.chunks_mut(N)) {
+-                        let n = output.len();
+-                        let ibuffer = &mut ibuffer[..3 * n];
+-                        let obuffer = &mut obuffer[..3 * n];
+-                        Self::expand_rgb(rgb, ibuffer);
+-                        tr33.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgb_luma(obuffer, output, output_coef);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    debug_assert_eq!(input.len() / 3, output.len() / 2);
+-
+-                    let mut ibuffer = [0.0f32; 3 * N];
+-                    let mut obuffer = [0.0f32; 4 * N];
+-
+-                    for (rgb, output) in input.chunks(4 * N).zip(output.chunks_mut(2 * N)) {
+-                        let n = output.len() / 2;
+-                        let ibuffer = &mut ibuffer[..3 * n];
+-                        let obuffer = &mut obuffer[..4 * n];
+-                        Self::expand_rgb(rgb, ibuffer);
+-                        tr34.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgba_luma(obuffer, output, output_coef);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    debug_assert_eq!(input.len() / 4, output.len());
+-
+-                    let mut ibuffer = [0.0f32; 4 * N];
+-                    let mut obuffer = [0.0f32; 3 * N];
+-
+-                    for (rgba, output) in input.chunks(4 * N).zip(output.chunks_mut(N)) {
+-                        let n = output.len();
+-                        let ibuffer = &mut ibuffer[..4 * n];
+-                        let obuffer = &mut obuffer[..3 * n];
+-                        Self::expand_rgba(rgba, ibuffer);
+-                        tr43.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgb_luma(obuffer, output, output_coef);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    debug_assert_eq!(input.len() / 4, output.len() / 2);
+-
+-                    let mut ibuffer = [0.0f32; 4 * N];
+-                    let mut obuffer = [0.0f32; 4 * N];
+-
+-                    for (rgba, output) in input.chunks(4 * N).zip(output.chunks_mut(2 * N)) {
+-                        let n = output.len() / 2;
+-                        let ibuffer = &mut ibuffer[..4 * n];
+-                        let obuffer = &mut obuffer[..4 * n];
+-                        Self::expand_rgba(rgba, ibuffer);
+-                        tr44.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgba_luma(obuffer, output, output_coef);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-            ]
+-        };
+-
+-        // luma-luma both expand and contract
+-        let luma_luma = {
+-            let [tr33, tr34, tr43, tr44] = f32.clone();
+-
+-            [
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    debug_assert_eq!(input.len(), output.len());
+-                    let mut ibuffer = [0.0f32; 3 * N];
+-                    let mut obuffer = [0.0f32; 3 * N];
+-
+-                    for (luma, output) in input.chunks(N).zip(output.chunks_mut(N)) {
+-                        let n = luma.len();
+-                        let ibuffer = &mut ibuffer[..3 * n];
+-                        let obuffer = &mut obuffer[..3 * n];
+-                        Self::expand_luma_rgb(luma, ibuffer);
+-                        tr33.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgb_luma(obuffer, output, output_coef);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    debug_assert_eq!(input.len(), output.len() / 2);
+-                    let mut ibuffer = [0.0f32; 3 * N];
+-                    let mut obuffer = [0.0f32; 4 * N];
+-
+-                    for (luma, output) in input.chunks(N).zip(output.chunks_mut(2 * N)) {
+-                        let n = luma.len();
+-                        let ibuffer = &mut ibuffer[..3 * n];
+-                        let obuffer = &mut obuffer[..4 * n];
+-                        Self::expand_luma_rgb(luma, ibuffer);
+-                        tr34.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgba_luma(obuffer, output, output_coef);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    debug_assert_eq!(input.len() / 2, output.len());
+-                    let mut ibuffer = [0.0f32; 4 * N];
+-                    let mut obuffer = [0.0f32; 3 * N];
+-
+-                    for (luma, output) in input.chunks(2 * N).zip(output.chunks_mut(N)) {
+-                        let n = luma.len() / 2;
+-                        let ibuffer = &mut ibuffer[..4 * n];
+-                        let obuffer = &mut obuffer[..3 * n];
+-                        Self::expand_luma_rgba(luma, ibuffer);
+-                        tr43.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgb_luma(obuffer, output, output_coef);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-                Arc::new(move |input: &[P], output: &mut [P]| {
+-                    debug_assert_eq!(input.len() / 2, output.len() / 2);
+-                    let mut ibuffer = [0.0f32; 4 * N];
+-                    let mut obuffer = [0.0f32; 4 * N];
+-
+-                    for (luma, output) in input.chunks(2 * N).zip(output.chunks_mut(2 * N)) {
+-                        let n = luma.len() / 2;
+-                        let ibuffer = &mut ibuffer[..4 * n];
+-                        let obuffer = &mut obuffer[..4 * n];
+-                        Self::expand_luma_rgba(luma, ibuffer);
+-                        tr44.transform(ibuffer, obuffer).expect("transform failed");
+-                        Self::clamp_rgba_luma(obuffer, output, output_coef);
+-                    }
+-                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
+-            ]
+-        };
+-
+-        Some(RgbTransforms {
+-            slices,
+-            luma_rgb,
+-            rgb_luma,
+-            luma_luma,
+-        })
+-    }
+-
+     pub(crate) fn transform_dynamic(&self, lhs: &mut DynamicImage, rhs: &DynamicImage) {
+         const STEP: usize = 256;
+ 
+@@ -890,7 +526,8 @@ impl CicpTransform {
+         self.f32.select_transform::<O>(into)
+     }
+ 
+-    const LAYOUTS: [(LayoutWithColor, LayoutWithColor); 4] = [
++    /// The order of transforms in the conversion tables.
++    pub(crate) const LAYOUTS: [(LayoutWithColor, LayoutWithColor); 4] = [
+         (LayoutWithColor::Rgb, LayoutWithColor::Rgb),
+         (LayoutWithColor::Rgb, LayoutWithColor::Rgba),
+         (LayoutWithColor::Rgba, LayoutWithColor::Rgb),
+@@ -1335,52 +972,6 @@ impl Cicp {
+         full_range: CicpVideoFullRangeFlag::FullRange,
+     };
+ 
+-    /// Get an compute representation of an ICC profile for RGB.
+-    ///
+-    /// Note you should *not* be using this profile for export in a file, as discussed below.
+-    ///
+-    /// This is straightforward for Rgb and RgbA representations.
+-    ///
+-    /// Our luma models a Y component of a YCbCr color space. It turns out that ICC V4 does
+-    /// not support pure Luma in any other whitepoint apart from D50 (the native profile
+-    /// connection space). The use of a grayTRC does *not* take the chromatic adaptation
+-    /// matrix into account. Of course we can encode the adaptation into the TRC as a
+-    /// coefficient, the Y component of the product of the whitepoint adaptation matrix
+-    /// inverse and the pcs's whitepoint XYZ, but that is only correct for gray -> gray
+-    /// conversion (and that coefficient should generally be `1`).
+-    ///
+-    /// Hence we use a YCbCr. The data->pcs path could be modelled by ("M" curves, matrix, "B"
+-    /// curves) where B curves or M curves are all the identity, depending on whether constant or
+-    /// non-constant luma is in use. This is a subset of the capabilities that a lutAToBType
+-    /// allows. Unfortunately, this is not implemented in moxcms yet and for efficiency we would
+-    /// like to have a masked `create_transform_*` in which the CbCr channels are discarded /
+-    /// assumed 0 instead of them being in memory. Due to this special case and for supporting
+-    /// conversions between sample types, we implement said promotion as part of conversion to
+-    /// Rgba32F in this crate.
+-    ///
+-    /// For export to file, it would arguably correct to use a carefully crafted gray profile which
+-    /// we may implement in another function. That is, we could setup a tone reproduction curve
+-    /// which maps each sample value (which ICC regards as D50) into XYZ D50 in such a way that it
+-    /// _appears_ with the correct D50 luminance that we would get if we had used the conversion
+-    /// unders its true input whitepoint. The resulting color has a slightly wrong chroma as it is
+-    /// linearly dependent on D50 instead, but it's brightness would be correctly presented. At
+-    /// least for perceptual intent this might be alright.
+-    fn to_moxcms_compute_profile(self) -> Option<ColorProfile> {
+-        let mut rgb = moxcms::ColorProfile::new_srgb();
+-
+-        rgb.update_rgb_colorimetry_from_cicp(moxcms::CicpProfile {
+-            color_primaries: self.primaries.to_moxcms(),
+-            transfer_characteristics: self.transfer.to_moxcms(),
+-            matrix_coefficients: self.matrix.to_moxcms()?,
+-            full_range: match self.full_range {
+-                CicpVideoFullRangeFlag::NarrowRange => false,
+-                CicpVideoFullRangeFlag::FullRange => true,
+-            },
+-        });
+-
+-        Some(ColorProfile { rgb })
+-    }
+-
+     /// Whether we have invested enough testing to ensure that color values can be assumed to be
+     /// stable and correspond to an intended effect, in particular if there even is a well-defined
+     /// meaning to these color spaces.
+@@ -1507,28 +1098,6 @@ impl From<CicpRgb> for Cicp {
+     }
+ }
+ 
+-/// An RGB profile with its related (same tone-mapping) gray profile.
+-///
+-/// This is the whole input information which we must be able to pass to the CMS in a support
+-/// transform, to handle all possible combinations of `ColorType` pixels that can be thrown at us.
+-/// For instance, in a previous iteration we had a separate gray profile here (but now handle that
+-/// internally by expansion to RGB through an YCbCr). Future iterations may add additional structs
+-/// to be computed for validating `CicpTransform::new`.
+-struct ColorProfile {
+-    rgb: moxcms::ColorProfile,
+-}
+-
+-impl ColorProfile {
+-    fn map_layout(&self, layout: LayoutWithColor) -> (&moxcms::ColorProfile, moxcms::Layout) {
+-        match layout {
+-            LayoutWithColor::Rgb => (&self.rgb, moxcms::Layout::Rgb),
+-            LayoutWithColor::Rgba => (&self.rgb, moxcms::Layout::Rgba),
+-            // See comment in `to_moxcms_profile`.
+-            LayoutWithColor::Luma | LayoutWithColor::LumaAlpha => unreachable!(),
+-        }
+-    }
+-}
+-
+ #[cfg(test)]
+ #[test]
+ fn moxcms() {
+diff --git a/src/metadata/moxcms.rs b/src/metadata/moxcms.rs
+new file mode 100644
+index 0000000000..fc7e9516ff
+--- /dev/null
++++ b/src/metadata/moxcms.rs
+@@ -0,0 +1,519 @@
++/// Contains bindings to `moxcms` as a [`super::CmsProvider`].
++use std::sync::Arc;
++
++use crate::{
++    metadata::{
++        cicp::ColorComponentForCicp, Cicp, CicpColorPrimaries, CicpMatrixCoefficients,
++        CicpTransferCharacteristics, CicpTransform, CicpVideoFullRangeFlag,
++    },
++    traits::private::LayoutWithColor,
++};
++
++pub(crate) struct Moxcms;
++
++impl super::CmsProvider for Moxcms {
++    fn transform(&self, from: Cicp, into: Cicp) -> Option<CicpTransform> {
++        if !from.qualify_stability() || !into.qualify_stability() {
++            // To avoid regressions, we do not support all kinds of transforms from the start.
++            // Instead, a selected list will be gradually enlarged as more in-depth tests are done
++            // and the selected implementation library is checked for suitability in use.
++            return None;
++        }
++
++        // Unused, but introduces symmetry to the supported color space transforms. That said we
++        // calculate the derived luminance coefficients for all color that have a matching moxcms
++        // profile so this really should not block anything.
++        let _input_coefs = from.into_rgb().derived_luminance()?;
++        let output_coefs = into.into_rgb().derived_luminance()?;
++
++        let mox_from = from.to_moxcms_compute_profile()?;
++        let mox_into = into.to_moxcms_compute_profile()?;
++
++        let opt = moxcms::TransformOptions::default();
++
++        let f32_fallback = {
++            let try_f32 = CicpTransform::LAYOUTS.map(|(from_layout, into_layout)| {
++                let (from, from_layout) = mox_from.map_layout(from_layout);
++                let (into, into_layout) = mox_into.map_layout(into_layout);
++
++                from.create_transform_f32(from_layout, into, into_layout, opt)
++                    .map(Arc::<dyn moxcms::TransformExecutor<f32> + Send + Sync>::from)
++                    .ok()
++            });
++
++            if try_f32.iter().any(Option::is_none) {
++                return None;
++            }
++
++            try_f32.map(Option::unwrap)
++        };
++
++        Some(CicpTransform {
++            from,
++            into,
++            u8: Self::build_transforms(
++                CicpTransform::LAYOUTS.map(|(from_layout, into_layout)| {
++                    let (from, from_layout) = mox_from.map_layout(from_layout);
++                    let (into, into_layout) = mox_into.map_layout(into_layout);
++
++                    from.create_transform_8bit(from_layout, into, into_layout, opt)
++                        .map(Arc::<dyn moxcms::TransformExecutor<_> + Send + Sync>::from)
++                        .ok()
++                }),
++                f32_fallback.clone(),
++                output_coefs,
++            )?,
++            u16: Self::build_transforms(
++                CicpTransform::LAYOUTS.map(|(from_layout, into_layout)| {
++                    let (from, from_layout) = mox_from.map_layout(from_layout);
++                    let (into, into_layout) = mox_into.map_layout(into_layout);
++
++                    from.create_transform_16bit(from_layout, into, into_layout, opt)
++                        .map(Arc::<dyn moxcms::TransformExecutor<_> + Send + Sync>::from)
++                        .ok()
++                }),
++                f32_fallback.clone(),
++                output_coefs,
++            )?,
++            f32: Self::build_transforms(
++                f32_fallback.clone().map(Some),
++                f32_fallback.clone(),
++                output_coefs,
++            )?,
++            output_coefs,
++        })
++    }
++
++    fn parse_icc(&self, icc: &[u8]) -> Option<Cicp> {
++        let profile = moxcms::ColorProfile::new_from_slice(icc).ok()?;
++        let cicp = profile.cicp?;
++
++        use moxcms::CicpColorPrimaries as Mcp;
++        use moxcms::MatrixCoefficients as Mmc;
++        use moxcms::TransferCharacteristics as Mtc;
++
++        Some(Cicp {
++            primaries: match cicp.color_primaries {
++                Mcp::Bt709 => CicpColorPrimaries::SRgb,
++                Mcp::Unspecified | Mcp::Reserved => CicpColorPrimaries::Unspecified,
++                Mcp::Bt470M => CicpColorPrimaries::RgbM,
++                Mcp::Bt470Bg => CicpColorPrimaries::RgbB,
++                Mcp::Bt601 => CicpColorPrimaries::Bt601,
++                Mcp::Smpte240 => CicpColorPrimaries::Rgb240m,
++                Mcp::GenericFilm => CicpColorPrimaries::GenericFilm,
++                Mcp::Bt2020 => CicpColorPrimaries::Rgb2020,
++                Mcp::Xyz => CicpColorPrimaries::Xyz,
++                Mcp::Smpte431 => CicpColorPrimaries::SmpteRp431,
++                Mcp::Smpte432 => CicpColorPrimaries::SmpteRp432,
++                Mcp::Ebu3213 => CicpColorPrimaries::Industry22,
++            },
++            transfer: match cicp.transfer_characteristics {
++                Mtc::Bt709 => CicpTransferCharacteristics::Bt709,
++                Mtc::Unspecified | Mtc::Reserved => CicpTransferCharacteristics::Unspecified,
++                Mtc::Bt470M => CicpTransferCharacteristics::Bt470M,
++                Mtc::Bt470Bg => CicpTransferCharacteristics::Bt470BG,
++                Mtc::Bt601 => CicpTransferCharacteristics::Bt601,
++                Mtc::Smpte240 => CicpTransferCharacteristics::Smpte240m,
++                Mtc::Linear => CicpTransferCharacteristics::Linear,
++                Mtc::Log100 => CicpTransferCharacteristics::Log100,
++                Mtc::Log100sqrt10 => CicpTransferCharacteristics::LogSqrt,
++                Mtc::Iec61966 => CicpTransferCharacteristics::Iec61966_2_4,
++                Mtc::Bt1361 => CicpTransferCharacteristics::Bt1361,
++                Mtc::Srgb => CicpTransferCharacteristics::SRgb,
++                Mtc::Bt202010bit => CicpTransferCharacteristics::Bt2020_10bit,
++                Mtc::Bt202012bit => CicpTransferCharacteristics::Bt2020_12bit,
++                Mtc::Smpte2084 => CicpTransferCharacteristics::Smpte2084,
++                Mtc::Smpte428 => CicpTransferCharacteristics::Smpte428,
++                Mtc::Hlg => CicpTransferCharacteristics::Bt2100Hlg,
++            },
++            matrix: match cicp.matrix_coefficients {
++                Mmc::Identity => CicpMatrixCoefficients::Identity,
++                Mmc::Unspecified | Mmc::Reserved => CicpMatrixCoefficients::Unspecified,
++                Mmc::Bt709 => CicpMatrixCoefficients::Bt709,
++                Mmc::Fcc => CicpMatrixCoefficients::UsFCC,
++                Mmc::Bt470Bg => CicpMatrixCoefficients::Bt470BG,
++                Mmc::Smpte170m => CicpMatrixCoefficients::Smpte170m,
++                Mmc::Smpte240m => CicpMatrixCoefficients::Smpte240m,
++                Mmc::YCgCo => CicpMatrixCoefficients::YCgCo,
++                Mmc::Bt2020Ncl => CicpMatrixCoefficients::Bt2020NonConstant,
++                Mmc::Bt2020Cl => CicpMatrixCoefficients::Bt2020Constant,
++                Mmc::Smpte2085 => CicpMatrixCoefficients::Smpte2085,
++                Mmc::ChromaticityDerivedNCL => {
++                    CicpMatrixCoefficients::ChromaticityDerivedNonConstant
++                }
++                Mmc::ChromaticityDerivedCL => CicpMatrixCoefficients::ChromaticityDerivedConstant,
++                Mmc::ICtCp => CicpMatrixCoefficients::Bt2100,
++            },
++            full_range: match cicp.full_range {
++                false => CicpVideoFullRangeFlag::NarrowRange,
++                true => CicpVideoFullRangeFlag::FullRange,
++            },
++        })
++    }
++}
++
++impl Moxcms {
++    fn build_transforms<P: ColorComponentForCicp + Default + 'static>(
++        trs: [Option<Arc<dyn moxcms::TransformExecutor<P> + Send + Sync>>; 4],
++        f32: [Arc<dyn moxcms::TransformExecutor<f32> + Send + Sync>; 4],
++        output_coef: [f32; 3],
++    ) -> Option<crate::metadata::cicp::RgbTransforms<P>> {
++        // We would use `[array]::try_map` here, but it is not stable yet.
++        if trs.iter().any(Option::is_none) {
++            return None;
++        }
++
++        let trs = trs.map(Option::unwrap);
++
++        // rgb-rgb transforms are done directly via moxcms.
++        let slices = trs.clone().map(|tr| {
++            Arc::new(move |input: &[P], output: &mut [P]| {
++                tr.transform(input, output).expect("transform failed")
++            }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>
++        });
++
++        const N: usize = 256;
++
++        // luma-rgb transforms expand the Luma to Rgb (and LumaAlpha to Rgba)
++        let luma_rgb = {
++            let [tr33, tr34, tr43, tr44] = f32.clone();
++
++            [
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    let mut ibuffer = [0.0f32; 3 * N];
++                    let mut obuffer = [0.0f32; 3 * N];
++
++                    for (luma, output) in input.chunks(N).zip(output.chunks_mut(3 * N)) {
++                        let n = luma.len();
++                        let ibuffer = &mut ibuffer[..3 * n];
++                        let obuffer = &mut obuffer[..3 * n];
++                        CicpTransform::expand_luma_rgb(luma, ibuffer);
++                        tr33.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgb(obuffer, output);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    let mut ibuffer = [0.0f32; 3 * N];
++                    let mut obuffer = [0.0f32; 4 * N];
++
++                    for (luma, output) in input.chunks(N).zip(output.chunks_mut(4 * N)) {
++                        let n = luma.len();
++                        let ibuffer = &mut ibuffer[..3 * n];
++                        let obuffer = &mut obuffer[..4 * n];
++                        CicpTransform::expand_luma_rgb(luma, ibuffer);
++                        tr34.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgba(obuffer, output);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    let mut ibuffer = [0.0f32; 4 * N];
++                    let mut obuffer = [0.0f32; 3 * N];
++
++                    for (luma, output) in input.chunks(2 * N).zip(output.chunks_mut(3 * N)) {
++                        let n = luma.len() / 2;
++                        let ibuffer = &mut ibuffer[..4 * n];
++                        let obuffer = &mut obuffer[..3 * n];
++                        CicpTransform::expand_luma_rgba(luma, ibuffer);
++                        tr43.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgb(obuffer, output);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    let mut ibuffer = [0.0f32; 4 * N];
++                    let mut obuffer = [0.0f32; 4 * N];
++
++                    for (luma, output) in input.chunks(2 * N).zip(output.chunks_mut(4 * N)) {
++                        let n = luma.len() / 2;
++                        let ibuffer = &mut ibuffer[..4 * n];
++                        let obuffer = &mut obuffer[..4 * n];
++                        CicpTransform::expand_luma_rgba(luma, ibuffer);
++                        tr44.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgba(obuffer, output);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++            ]
++        };
++
++        // rgb-luma transforms contract Rgb to Luma (and Rgba to LumaAlpha)
++        let rgb_luma = {
++            let [tr33, tr34, tr43, tr44] = f32.clone();
++
++            [
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    debug_assert_eq!(input.len() / 3, output.len());
++
++                    let mut ibuffer = [0.0f32; 3 * N];
++                    let mut obuffer = [0.0f32; 3 * N];
++
++                    for (rgb, output) in input.chunks(3 * N).zip(output.chunks_mut(N)) {
++                        let n = output.len();
++                        let ibuffer = &mut ibuffer[..3 * n];
++                        let obuffer = &mut obuffer[..3 * n];
++                        CicpTransform::expand_rgb(rgb, ibuffer);
++                        tr33.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgb_luma(obuffer, output, output_coef);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    debug_assert_eq!(input.len() / 3, output.len() / 2);
++
++                    let mut ibuffer = [0.0f32; 3 * N];
++                    let mut obuffer = [0.0f32; 4 * N];
++
++                    for (rgb, output) in input.chunks(4 * N).zip(output.chunks_mut(2 * N)) {
++                        let n = output.len() / 2;
++                        let ibuffer = &mut ibuffer[..3 * n];
++                        let obuffer = &mut obuffer[..4 * n];
++                        CicpTransform::expand_rgb(rgb, ibuffer);
++                        tr34.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgba_luma(obuffer, output, output_coef);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    debug_assert_eq!(input.len() / 4, output.len());
++
++                    let mut ibuffer = [0.0f32; 4 * N];
++                    let mut obuffer = [0.0f32; 3 * N];
++
++                    for (rgba, output) in input.chunks(4 * N).zip(output.chunks_mut(N)) {
++                        let n = output.len();
++                        let ibuffer = &mut ibuffer[..4 * n];
++                        let obuffer = &mut obuffer[..3 * n];
++                        CicpTransform::expand_rgba(rgba, ibuffer);
++                        tr43.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgb_luma(obuffer, output, output_coef);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    debug_assert_eq!(input.len() / 4, output.len() / 2);
++
++                    let mut ibuffer = [0.0f32; 4 * N];
++                    let mut obuffer = [0.0f32; 4 * N];
++
++                    for (rgba, output) in input.chunks(4 * N).zip(output.chunks_mut(2 * N)) {
++                        let n = output.len() / 2;
++                        let ibuffer = &mut ibuffer[..4 * n];
++                        let obuffer = &mut obuffer[..4 * n];
++                        CicpTransform::expand_rgba(rgba, ibuffer);
++                        tr44.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgba_luma(obuffer, output, output_coef);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++            ]
++        };
++
++        // luma-luma both expand and contract
++        let luma_luma = {
++            let [tr33, tr34, tr43, tr44] = f32.clone();
++
++            [
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    debug_assert_eq!(input.len(), output.len());
++                    let mut ibuffer = [0.0f32; 3 * N];
++                    let mut obuffer = [0.0f32; 3 * N];
++
++                    for (luma, output) in input.chunks(N).zip(output.chunks_mut(N)) {
++                        let n = luma.len();
++                        let ibuffer = &mut ibuffer[..3 * n];
++                        let obuffer = &mut obuffer[..3 * n];
++                        CicpTransform::expand_luma_rgb(luma, ibuffer);
++                        tr33.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgb_luma(obuffer, output, output_coef);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    debug_assert_eq!(input.len(), output.len() / 2);
++                    let mut ibuffer = [0.0f32; 3 * N];
++                    let mut obuffer = [0.0f32; 4 * N];
++
++                    for (luma, output) in input.chunks(N).zip(output.chunks_mut(2 * N)) {
++                        let n = luma.len();
++                        let ibuffer = &mut ibuffer[..3 * n];
++                        let obuffer = &mut obuffer[..4 * n];
++                        CicpTransform::expand_luma_rgb(luma, ibuffer);
++                        tr34.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgba_luma(obuffer, output, output_coef);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    debug_assert_eq!(input.len() / 2, output.len());
++                    let mut ibuffer = [0.0f32; 4 * N];
++                    let mut obuffer = [0.0f32; 3 * N];
++
++                    for (luma, output) in input.chunks(2 * N).zip(output.chunks_mut(N)) {
++                        let n = luma.len() / 2;
++                        let ibuffer = &mut ibuffer[..4 * n];
++                        let obuffer = &mut obuffer[..3 * n];
++                        CicpTransform::expand_luma_rgba(luma, ibuffer);
++                        tr43.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgb_luma(obuffer, output, output_coef);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++                Arc::new(move |input: &[P], output: &mut [P]| {
++                    debug_assert_eq!(input.len() / 2, output.len() / 2);
++                    let mut ibuffer = [0.0f32; 4 * N];
++                    let mut obuffer = [0.0f32; 4 * N];
++
++                    for (luma, output) in input.chunks(2 * N).zip(output.chunks_mut(2 * N)) {
++                        let n = luma.len() / 2;
++                        let ibuffer = &mut ibuffer[..4 * n];
++                        let obuffer = &mut obuffer[..4 * n];
++                        CicpTransform::expand_luma_rgba(luma, ibuffer);
++                        tr44.transform(ibuffer, obuffer).expect("transform failed");
++                        CicpTransform::clamp_rgba_luma(obuffer, output, output_coef);
++                    }
++                }) as Arc<dyn Fn(&[P], &mut [P]) + Send + Sync>,
++            ]
++        };
++
++        Some(crate::metadata::cicp::RgbTransforms {
++            slices,
++            luma_rgb,
++            rgb_luma,
++            luma_luma,
++        })
++    }
++}
++
++/// An RGB profile with its related (same tone-mapping) gray profile.
++///
++/// This is the whole input information which we must be able to pass to the CMS in a support
++/// transform, to handle all possible combinations of `ColorType` pixels that can be thrown at us.
++/// For instance, in a previous iteration we had a separate gray profile here (but now handle that
++/// internally by expansion to RGB through an YCbCr). Future iterations may add additional structs
++/// to be computed for validating `CicpTransform::new`.
++struct ColorProfile {
++    rgb: moxcms::ColorProfile,
++}
++
++impl ColorProfile {
++    fn map_layout(&self, layout: LayoutWithColor) -> (&moxcms::ColorProfile, moxcms::Layout) {
++        match layout {
++            LayoutWithColor::Rgb => (&self.rgb, moxcms::Layout::Rgb),
++            LayoutWithColor::Rgba => (&self.rgb, moxcms::Layout::Rgba),
++            // See comment in `to_moxcms_profile`.
++            LayoutWithColor::Luma | LayoutWithColor::LumaAlpha => unreachable!(),
++        }
++    }
++}
++
++impl Cicp {
++    /// Get an compute representation of an ICC profile for RGB.
++    ///
++    /// Note you should *not* be using this profile for export in a file, as discussed below.
++    ///
++    /// This is straightforward for Rgb and RgbA representations.
++    ///
++    /// Our luma models a Y component of a YCbCr color space. It turns out that ICC V4 does
++    /// not support pure Luma in any other whitepoint apart from D50 (the native profile
++    /// connection space). The use of a grayTRC does *not* take the chromatic adaptation
++    /// matrix into account. Of course we can encode the adaptation into the TRC as a
++    /// coefficient, the Y component of the product of the whitepoint adaptation matrix
++    /// inverse and the pcs's whitepoint XYZ, but that is only correct for gray -> gray
++    /// conversion (and that coefficient should generally be `1`).
++    ///
++    /// Hence we use a YCbCr. The data->pcs path could be modelled by ("M" curves, matrix, "B"
++    /// curves) where B curves or M curves are all the identity, depending on whether constant or
++    /// non-constant luma is in use. This is a subset of the capabilities that a lutAToBType
++    /// allows. Unfortunately, this is not implemented in moxcms yet and for efficiency we would
++    /// like to have a masked `create_transform_*` in which the CbCr channels are discarded /
++    /// assumed 0 instead of them being in memory. Due to this special case and for supporting
++    /// conversions between sample types, we implement said promotion as part of conversion to
++    /// Rgba32F in this crate.
++    ///
++    /// For export to file, it would arguably correct to use a carefully crafted gray profile which
++    /// we may implement in another function. That is, we could setup a tone reproduction curve
++    /// which maps each sample value (which ICC regards as D50) into XYZ D50 in such a way that it
++    /// _appears_ with the correct D50 luminance that we would get if we had used the conversion
++    /// unders its true input whitepoint. The resulting color has a slightly wrong chroma as it is
++    /// linearly dependent on D50 instead, but it's brightness would be correctly presented. At
++    /// least for perceptual intent this might be alright.
++    fn to_moxcms_compute_profile(self) -> Option<ColorProfile> {
++        let mut rgb = moxcms::ColorProfile::new_srgb();
++
++        rgb.update_rgb_colorimetry_from_cicp(moxcms::CicpProfile {
++            color_primaries: self.primaries.to_moxcms(),
++            transfer_characteristics: self.transfer.to_moxcms(),
++            matrix_coefficients: self.matrix.to_moxcms()?,
++            full_range: match self.full_range {
++                CicpVideoFullRangeFlag::NarrowRange => false,
++                CicpVideoFullRangeFlag::FullRange => true,
++            },
++        });
++
++        Some(ColorProfile { rgb })
++    }
++}
++
++impl CicpColorPrimaries {
++    fn to_moxcms(self) -> moxcms::CicpColorPrimaries {
++        use moxcms::CicpColorPrimaries as M;
++
++        match self {
++            CicpColorPrimaries::SRgb => M::Bt709,
++            CicpColorPrimaries::Unspecified => M::Unspecified,
++            CicpColorPrimaries::RgbM => M::Bt470M,
++            CicpColorPrimaries::RgbB => M::Bt470Bg,
++            CicpColorPrimaries::Bt601 => M::Bt601,
++            CicpColorPrimaries::Rgb240m => M::Smpte240,
++            CicpColorPrimaries::GenericFilm => M::GenericFilm,
++            CicpColorPrimaries::Rgb2020 => M::Bt2020,
++            CicpColorPrimaries::Xyz => M::Xyz,
++            CicpColorPrimaries::SmpteRp431 => M::Smpte431,
++            CicpColorPrimaries::SmpteRp432 => M::Smpte432,
++            CicpColorPrimaries::Industry22 => M::Ebu3213,
++        }
++    }
++}
++
++impl CicpTransferCharacteristics {
++    fn to_moxcms(self) -> moxcms::TransferCharacteristics {
++        use moxcms::TransferCharacteristics as T;
++
++        match self {
++            CicpTransferCharacteristics::Bt709 => T::Bt709,
++            CicpTransferCharacteristics::Unspecified => T::Unspecified,
++            CicpTransferCharacteristics::Bt470M => T::Bt470M,
++            CicpTransferCharacteristics::Bt470BG => T::Bt470Bg,
++            CicpTransferCharacteristics::Bt601 => T::Bt601,
++            CicpTransferCharacteristics::Smpte240m => T::Smpte240,
++            CicpTransferCharacteristics::Linear => T::Linear,
++            CicpTransferCharacteristics::Log100 => T::Log100,
++            CicpTransferCharacteristics::LogSqrt => T::Log100sqrt10,
++            CicpTransferCharacteristics::Iec61966_2_4 => T::Iec61966,
++            CicpTransferCharacteristics::Bt1361 => T::Bt1361,
++            CicpTransferCharacteristics::SRgb => T::Srgb,
++            CicpTransferCharacteristics::Bt2020_10bit => T::Bt202010bit,
++            CicpTransferCharacteristics::Bt2020_12bit => T::Bt202012bit,
++            CicpTransferCharacteristics::Smpte2084 => T::Smpte2084,
++            CicpTransferCharacteristics::Smpte428 => T::Smpte428,
++            CicpTransferCharacteristics::Bt2100Hlg => T::Hlg,
++        }
++    }
++}
++
++impl CicpMatrixCoefficients {
++    fn to_moxcms(self) -> Option<moxcms::MatrixCoefficients> {
++        use moxcms::MatrixCoefficients as M;
++
++        Some(match self {
++            CicpMatrixCoefficients::Identity => M::Identity,
++            CicpMatrixCoefficients::Unspecified => M::Unspecified,
++            CicpMatrixCoefficients::Bt709 => M::Bt709,
++            CicpMatrixCoefficients::UsFCC => M::Fcc,
++            CicpMatrixCoefficients::Bt470BG => M::Bt470Bg,
++            CicpMatrixCoefficients::Smpte170m => M::Smpte170m,
++            CicpMatrixCoefficients::Smpte240m => M::Smpte240m,
++            CicpMatrixCoefficients::YCgCo => M::YCgCo,
++            CicpMatrixCoefficients::Bt2020NonConstant => M::Bt2020Ncl,
++            CicpMatrixCoefficients::Bt2020Constant => M::Bt2020Cl,
++            CicpMatrixCoefficients::Smpte2085 => M::Smpte2085,
++            CicpMatrixCoefficients::ChromaticityDerivedNonConstant => M::ChromaticityDerivedNCL,
++            CicpMatrixCoefficients::ChromaticityDerivedConstant => M::ChromaticityDerivedCL,
++            CicpMatrixCoefficients::Bt2100 => M::ICtCp,
++            CicpMatrixCoefficients::IptPqC2
++            | CicpMatrixCoefficients::YCgCoRe
++            | CicpMatrixCoefficients::YCgCoRo => return None,
++        })
++    }
++}
+diff --git a/tests/limits.rs b/tests/limits.rs
+index f858a34ca4..12b1a377de 100644
+--- a/tests/limits.rs
++++ b/tests/limits.rs
+@@ -15,9 +15,7 @@
+ 
+ use std::io::Cursor;
+ 
+-use image::{
+-    load_from_memory_with_format, ImageDecoder, ImageFormat, ImageReader, Limits, RgbImage,
+-};
++use image::{load_from_memory_with_format, ImageDecoder, ImageFile, ImageFormat, Limits, RgbImage};
+ 
+ const WIDTH: u32 = 256;
+ const HEIGHT: u32 = 256;
+@@ -60,7 +58,7 @@ fn load_through_reader(
+     format: ImageFormat,
+     limits: Limits,
+ ) -> Result<image::DynamicImage, image::ImageError> {
+-    let mut reader = ImageReader::new(Cursor::new(input));
++    let mut reader = ImageFile::new(Cursor::new(input));
+     reader.set_format(format);
+     reader.limits(limits);
+     reader.decode()
+@@ -111,16 +109,9 @@ fn png() {
+     assert!(load_through_reader(&image, ImageFormat::Png, allocation_limits()).is_err());
+ 
+     // PngDecoder
+-    let mut decoder = PngDecoder::new(Cursor::new(&image)).unwrap();
+-    assert!(decoder.set_limits(width_height_limits()).is_err());
+-    // No tests for allocation limits because the caller is responsible for allocating the buffer in this case.
+-    // Unlike many others, the `png` crate does natively support memory limits for auxiliary buffers,
+-    // but they are not passed down from `set_limits` - only from the `with_limits` constructor.
+-    // The proper fix is known to require an API break: https://github.com/image-rs/image/issues/2084
+-
+-    // Custom constructor on PngDecoder
+-    assert!(PngDecoder::with_limits(Cursor::new(&image), width_height_limits()).is_err());
+-    // No tests for allocation limits because the caller is responsible for allocating the buffer in this case.
++    let mut decoder = PngDecoder::new(Cursor::new(&image));
++    decoder.set_limits(width_height_limits()).unwrap();
++    assert!(decoder.next_layout().is_err());
+ }
+ 
+ #[test]
+diff --git a/tests/metadata.rs b/tests/metadata.rs
+index 5bcaed5bba..7a20e2450b 100644
+--- a/tests/metadata.rs
++++ b/tests/metadata.rs
+@@ -25,7 +25,8 @@ fn test_read_xmp_png() -> Result<(), image::ImageError> {
+     let img_path = PathBuf::from_str(XMP_PNG_PATH).unwrap();
+ 
+     let data = fs::read(img_path)?;
+-    let mut png_decoder = PngDecoder::new(std::io::Cursor::new(data))?;
++    let mut png_decoder = PngDecoder::new(std::io::Cursor::new(data));
++    png_decoder.next_layout()?;
+     let metadata = png_decoder.xmp_metadata()?;
+     assert!(metadata.is_some());
+     assert_eq!(EXPECTED_PNG_METADATA.as_bytes(), metadata.unwrap());
+@@ -109,7 +110,8 @@ fn test_read_iptc_png() -> Result<(), image::ImageError> {
+     let img_path = PathBuf::from_str(IPTC_PNG_PATH).unwrap();
+ 
+     let data = fs::read(img_path)?;
+-    let mut png_decoder = PngDecoder::new(std::io::Cursor::new(data))?;
++    let mut png_decoder = PngDecoder::new(std::io::Cursor::new(data));
++    png_decoder.next_layout()?;
+     let metadata = png_decoder.iptc_metadata()?;
+     assert!(metadata.is_some());
+     assert_eq!(EXPECTED_METADATA, metadata.unwrap());
+diff --git a/tests/reference_images.rs b/tests/reference_images.rs
+index 17a7bed922..a7c5596af7 100644
+--- a/tests/reference_images.rs
++++ b/tests/reference_images.rs
+@@ -4,8 +4,9 @@ use std::io;
+ use std::path::PathBuf;
+ 
+ use crc32fast::Hasher as Crc32;
+-use image::DynamicImage;
+-use image::ImageReader;
++#[cfg(feature = "png")]
++use image::ImageDecoder as _;
++use image::{DynamicImage, ImageFile};
+ 
+ const BASE_PATH: [&str; 2] = [".", "tests"];
+ const IMAGE_DIR: &str = "images";
+@@ -186,7 +187,7 @@ fn check_references() {
+ 
+         match case.kind {
+             ReferenceTestKind::AnimatedFrame { frame: frame_num } => {
+-                let format = ImageReader::open(&img_path)
++                let format = ImageFile::open(&img_path)
+                     .unwrap()
+                     .with_guessed_format()
+                     .unwrap()
+@@ -225,8 +226,10 @@ fn check_references() {
+                     // Interpret the input file as an animation file
+                     use image::AnimationDecoder;
+                     let stream = io::BufReader::new(fs::File::open(&img_path).unwrap());
+-                    let decoder = match image::codecs::png::PngDecoder::new(stream) {
+-                        Ok(decoder) => decoder.apng().unwrap(),
++
++                    let mut decoder = image::codecs::png::PngDecoder::new(stream);
++                    let decoder = match decoder.next_layout() {
++                        Ok(_layout) => decoder.apng().unwrap(),
+                         Err(image::ImageError::Unsupported(_)) => return,
+                         Err(err) => {
+                             panic!("decoding of {img_path:?} failed with: {err}")

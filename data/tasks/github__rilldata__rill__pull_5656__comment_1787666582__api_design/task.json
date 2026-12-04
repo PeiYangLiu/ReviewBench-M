@@ -1,0 +1,14 @@
+{
+  "id": "github__rilldata__rill__pull_5656__comment_1787666582__api_design",
+  "repo": "rilldata/rill",
+  "start_sha": "b517dea1988f67cd7caeb2cf7d2a19bf34f5b12a",
+  "locality": {
+    "diff_hunk": "@@ -248,3 +292,20 @@ func findLineNumber(text string, pos int) int {\n \n \treturn lineNumber\n }\n+\n+func fileHash(paths []string) (string, error) {\n+\thasher := md5.New()\n+\tfor _, path := range paths {\n+\t\tfile, err := os.Open(path)\n+\t\tif err != nil {\n+\t\t\treturn \"\", err\n+\t\t}",
+    "line": 302,
+    "path": "runtime/compilers/rillv1/parse_model.go",
+    "start_line": 299
+  },
+  "category": "api_design",
+  "task_instruction": "This again becomes the only place with a hard dependency on a real local file system in the `rillv1` package – any chance we could put this under an interface? I realize using `RepoStore.Get` won't do, but perhaps this could be solved by adding a buffered `GetReader(ctx, path) (io.Reader, error)` function to `RepoStore`?",
+  "inferred_language": "Go"
+}

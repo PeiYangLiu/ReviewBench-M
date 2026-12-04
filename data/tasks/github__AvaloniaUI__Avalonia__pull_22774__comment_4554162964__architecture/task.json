@@ -1,0 +1,14 @@
+{
+  "id": "github__AvaloniaUI__Avalonia__pull_22774__comment_4554162964__architecture",
+  "repo": "AvaloniaUI/Avalonia",
+  "start_sha": "d172ab378970a5ec70c948ed34665f9cf50a7457",
+  "locality": {
+    "diff_hunk": "@@ -40,6 +42,15 @@ public abstract class TextCollapsingProperties\n         /// <see cref=\"CreateCollapsedRuns\"/> when an implementation only\n         /// needs the standard \"logical prefix + symbol\" shape.\n         /// </para>\n+        /// <para>\n+        /// The collapsed line owns every run in the returned array and disposes them with\n+        /// itself, while the source line keeps owning its own runs. Never return a run taken\n+        /// from <paramref name=\"textLine\"/> directly, because both lines would then release it.\n+        /// Custom implementations must build their result with <see cref=\"CreateCollapsedRuns\"/>,",
+    "line": 49,
+    "path": "src/Avalonia.Base/Media/TextFormatting/TextCollapsingProperties.cs",
+    "start_line": 49
+  },
+  "category": "api_design",
+  "task_instruction": "But custom implementations can't build their results with `CreateCollapsedRuns` because that method only appends the symbol to the end.\n\nAs far as I can tell, custom algorithms that don't use a trailing symbol (leading, middle, etc.) aren't possible anymore?\n\nPlus, that breaking change in behavior means previously working code now displays nothing instead.",
+  "inferred_language": "C#"
+}

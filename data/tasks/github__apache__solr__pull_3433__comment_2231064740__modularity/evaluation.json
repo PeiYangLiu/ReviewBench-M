@@ -1,0 +1,18 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "*.java"
+  ],
+  "test_files": [
+    "solr/modules/ltr/src/test",
+    "solr/modules/ltr/src/test-files",
+    "solr/test-framework/src/java/org/apache/solr/SolrTestCase.java",
+    "solr/test-framework/src/java/org/apache/solr/SolrTestCaseJ4.java"
+  ],
+  "test_command": "bash /opt/oracle/run-restored.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Original task toolchains/dependencies restored into this self-contained image; original complete oracle inputs are grader-only.",
+  "apply_oracle_repairs": true
+}

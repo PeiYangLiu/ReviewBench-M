@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>preview</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Stubs.cs" />
+    <Compile Include="../repo/src-v2/Judge/NTS.Judge/Adapters/Behinds/StartlistBehind.cs"
+             Link="Production/StartlistBehind.cs" />
+    <Compile Include="../repo/src-v2/NTS.Domain.Core/Objects/Startlist.cs"
+             Link="Production/Startlist.cs" />
+    <Compile Include="../repo/src-v2/NTS.Domain.Core/Objects/Start.cs"
+             Link="Production/Start.cs" />
+  </ItemGroup>
+</Project>

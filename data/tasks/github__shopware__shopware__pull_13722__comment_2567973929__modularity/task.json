@@ -1,0 +1,13 @@
+{
+  "id": "github__shopware__shopware__pull_13722__comment_2567973929__modularity",
+  "repo": "shopware/shopware",
+  "start_sha": "b4e6f4035f99d54c668e00eea772d5d51938bd4c",
+  "locality": {
+    "line": 118,
+    "path": "src/Core/Content/MailTemplate/Api/MailActionController.php",
+    "start_line": 101
+  },
+  "category": "modularity",
+  "task_instruction": "We should consider moving this logic into it's own service or maybe into an existing service where it fits (e.g. `mailService`?). Then it's easier to test just that service or reuse the logic elsewhere, without involving the http stuff of a controller. Same applies for the other even bigger method below",
+  "inferred_language": "PHP"
+}

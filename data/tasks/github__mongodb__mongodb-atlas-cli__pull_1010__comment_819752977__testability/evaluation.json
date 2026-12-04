@@ -1,0 +1,22 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "internal/cli/root/mongocli/*.go",
+    "internal/cli/root/mongocli/**/*.go"
+  ],
+  "test_files": [
+    "sessionoracle/session_oracle_test.go"
+  ],
+  "allow_test_callsite_sync_files": [
+    "internal/latestrelease/checker_test.go",
+    "internal/latestrelease/finder_test.go",
+    "internal/cli/root/mongocli/builder_test.go",
+    "internal/cli/root/atlas/builder_test.go"
+  ],
+  "test_command": "sh /opt/oracle/test.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Go 1.22.2; /workspace exact start_sha; grader copies oracle/ to /opt/oracle, never solver. Run original session oracle via sh /opt/oracle/test.sh with --network=none. Dependencies prefetched during build; GOTOOLCHAIN=local. {\"dependencies\": \"The repository-pinned Go module graph is used; a non-terminal in-memory writer deterministically disables network update checks.\", \"toolchain\": \"System Go 1.22.2\"}",
+  "apply_oracle_repairs": true
+}

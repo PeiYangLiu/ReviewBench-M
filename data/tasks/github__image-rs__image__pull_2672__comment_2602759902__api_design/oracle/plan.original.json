@@ -1,0 +1,18 @@
+{
+  "environment_file_replacements": [
+    {
+      "path": "Cargo.lock",
+      "source": "session/049/Cargo.start.lock",
+      "start_source": "session/049/Cargo.start.lock",
+      "allow_missing": true,
+      "reason": "Pin the resolved exact-start and source-only-golden dependency graphs."
+    }
+  ],
+  "session_files": [
+    {
+      "path": "tests/oracle_pnm.rs",
+      "source": "session/049/oracle_pnm.rs",
+      "purpose": "Decode a real one-pixel PNM through the public reader and verify its observable dimensions and pixel value."
+    }
+  ]
+}

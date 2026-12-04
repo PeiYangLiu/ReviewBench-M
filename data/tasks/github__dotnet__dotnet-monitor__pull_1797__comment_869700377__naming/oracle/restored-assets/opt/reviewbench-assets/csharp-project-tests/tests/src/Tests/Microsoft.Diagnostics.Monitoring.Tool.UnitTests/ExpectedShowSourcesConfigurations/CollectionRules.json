@@ -1,0 +1,83 @@
+{
+  "Rule1": {
+    "Actions": [
+      {
+        "Type": "CollectGCDump" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+      },
+      {
+        "Settings": {
+          "Egress": "monitorBlob" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+        },
+        "Type": "CollectDump" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+      }
+    ],
+    "Filters": [
+      {
+        "Key": "ProcessName" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
+        "Value": "FirstWebApp" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+      }
+    ],
+    "Limits": {
+      "ActionCount": "3" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
+      "ActionCountSlidingWindowDuration": "1:00:00" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
+      "RuleDuration": "00:00:05" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+    },
+    "Trigger": {
+      "Type": "AspNetRequestCount" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+    }
+  },
+  "Rule2": {
+    "Actions": [
+      {
+        "Settings": {
+          "Type": "Mini" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+        },
+        "Type": "CollectDump" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+      }
+    ],
+    "Filters": [
+      {
+        "Key": "ProcessName" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
+        "Value": "FirstWebApp" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+      }
+    ],
+    "Trigger": {
+      "Settings": {
+        "StatusCodes": [ "400-409" /*JsonConfigurationProvider for 'settings.json' (Optional)*/ ]
+      },
+      "Type": "AspNetResponseStatus" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+    }
+  },
+  "Rule3": {
+    "Actions": [
+      {
+        "Settings": {
+          "Duration": "00:01:00" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
+          "Profile": "Cpu" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+        },
+        "Type": "CollectTrace" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+      }
+    ],
+    "Limits": {
+      "ActionCountSlidingWindowDuration": "5:00:00" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+    },
+    "Trigger": {
+      "Settings": {
+        "RequestCount": "123" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
+        "SlidingWindowDuration": "00:00:02" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+      },
+      "Type": "AspNetRequestDuration" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+    }
+  },
+  "Rule4": {
+    "Actions": [
+      "ActionCustomShortcut1" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
+      "ActionCustomShortcut2" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+    ],
+    "Filters": [
+      "FilterCustomShortcut" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+    ],
+    "Limits": "LimitCustomShortcut" /*JsonConfigurationProvider for 'settings.json' (Optional)*/,
+    "Trigger": "TriggerCustomShortcut" /*JsonConfigurationProvider for 'settings.json' (Optional)*/
+  }
+}

@@ -1,0 +1,1563 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 2c438029a2..b0c24fdb2e 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -92,7 +92,7 @@ jobs:
+         run: cargo hack check --workspace --each-feature --all-targets
+ 
+   tests_ubuntu:
+-    name: Run nextests on Ubuntu
++    name: Run tests Ubuntu
+     runs-on: ubuntu-latest
+     steps:
+       - name: Checkout sources
+diff --git a/benches/helpers.rs b/benches/helpers.rs
+index 1cf4321004..af5d39e65d 100644
+--- a/benches/helpers.rs
++++ b/benches/helpers.rs
+@@ -141,13 +141,10 @@ pub async fn ws_server(handle: tokio::runtime::Handle) -> (String, jsonrpsee::ws
+ 	let mut module = gen_rpc_module();
+ 
+ 	module
+-		.register_subscription(SUB_METHOD_NAME, SUB_METHOD_NAME, UNSUB_METHOD_NAME, |_params, pending, _ctx| {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		.register_subscription(SUB_METHOD_NAME, SUB_METHOD_NAME, UNSUB_METHOD_NAME, |_params, mut sink, _ctx| {
+ 			let x = "Hello";
+ 			tokio::spawn(async move { sink.send(&x) });
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+diff --git a/core/src/server/helpers.rs b/core/src/server/helpers.rs
+index 09ded6799f..bf1dcf5fcb 100644
+--- a/core/src/server/helpers.rs
++++ b/core/src/server/helpers.rs
+@@ -156,9 +156,10 @@ impl MethodSink {
+ 
+ 		if let Err(err) = self.send_raw(json) {
+ 			tracing::warn!("Error sending response {:?}", err);
++			false
++		} else {
++			true
+ 		}
+-
+-		false
+ 	}
+ 
+ 	/// Helper for sending the general purpose `Error` as a JSON-RPC errors to the client
+diff --git a/core/src/server/rpc_module.rs b/core/src/server/rpc_module.rs
+index b387615b59..02a790d1ae 100644
+--- a/core/src/server/rpc_module.rs
++++ b/core/src/server/rpc_module.rs
+@@ -39,11 +39,11 @@ use futures_channel::mpsc;
+ use futures_util::future::Either;
+ use futures_util::pin_mut;
+ use futures_util::{future::BoxFuture, FutureExt, Stream, StreamExt, TryStream, TryStreamExt};
+-use jsonrpsee_types::error::{CallError, ErrorCode, ErrorObject, ErrorObjectOwned, SUBSCRIPTION_CLOSED_WITH_ERROR};
++use jsonrpsee_types::error::{CallError, ErrorCode, ErrorObject, ErrorObjectOwned, INTERNAL_ERROR_CODE, SUBSCRIPTION_CLOSED_WITH_ERROR};
+ use jsonrpsee_types::response::{SubscriptionError, SubscriptionPayloadError};
+ use jsonrpsee_types::{
+-	ErrorResponse, Id, Params, Request, Response, SubscriptionId as RpcSubscriptionId, SubscriptionPayload,
+-	SubscriptionResponse,
++	ErrorResponse, Id, Params, Request, Response, SubscriptionResult, SubscriptionEmptyError,
++	SubscriptionId as RpcSubscriptionId, SubscriptionPayload, SubscriptionResponse
+ };
+ use parking_lot::Mutex;
+ use rustc_hash::FxHashMap;
+@@ -87,7 +87,7 @@ pub struct ConnState<'a> {
+ 
+ /// Outcome of a successful terminated subscription.
+ #[derive(Debug)]
+-pub enum SubscriptionResult {
++pub enum InnerSubscriptionResult {
+ 	/// The subscription stream was executed successfully.
+ 	Success,
+ 	/// The subscription was aborted by the remote peer.
+@@ -382,8 +382,9 @@ impl Methods {
+ 	///     use futures_util::StreamExt;
+ 	///
+ 	///     let mut module = RpcModule::new(());
+-	///     module.register_subscription("hi", "hi", "goodbye", |_, pending, _| {
+-	///         pending.accept().unwrap().send(&"one answer").unwrap();
++	///     module.register_subscription("hi", "hi", "goodbye", |_, mut sink, _| {
++	///         sink.send(&"one answer").unwrap();
++	///         Ok(())
+ 	///     }).unwrap();
+ 	///     let (resp, mut stream) = module.raw_json_request(r#"{"jsonrpc":"2.0","method":"hi","id":0}"#).await.unwrap();
+ 	///     let resp = serde_json::from_str::<Response<u64>>(&resp).unwrap();
+@@ -443,8 +444,9 @@ impl Methods {
+ 	///     use jsonrpsee::{RpcModule, types::EmptyParams};
+ 	///
+ 	///     let mut module = RpcModule::new(());
+-	///     module.register_subscription("hi", "hi", "goodbye", |_, pending, _| {
+-	///         pending.accept().unwrap().send(&"one answer").unwrap();
++	///     module.register_subscription("hi", "hi", "goodbye", |_, mut sink, _| {
++	///         sink.send(&"one answer").unwrap();
++	///         Ok(())
+ 	///     }).unwrap();
+ 	///
+ 	///     let mut sub = module.subscribe("hi", EmptyParams::new()).await.unwrap();
+@@ -653,27 +655,22 @@ impl<Context: Send + Sync + 'static> RpcModule<Context> {
+ 	/// use jsonrpsee_core::Error;
+ 	///
+ 	/// let mut ctx = RpcModule::new(99_usize);
+-	/// ctx.register_subscription("sub", "notif_name", "unsub", |params, pending, ctx| {
++	/// ctx.register_subscription("sub", "notif_name", "unsub", |params, mut sink, ctx| {
+ 	///     let x = match params.one::<usize>() {
+ 	///         Ok(x) => x,
+ 	///         Err(e) => {
+ 	///             let err: Error = e.into();
+-	///             pending.reject(err);
+-	///             return;
++	///             sink.reject(err);
++	///             return Ok(());
+ 	///         }
+ 	///     };
+-	///
+-	///     let mut sink = match pending.accept() {
+-	///         Some(sink) => sink,
+-	///         _ => {
+-	///            return;
+-	///         }
+-	///     };
+-	///
++	///     // Sink is accepted on the first `send` call.
+ 	///     std::thread::spawn(move || {
+ 	///         let sum = x + (*ctx);
+ 	///         let _ = sink.send(&sum);
+ 	///     });
++	///
++	///     Ok(())
+ 	/// });
+ 	/// ```
+ 	pub fn register_subscription<F>(
+@@ -685,7 +682,7 @@ impl<Context: Send + Sync + 'static> RpcModule<Context> {
+ 	) -> Result<MethodResourcesBuilder, Error>
+ 	where
+ 		Context: Send + Sync + 'static,
+-		F: Fn(Params, PendingSubscription, Arc<Context>) + Send + Sync + 'static,
++		F: Fn(Params, SubscriptionSink, Arc<Context>) -> SubscriptionResult + Send + Sync + 'static,
+ 	{
+ 		if subscribe_method_name == unsubscribe_method_name {
+ 			return Err(Error::SubscriptionNameConflict(subscribe_method_name.into()));
+@@ -740,17 +737,20 @@ impl<Context: Send + Sync + 'static> RpcModule<Context> {
+ 				MethodCallback::new_subscription(Arc::new(move |id, params, method_sink, conn, claimed| {
+ 					let sub_id: RpcSubscriptionId = conn.id_provider.next_id();
+ 
+-					let sink = PendingSubscription(Some(InnerPendingSubscription {
+-						sink: method_sink.clone(),
++					let sink = SubscriptionSink {
++						inner: method_sink.clone(),
+ 						close_notify: Some(conn.close_notify),
+ 						method: notif_method_name,
+ 						subscribers: subscribers.clone(),
+ 						uniq_sub: SubscriptionKey { conn_id: conn.conn_id, sub_id },
+-						id: id.clone().into_owned(),
+-						claimed,
+-					}));
++						state: SubscriptionSinkState::new(id.clone().into_owned()),
++						_claimed: claimed,
++					};
+ 
+-					callback(params, sink, ctx.clone());
++					// The callback returns an empty `SubscriptionError` for improved API ergonomics.
++					if let Err(err) = callback(params, sink, ctx.clone()) {
++						tracing::warn!("subscribe call `{}` failed with err={:?}", subscribe_method_name, err);
++					}
+ 
+ 					true
+ 				})),
+@@ -775,69 +775,50 @@ impl<Context: Send + Sync + 'static> RpcModule<Context> {
+ 	}
+ }
+ 
+-/// Represent a pending subscription which waits to be accepted or rejected.
+-///
+-/// Note: you need to call either `PendingSubscription::accept` or `PendingSubscription::reject` otherwise
+-/// the subscription will be dropped with an `InvalidParams` error.
++/// The state of the [`SubscriptionSink`].
+ #[derive(Debug)]
+-struct InnerPendingSubscription {
+-	/// Sink.
+-	sink: MethodSink,
+-	/// Get notified when subscribers leave so we can exit
+-	close_notify: Option<SubscriptionPermit>,
+-	/// MethodCallback.
+-	method: &'static str,
+-	/// Unique subscription.
+-	uniq_sub: SubscriptionKey,
+-	/// Shared Mutex of subscriptions
+-	subscribers: Subscribers,
+-	/// Request ID.
+-	id: Id<'static>,
+-	/// Claimed resources.
+-	claimed: Option<ResourceGuard>,
++enum SubscriptionSinkState {
++	/// The subscription is pending and needs to be accepted or rejected
++	/// before utilizing the sink. This is the initial state of the sink.
++	///
++	/// This state contains the request ID of the subscription.
++	Pending(Option<Id<'static>>),
++	/// The subscription was accepted via the [`SubscriptionSink::accept`] call.
++	/// This state contains the future that returns when the unsubscribe method has been called.
++	Accepted(watch::Receiver<()>),
++	/// The subscription was rejected via the [`SubscriptionSink::reject`] call.
++	/// In this state, the subscription cannot be utilized.
++	Rejected,
+ }
+ 
+-/// Represent a pending subscription which waits until it's either accepted or rejected.
+-///
+-/// This type implements `Drop` for ease of use, e.g. when dropped in error short circuiting via `map_err()?`.
+-#[derive(Debug)]
+-pub struct PendingSubscription(Option<InnerPendingSubscription>);
++impl SubscriptionSinkState {
++	/// Initialize the sink's state from the subscription ID.
++	fn new(id: Id<'static>) -> Self {
++		SubscriptionSinkState::Pending(Some(id))
++	}
+ 
+-impl PendingSubscription {
+-	/// Reject the subscription call from [`ErrorObject`].
+-	pub fn reject(mut self, err: impl Into<ErrorObjectOwned>) -> bool {
+-		if let Some(inner) = self.0.take() {
+-			let InnerPendingSubscription { sink, id, .. } = inner;
+-			sink.send_error(id, err.into())
+-		} else {
+-			false
++	/// Takes the ID out of the `Pending` state.
++	fn id(&mut self) -> Result<Id<'static>, SubscriptionEmptyError> {
++		match self {
++			SubscriptionSinkState::Pending(id) => id.take().ok_or(SubscriptionEmptyError),
++			_ => Err(SubscriptionEmptyError),
+ 		}
+ 	}
+ 
+-	/// Attempt to accept the subscription and respond the subscription method call.
+-	///
+-	/// Fails if the connection was closed
+-	pub fn accept(mut self) -> Option<SubscriptionSink> {
+-		let inner = self.0.take()?;
+-
+-		let InnerPendingSubscription { sink, close_notify, method, uniq_sub, subscribers, id, claimed } = inner;
+-
+-		if sink.send_response(id, &uniq_sub.sub_id) {
+-			let (tx, rx) = watch::channel(());
+-			subscribers.lock().insert(uniq_sub.clone(), (sink.clone(), tx));
+-			Some(SubscriptionSink { inner: sink, close_notify, method, uniq_sub, subscribers, unsubscribe: rx, _claimed: claimed })
+-		} else {
+-			None
++	/// Advance the state of the sink to the accepted state.
++	fn accept(&self, rx: watch::Receiver<()>) -> Result<SubscriptionSinkState, SubscriptionEmptyError> {
++		match self {
++			// Cannot transition to accepted if the ID was not previously consumed.
++			SubscriptionSinkState::Pending(None) => Ok(SubscriptionSinkState::Accepted(rx)),
++			_ => Err(SubscriptionEmptyError),
+ 		}
+ 	}
+-}
+ 
+-// When dropped it returns an [`InvalidParams`] error to the subscriber
+-impl Drop for PendingSubscription {
+-	fn drop(&mut self) {
+-		if let Some(inner) = self.0.take() {
+-			let InnerPendingSubscription { sink, id, .. } = inner;
+-			sink.send_error(id, ErrorCode::InvalidParams.into());
++	/// Reject the subscription.
++	fn reject(&self) -> Result<SubscriptionSinkState, SubscriptionEmptyError> {
++		match self {
++			SubscriptionSinkState::Pending(None) => Ok(SubscriptionSinkState::Rejected),
++			_ => Err(SubscriptionEmptyError),
+ 		}
+ 	}
+ }
+@@ -851,25 +832,69 @@ pub struct SubscriptionSink {
+ 	close_notify: Option<SubscriptionPermit>,
+ 	/// MethodCallback.
+ 	method: &'static str,
+-	/// Unique subscription.
+-	uniq_sub: SubscriptionKey,
+ 	/// Shared Mutex of subscriptions for this method.
+ 	subscribers: Subscribers,
+-	/// Future that returns when the unsubscribe method has been called.
+-	unsubscribe: watch::Receiver<()>,
++	/// Unique subscription.
++	uniq_sub: SubscriptionKey,
++	/// The state of the subscription sink.
++	state: SubscriptionSinkState,
+ 	/// Claimed resources.
+ 	_claimed: Option<ResourceGuard>,
+ }
+ 
+ impl SubscriptionSink {
+-	/// Send a message back to subscribers.
++	/// Reject the subscription call from [`ErrorObject`].
++	pub fn reject(&mut self, err: impl Into<ErrorObjectOwned>) -> Result<(), SubscriptionEmptyError> {
++		let id = self.state.id()?;
++
++		if self.inner.send_error(id, err.into()) {
++			self.state = self.state.reject()?;
++			Ok(())
++		} else {
++			Err(SubscriptionEmptyError)
++		}
++	}
++
++	/// Attempt to accept the subscription and respond the subscription method call.
+ 	///
+-	/// Returns `Ok(true)` if the message could be send
+-	/// Returns `Ok(false)` if the sink was closed (either because the subscription was closed or the connection was terminated)
+-	/// Return `Err(err)` if the message could not be serialized.
++	/// Fails if the connection was closed, or if called multiple times.
++	pub fn accept(&mut self) -> Result<(), SubscriptionEmptyError> {
++		let id = self.state.id()?;
++
++		if self.inner.send_response(id, &self.uniq_sub.sub_id) {
++			let (tx, rx) = watch::channel(());
++			self.subscribers.lock().insert(self.uniq_sub.clone(), (self.inner.clone(), tx));
++			self.state = self.state.accept(rx)?;
++			Ok(())
++		} else {
++			Err(SubscriptionEmptyError)
++		}
++	}
++
++	/// Accepts the subscription if previously not accepted.
+ 	///
++	/// Fails if the accept function fails internally, or if the subscription was rejected.
++	fn maybe_accept(&mut self) -> Result<(), SubscriptionEmptyError> {
++		match self.state {
++			SubscriptionSinkState::Pending(_) => self.accept(),
++			SubscriptionSinkState::Accepted(_) => Ok(()),
++			SubscriptionSinkState::Rejected => Err(SubscriptionEmptyError),
++		}
++	}
++
++	/// Send a message back to subscribers.
++	///
++	/// Returns
++	/// - `Ok(true)` if the message could be send.
++	/// - `Ok(false)` if the sink was closed (either because the subscription was closed or the connection was terminated),
++	/// or the subscription could not be accepted.
++	/// - `Err(err)` if the message could not be serialized.
+ 	pub fn send<T: Serialize>(&mut self, result: &T) -> Result<bool, serde_json::Error> {
+-		// only possible to trigger when the connection is dropped.
++		// Cannot accept the subscription.
++		if self.maybe_accept().is_err() {
++			return Ok(false);
++		}
++		// Only possible to trigger when the connection is dropped.
+ 		if self.is_closed() {
+ 			return Ok(false);
+ 		}
+@@ -889,14 +914,13 @@ impl SubscriptionSink {
+ 	///
+ 	/// ```no_run
+ 	///
+-	/// use jsonrpsee_core::server::rpc_module::{RpcModule, SubscriptionResult};
++	/// use jsonrpsee_core::server::rpc_module::RpcModule;
+ 	/// use jsonrpsee_core::error::{Error, SubscriptionClosed};
+ 	/// use jsonrpsee_types::ErrorObjectOwned;
+ 	/// use anyhow::anyhow;
+ 	///
+ 	/// let mut m = RpcModule::new(());
+-	/// m.register_subscription("sub", "_", "unsub", |params, pending, _| {
+-	///     let mut sink = pending.accept().unwrap();
++	/// m.register_subscription("sub", "_", "unsub", |params, mut sink, _| {
+ 	///     let stream = futures_util::stream::iter(vec![Ok(1_u32), Ok(2), Err("error on the stream")]);
+ 	///     // This will return send `[Ok(1_u32), Ok(2_u32), Err(Error::SubscriptionClosed))]` to the subscriber
+ 	///     // because after the `Err(_)` the stream is terminated.
+@@ -915,6 +939,7 @@ impl SubscriptionSink {
+ 	///            }
+ 	///         }
+ 	///     });
++	///     Ok(())
+ 	/// });
+ 	/// ```
+ 	pub async fn pipe_from_try_stream<S, T, E>(&mut self, mut stream: S) -> SubscriptionClosed
+@@ -923,6 +948,10 @@ impl SubscriptionSink {
+ 		T: Serialize,
+ 		E: std::fmt::Display,
+ 	{
++		if self.maybe_accept().is_err() {
++			return SubscriptionClosed::RemotePeerAborted;
++		}
++
+ 		let conn_closed = match self.close_notify.as_ref().map(|cn| cn.handle()) {
+ 			Some(cn) => cn,
+ 			None => {
+@@ -930,7 +959,18 @@ impl SubscriptionSink {
+ 			}
+ 		};
+ 
+-		let mut sub_closed = self.unsubscribe.clone();
++		let mut sub_closed = match &self.state {
++			SubscriptionSinkState::Accepted(rx) => rx.clone(),
++			_ => {
++				let err = ErrorObject::owned(
++					INTERNAL_ERROR_CODE,
++					"Unsubscribe watcher not set after accepting the subscription".to_string(),
++					None::<()>
++				);
++				return SubscriptionClosed::Failed(err);
++			}
++		};
++
+ 		let sub_closed_fut = sub_closed.changed();
+ 
+ 		let conn_closed_fut = conn_closed.notified();
+@@ -983,10 +1023,10 @@ impl SubscriptionSink {
+ 	/// use jsonrpsee_core::server::rpc_module::RpcModule;
+ 	///
+ 	/// let mut m = RpcModule::new(());
+-	/// m.register_subscription("sub", "_", "unsub", |params, pending, _| {
+-	///     let mut sink = pending.accept().unwrap();
++	/// m.register_subscription("sub", "_", "unsub", |params, mut sink, _| {
+ 	///     let stream = futures_util::stream::iter(vec![1_usize, 2, 3]);
+ 	///     tokio::spawn(async move { sink.pipe_from_stream(stream).await; });
++	///     Ok(())
+ 	/// });
+ 	/// ```
+ 	pub async fn pipe_from_stream<S, T>(&mut self, stream: S) -> SubscriptionClosed
+@@ -1003,7 +1043,10 @@ impl SubscriptionSink {
+ 	}
+ 
+ 	fn is_active_subscription(&self) -> bool {
+-		!self.unsubscribe.has_changed().is_err()
++		match &self.state {
++			SubscriptionSinkState::Accepted(unsubscribe) => !unsubscribe.has_changed().is_err(),
++			_ => false
++		}
+ 	}
+ 
+ 	fn build_message<T: Serialize>(&self, result: &T) -> Result<String, serde_json::Error> {
+@@ -1057,7 +1100,10 @@ impl SubscriptionSink {
+ 
+ impl Drop for SubscriptionSink {
+ 	fn drop(&mut self) {
+-		if self.is_active_subscription() {
++		// Subscription was never accepted.
++		if let Ok(id) = self.state.id() {
++			self.inner.send_error(id, ErrorCode::InvalidParams.into());
++		} else if self.is_active_subscription() {
+ 			self.subscribers.lock().remove(&self.uniq_sub);
+ 		}
+ 	}
+@@ -1120,3 +1166,65 @@ impl Drop for Subscription {
+ 		self.close();
+ 	}
+ }
++
++#[cfg(test)]
++mod tests {
++	use super::*;
++
++	#[test]
++	fn sink_state_pending() {
++		let mut state = SubscriptionSinkState::new(Id::Number(0));
++		assert!(matches!(state, SubscriptionSinkState::Pending(Some(Id::Number(0)))));
++
++		assert!(matches!(state.id(), Ok(Id::Number(0))));
++
++		assert!(matches!(state, SubscriptionSinkState::Pending(None)));
++		assert!(matches!(state.id(), Err(SubscriptionEmptyError)));
++	}
++
++	#[test]
++	fn sink_state_accepted() {
++		let mut state = SubscriptionSinkState::new(Id::Number(0));
++		let (_, rx) = watch::channel(());
++
++		// Invalid transition without consuming the ID.
++		assert!(matches!(state.accept(rx.clone()), Err(SubscriptionEmptyError)));
++		assert!(matches!(state, SubscriptionSinkState::Pending(Some(Id::Number(0)))));
++
++		// Transition to accepted.
++		assert!(matches!(state.id(), Ok(Id::Number(0))));
++		let state = state.accept(rx.clone());
++		assert!(matches!(state, Ok(SubscriptionSinkState::Accepted(_))));
++		let mut state = state.unwrap();
++
++		// Double transition.
++		assert!(matches!(state.accept(rx.clone()), Err(SubscriptionEmptyError)));
++		// Invalid method call in this state.
++		assert!(matches!(state.id(), Err(SubscriptionEmptyError)));
++		// Invalid transition.
++		assert!(matches!(state.reject(), Err(SubscriptionEmptyError)));
++	}
++
++	#[test]
++	fn sink_state_rejected() {
++		let mut state = SubscriptionSinkState::new(Id::Number(0));
++
++		// Invalid transition without consuming the ID.
++		assert!(matches!(state.reject(), Err(SubscriptionEmptyError)));
++		assert!(matches!(state, SubscriptionSinkState::Pending(Some(Id::Number(0)))));
++
++		// Transition to rejected.
++		assert!(matches!(state.id(), Ok(Id::Number(0))));
++		let state = state.reject();
++		assert!(matches!(state, Ok(SubscriptionSinkState::Rejected)));
++		let mut state = state.unwrap();
++
++		// Double transition.
++		assert!(matches!(state.reject(), Err(SubscriptionEmptyError)));
++		// Invalid method call in this state.
++		assert!(matches!(state.id(), Err(SubscriptionEmptyError)));
++		// Invalid transition.
++		let (_, rx) = watch::channel(());
++		assert!(matches!(state.accept(rx), Err(SubscriptionEmptyError)));
++	}
++}
+diff --git a/examples/examples/proc_macro.rs b/examples/examples/proc_macro.rs
+index 610789e53c..f980196899 100644
+--- a/examples/examples/proc_macro.rs
++++ b/examples/examples/proc_macro.rs
+@@ -28,8 +28,9 @@ use std::net::SocketAddr;
+ 
+ use jsonrpsee::core::{async_trait, client::Subscription, Error};
+ use jsonrpsee::proc_macros::rpc;
++use jsonrpsee::types::SubscriptionResult;
+ use jsonrpsee::ws_client::WsClientBuilder;
+-use jsonrpsee::ws_server::{PendingSubscription, WsServerBuilder, WsServerHandle};
++use jsonrpsee::ws_server::{SubscriptionSink, WsServerBuilder, WsServerHandle};
+ 
+ type ExampleHash = [u8; 32];
+ type ExampleStorageKey = Vec<u8>;
+@@ -60,10 +61,14 @@ impl RpcServer<ExampleHash, ExampleStorageKey> for RpcServerImpl {
+ 		Ok(vec![storage_key])
+ 	}
+ 
+-	fn subscribe_storage(&self, pending: PendingSubscription, _keys: Option<Vec<ExampleStorageKey>>) {
+-		if let Some(mut sink) = pending.accept() {
+-			let _ = sink.send(&vec![[0; 32]]);
+-		}
++	// Note that the server's subscription method must return `SubscriptionResult`.
++	fn subscribe_storage(
++		&self,
++		mut sink: SubscriptionSink,
++		_keys: Option<Vec<ExampleStorageKey>>,
++	) -> SubscriptionResult {
++		let _ = sink.send(&vec![[0; 32]]);
++		Ok(())
+ 	}
+ }
+ 
+diff --git a/examples/examples/ws_pubsub_broadcast.rs b/examples/examples/ws_pubsub_broadcast.rs
+index 6c144fc430..e5de2e78d0 100644
+--- a/examples/examples/ws_pubsub_broadcast.rs
++++ b/examples/examples/ws_pubsub_broadcast.rs
+@@ -71,12 +71,8 @@ async fn run_server() -> anyhow::Result<SocketAddr> {
+ 
+ 	std::thread::spawn(move || produce_items(tx2));
+ 
+-	module.register_subscription("subscribe_hello", "s_hello", "unsubscribe_hello", move |_, pending, _| {
++	module.register_subscription("subscribe_hello", "s_hello", "unsubscribe_hello", move |_, mut sink, _| {
+ 		let rx = BroadcastStream::new(tx.clone().subscribe());
+-		let mut sink = match pending.accept() {
+-			Some(sink) => sink,
+-			_ => return,
+-		};
+ 
+ 		tokio::spawn(async move {
+ 			match sink.pipe_from_try_stream(rx).await {
+@@ -89,6 +85,7 @@ async fn run_server() -> anyhow::Result<SocketAddr> {
+ 				}
+ 			};
+ 		});
++		Ok(())
+ 	})?;
+ 	let addr = server.local_addr()?;
+ 	server.start(module)?;
+diff --git a/examples/examples/ws_pubsub_with_params.rs b/examples/examples/ws_pubsub_with_params.rs
+index 432e9a144c..dddc09c1ff 100644
+--- a/examples/examples/ws_pubsub_with_params.rs
++++ b/examples/examples/ws_pubsub_with_params.rs
+@@ -66,11 +66,8 @@ async fn run_server() -> anyhow::Result<SocketAddr> {
+ 	let server = WsServerBuilder::default().build("127.0.0.1:0").await?;
+ 	let mut module = RpcModule::new(());
+ 	module
+-		.register_subscription("sub_one_param", "sub_one_param", "unsub_one_param", |params, pending, _| {
+-			let (idx, mut sink) = match (params.one(), pending.accept()) {
+-				(Ok(idx), Some(sink)) => (idx, sink),
+-				_ => return,
+-			};
++		.register_subscription("sub_one_param", "sub_one_param", "unsub_one_param", |params, mut sink, _| {
++			let idx = params.one()?;
+ 			let item = LETTERS.chars().nth(idx);
+ 
+ 			let interval = interval(Duration::from_millis(200));
+@@ -78,24 +75,18 @@ async fn run_server() -> anyhow::Result<SocketAddr> {
+ 
+ 			tokio::spawn(async move {
+ 				match sink.pipe_from_stream(stream).await {
+-					// Send close notification when subscription stream failed.
+ 					SubscriptionClosed::Failed(err) => {
+ 						sink.close(err);
+ 					}
+-					// Don't send close notification because the stream should run forever.
+-					SubscriptionClosed::Success => (),
+-					// Don't send close because the client has already disconnected.
+-					SubscriptionClosed::RemotePeerAborted => (),
++					_ => (),
+ 				};
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 	module
+-		.register_subscription("sub_params_two", "params_two", "unsub_params_two", |params, pending, _| {
+-			let (one, two, mut sink) = match (params.parse::<(usize, usize)>(), pending.accept()) {
+-				(Ok((one, two)), Some(sink)) => (one, two, sink),
+-				_ => return,
+-			};
++		.register_subscription("sub_params_two", "params_two", "unsub_params_two", |params, mut sink, _| {
++			let (one, two) = params.parse::<(usize, usize)>()?;
+ 
+ 			let item = &LETTERS[one..two];
+ 
+@@ -104,16 +95,14 @@ async fn run_server() -> anyhow::Result<SocketAddr> {
+ 
+ 			tokio::spawn(async move {
+ 				match sink.pipe_from_stream(stream).await {
+-					// Send close notification when subscription stream failed.
+ 					SubscriptionClosed::Failed(err) => {
+ 						sink.close(err);
+ 					}
+-					// Don't send close notification because the stream should run forever.
+-					SubscriptionClosed::Success => (),
+-					// Don't send close because the client has already disconnected.
+-					SubscriptionClosed::RemotePeerAborted => (),
++					_ => (),
+ 				};
+ 			});
++
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+diff --git a/jsonrpsee/src/lib.rs b/jsonrpsee/src/lib.rs
+index a792f32796..c60b2660da 100644
+--- a/jsonrpsee/src/lib.rs
++++ b/jsonrpsee/src/lib.rs
+@@ -92,7 +92,7 @@ cfg_types! {
+ }
+ 
+ cfg_server! {
+-	pub use jsonrpsee_core::server::rpc_module::{PendingSubscription, RpcModule, SubscriptionSink};
++	pub use jsonrpsee_core::server::rpc_module::{RpcModule, SubscriptionSink};
+ }
+ 
+ cfg_client_or_server! {
+diff --git a/proc-macros/src/lib.rs b/proc-macros/src/lib.rs
+index fed781d73a..a809af838e 100644
+--- a/proc-macros/src/lib.rs
++++ b/proc-macros/src/lib.rs
+@@ -49,13 +49,14 @@ pub(crate) mod visitor;
+ /// type that implements `Client` or `SubscriptionClient` (depending on whether trait has
+ /// subscriptions methods or not), namely `HttpClient` and `WsClient`.
+ ///
+-/// For servers, it will generate a trait mostly equivalent to the input, with two main
+-/// differences:
++/// For servers, it will generate a trait mostly equivalent to the input, with the following differences:
+ ///
+ /// - The trait will have one additional (already implemented) method, `into_rpc`, which turns any object that
+ ///   implements the server trait into an `RpcModule`.
+-/// - For subscription methods, there will be one additional argument inserted right after `&self`: `subscription_sink:
+-///   PendingSubscription`. It should be used accept or reject a pending subscription.
++/// - For subscription methods:
++///   - There will be one additional argument inserted right after `&self`: `subscription_sink: PendingSubscription`.
++///   It should be used accept or reject a pending subscription.
++///   - The return type of the subscription method is `SubscriptionResult` for improved ergonomics.
+ ///
+ /// Since this macro can generate up to two traits, both server and client traits will have
+ /// a new name. For the `Foo` trait, server trait will be named `FooServer`, and client,
+@@ -98,8 +99,8 @@ pub(crate) mod visitor;
+ ///     async fn async_method(&self, param_a: u8, param_b: String) -> u16;
+ ///     fn sync_method(&self) -> String;
+ ///
+-///     // Note that `subscription_sink` was added automatically.
+-///     fn sub(&self, subscription_sink: PendingSubscription);
++///     // Note that `subscription_sink` and `SubscriptionResult` were added automatically.
++///     fn sub(&self, subscription_sink: PendingSubscription) -> SubscriptionResult;
+ ///
+ ///     fn into_rpc(self) -> Result<Self, jsonrpsee::core::Error> {
+ ///         // Actual implementation stripped, but inside we will create
+@@ -214,7 +215,8 @@ pub(crate) mod visitor;
+ ///
+ /// // RPC is put into a separate module to clearly show names of generated entities.
+ /// mod rpc_impl {
+-///     use jsonrpsee::{proc_macros::rpc, core::async_trait, core::RpcResult, ws_server::PendingSubscription};
++///     use jsonrpsee::{proc_macros::rpc, core::async_trait, core::RpcResult, ws_server::SubscriptionSink};
++///     use jsonrpsee::types::SubscriptionResult;
+ ///
+ ///     // Generate both server and client implementations, prepend all the methods with `foo_` prefix.
+ ///     #[rpc(client, server, namespace = "foo")]
+@@ -286,21 +288,21 @@ pub(crate) mod visitor;
+ ///
+ ///         // The stream API can be used to pipe items from the underlying stream
+ ///         // as subscription responses.
+-///         fn sub_override_notif_method(&self, pending: PendingSubscription) {
+-///             let mut sink = pending.accept().unwrap();     
++///         fn sub_override_notif_method(&self, mut sink: SubscriptionSink) -> SubscriptionResult {
+ ///             tokio::spawn(async move {
+ ///                 let stream = futures_util::stream::iter(["one", "two", "three"]);
+ ///                 sink.pipe_from_stream(stream).await;
+ ///             });
++///             Ok(())
+ ///         }
+ ///
+ ///         // We could've spawned a `tokio` future that yields values while our program works,
+ ///         // but for simplicity of the example we will only send two values and then close
+ ///         // the subscription.
+-///         fn sub(&self, pending: PendingSubscription) {
+-///             let mut sink = pending.accept().unwrap();
++///         fn sub(&self, mut sink: SubscriptionSink) -> SubscriptionResult {
+ ///             let _ = sink.send(&"Response_A");
+ ///             let _ = sink.send(&"Response_B");
++///             Ok(())
+ ///         }
+ ///     }
+ /// }
+diff --git a/proc-macros/src/render_server.rs b/proc-macros/src/render_server.rs
+index 2f7807f66c..e59b5e2d56 100644
+--- a/proc-macros/src/render_server.rs
++++ b/proc-macros/src/render_server.rs
+@@ -32,7 +32,7 @@ use crate::helpers::{generate_where_clause, is_option};
+ use proc_macro2::{Span, TokenStream as TokenStream2};
+ use quote::{quote, quote_spanned};
+ use syn::punctuated::Punctuated;
+-use syn::Token;
++use syn::{parse_quote, ReturnType, Token};
+ 
+ impl RpcDescription {
+ 	pub(super) fn render_server(&self) -> Result<TokenStream2, syn::Error> {
+@@ -71,10 +71,16 @@ impl RpcDescription {
+ 
+ 		let subscriptions = self.subscriptions.iter().map(|sub| {
+ 			let docs = &sub.docs;
+-			let subscription_sink_ty = self.jrps_server_item(quote! { PendingSubscription });
++			let subscription_sink_ty = self.jrps_server_item(quote! { SubscriptionSink });
+ 			// Add `SubscriptionSink` as the second input parameter to the signature.
+ 			let subscription_sink: syn::FnArg = syn::parse_quote!(subscription_sink: #subscription_sink_ty);
+ 			let mut sub_sig = sub.signature.clone();
++
++			// For ergonomic reasons, the server's subscription method should return `SubscriptionResult`.
++			let return_ty = self.jrps_server_item(quote! { types::SubscriptionResult });
++			let output: ReturnType = parse_quote! { -> #return_ty };
++			sub_sig.sig.output = output;
++
+ 			sub_sig.sig.inputs.insert(1, subscription_sink);
+ 			quote! {
+ 				#docs
+@@ -209,7 +215,7 @@ impl RpcDescription {
+ 				let resources = handle_resource_limits(&sub.resources);
+ 
+ 				handle_register_result(quote! {
+-					rpc.register_subscription(#rpc_sub_name, #rpc_notif_name, #rpc_unsub_name, |params, subscription_sink, context| {
++					rpc.register_subscription(#rpc_sub_name, #rpc_notif_name, #rpc_unsub_name, |params, mut subscription_sink, context| {
+ 						#parsing
+ 						context.as_ref().#rust_method_name(subscription_sink, #params_seq)
+ 					})
+@@ -313,6 +319,7 @@ impl RpcDescription {
+ 		let params_fields = quote! { #(#params_fields_seq),* };
+ 		let tracing = self.jrps_server_item(quote! { tracing });
+ 		let err = self.jrps_server_item(quote! { core::Error });
++		let sub_err = self.jrps_server_item(quote! { types::SubscriptionEmptyError });
+ 
+ 		// Code to decode sequence of parameters from a JSON array.
+ 		let decode_array = {
+@@ -324,8 +331,8 @@ impl RpcDescription {
+ 							Err(e) => {
+ 								#tracing::error!(concat!("Error parsing optional \"", stringify!(#name), "\" as \"", stringify!(#ty), "\": {:?}"), e);
+ 								let _e: #err = e.into();
+-								#pending.reject(_e);
+-								return;
++								#pending.reject(_e)?;
++								return Err(#sub_err);
+ 							}
+ 						};
+ 					}
+@@ -348,8 +355,8 @@ impl RpcDescription {
+ 							Err(e) => {
+ 								#tracing::error!(concat!("Error parsing \"", stringify!(#name), "\" as \"", stringify!(#ty), "\": {:?}"), e);
+ 								let _e: #err = e.into();
+-								#pending.reject(_e);
+-								return;
++								#pending.reject(_e)?;
++								return Err(#sub_err);
+ 							}
+ 						};
+ 					}
+@@ -399,8 +406,8 @@ impl RpcDescription {
+ 						Err(e) => {
+ 							#tracing::error!("Failed to parse JSON-RPC params as object: {}", e);
+ 							let _e: #err = e.into();
+-							#pending.reject(_e);
+-							return;
++							#pending.reject(_e)?;
++							return Err(#sub_err);
+ 						}
+ 					};
+ 
+diff --git a/proc-macros/tests/ui/correct/basic.rs b/proc-macros/tests/ui/correct/basic.rs
+index db84889c2a..7be44ccda7 100644
+--- a/proc-macros/tests/ui/correct/basic.rs
++++ b/proc-macros/tests/ui/correct/basic.rs
+@@ -3,10 +3,11 @@
+ use std::net::SocketAddr;
+ 
+ use jsonrpsee::core::{async_trait, client::ClientT, RpcResult};
++use jsonrpsee::types::SubscriptionResult;
+ use jsonrpsee::proc_macros::rpc;
+ use jsonrpsee::rpc_params;
+ use jsonrpsee::ws_client::*;
+-use jsonrpsee::ws_server::{PendingSubscription, WsServerBuilder};
++use jsonrpsee::ws_server::{SubscriptionSink, WsServerBuilder};
+ 
+ #[rpc(client, server, namespace = "foo")]
+ pub trait Rpc {
+@@ -63,28 +64,21 @@ impl RpcServer for RpcServerImpl {
+ 		Ok(10u16)
+ 	}
+ 
+-	fn sub(&self, pending: PendingSubscription) {
+-		let mut sink = match pending.accept() {
+-			Some(sink) => sink,
+-			_ => return,
+-		};
++	fn sub(&self, mut sink: SubscriptionSink) -> SubscriptionResult {
+ 		let _ = sink.send(&"Response_A");
+ 		let _ = sink.send(&"Response_B");
++		Ok(())
+ 	}
+ 
+-	fn sub_with_params(&self, pending: PendingSubscription, val: u32) {
+-		let mut sink = match pending.accept() {
+-			Some(sink) => sink,
+-			_ => return,
+-		};
++	fn sub_with_params(&self, mut sink: SubscriptionSink, val: u32) -> SubscriptionResult {
+ 		let _ = sink.send(&val);
+ 		let _ = sink.send(&val);
++		Ok(())
+ 	}
+ 
+-	fn sub_with_override_notif_method(&self, pending: PendingSubscription) {
+-		if let Some(mut sink) = pending.accept() {
+-			let _ = sink.send(&1);
+-		}
++	fn sub_with_override_notif_method(&self, mut sink: SubscriptionSink) -> SubscriptionResult {
++		let _ = sink.send(&1);
++		Ok(())
+ 	}
+ }
+ 
+diff --git a/proc-macros/tests/ui/correct/only_server.rs b/proc-macros/tests/ui/correct/only_server.rs
+index 371d1ca1b6..d8556b09f7 100644
+--- a/proc-macros/tests/ui/correct/only_server.rs
++++ b/proc-macros/tests/ui/correct/only_server.rs
+@@ -1,8 +1,9 @@
+ use std::net::SocketAddr;
+ 
+ use jsonrpsee::core::{async_trait, RpcResult};
++use jsonrpsee::types::SubscriptionResult;
+ use jsonrpsee::proc_macros::rpc;
+-use jsonrpsee::ws_server::{PendingSubscription, WsServerBuilder};
++use jsonrpsee::ws_server::{SubscriptionSink, WsServerBuilder};
+ 
+ #[rpc(server)]
+ pub trait Rpc {
+@@ -28,14 +29,12 @@ impl RpcServer for RpcServerImpl {
+ 		Ok(10u16)
+ 	}
+ 
+-	fn sub(&self, pending: PendingSubscription) {
+-		let mut sink = match pending.accept() {
+-			Some(sink) => sink,
+-			_ => return,
+-		};
++	fn sub(&self, mut sink: SubscriptionSink) -> SubscriptionResult {
++		sink.accept()?;
+ 
+ 		let _ = sink.send(&"Response_A");
+ 		let _ = sink.send(&"Response_B");
++		Ok(())
+ 	}
+ }
+ 
+diff --git a/tests/tests/helpers.rs b/tests/tests/helpers.rs
+index 72df50fd9e..6e283d94bd 100644
+--- a/tests/tests/helpers.rs
++++ b/tests/tests/helpers.rs
+@@ -44,51 +44,58 @@ pub async fn websocket_server_with_subscription() -> (SocketAddr, WsServerHandle
+ 	module.register_method("say_hello", |_, _| Ok("hello")).unwrap();
+ 
+ 	module
+-		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, pending, _| {
+-			let mut sink = pending.accept().unwrap();
++		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, mut sink, _| {
++			// Explicit call to accept.
++			sink.accept().unwrap();
+ 			std::thread::spawn(move || loop {
+ 				if let Ok(false) = sink.send(&"hello from subscription") {
+ 					break;
+ 				}
+ 				std::thread::sleep(Duration::from_millis(50));
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+ 	module
+-		.register_subscription("subscribe_foo", "subscribe_foo", "unsubscribe_foo", |_, pending, _| {
+-			let mut sink = pending.accept().unwrap();
++		.register_subscription("subscribe_foo", "subscribe_foo", "unsubscribe_foo", |_, mut sink, _| {
+ 			std::thread::spawn(move || loop {
++				// Implicit call to accept for the first send.
+ 				if let Ok(false) = sink.send(&1337_usize) {
+ 					break;
+ 				}
+ 				std::thread::sleep(Duration::from_millis(100));
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+ 	module
+-		.register_subscription("subscribe_add_one", "subscribe_add_one", "unsubscribe_add_one", |params, pending, _| {
+-			let mut count = match params.one::<usize>() {
+-				Ok(count) => count,
+-				_ => return,
+-			};
+-
+-			let mut sink = pending.accept().unwrap();
+-
+-			std::thread::spawn(move || loop {
+-				count = count.wrapping_add(1);
+-				if let Err(_) | Ok(false) = sink.send(&count) {
+-					break;
+-				}
+-				std::thread::sleep(Duration::from_millis(100));
+-			});
+-		})
++		.register_subscription(
++			"subscribe_add_one",
++			"subscribe_add_one",
++			"unsubscribe_add_one",
++			|params, mut sink, _| {
++				let mut count = match params.one::<usize>() {
++					Ok(count) => count,
++					_ => return Ok(()),
++				};
++
++				std::thread::spawn(move || loop {
++					count = count.wrapping_add(1);
++					if let Err(_) | Ok(false) = sink.send(&count) {
++						break;
++					}
++					std::thread::sleep(Duration::from_millis(100));
++				});
++				Ok(())
++			},
++		)
+ 		.unwrap();
+ 
+ 	module
+-		.register_subscription("subscribe_noop", "subscribe_noop", "unsubscribe_noop", |_, pending, _| {
+-			let sink = pending.accept().unwrap();
++		.register_subscription("subscribe_noop", "subscribe_noop", "unsubscribe_noop", |_, mut sink, _| {
++			sink.accept().unwrap();
+ 			std::thread::spawn(move || {
+ 				std::thread::sleep(Duration::from_secs(1));
+ 				let err = ErrorObject::owned(
+@@ -98,13 +105,12 @@ pub async fn websocket_server_with_subscription() -> (SocketAddr, WsServerHandle
+ 				);
+ 				sink.close(err);
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+ 	module
+-		.register_subscription("subscribe_5_ints", "n", "unsubscribe_5_ints", |_, pending, _| {
+-			let mut sink = pending.accept().unwrap();
+-
++		.register_subscription("subscribe_5_ints", "n", "unsubscribe_5_ints", |_, mut sink, _| {
+ 			tokio::spawn(async move {
+ 				let interval = interval(Duration::from_millis(50));
+ 				let stream = IntervalStream::new(interval).zip(futures::stream::iter(1..=5)).map(|(_, c)| c);
+@@ -116,13 +122,12 @@ pub async fn websocket_server_with_subscription() -> (SocketAddr, WsServerHandle
+ 					_ => unreachable!(),
+ 				}
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+ 	module
+-		.register_subscription("can_reuse_subscription", "n", "u_can_reuse_subscription", |_, pending, _| {
+-			let mut sink = pending.accept().unwrap();
+-
++		.register_subscription("can_reuse_subscription", "n", "u_can_reuse_subscription", |_, mut sink, _| {
+ 			tokio::spawn(async move {
+ 				let stream1 = IntervalStream::new(interval(Duration::from_millis(50)))
+ 					.zip(futures::stream::iter(1..=5))
+@@ -141,6 +146,7 @@ pub async fn websocket_server_with_subscription() -> (SocketAddr, WsServerHandle
+ 					_ => unreachable!(),
+ 				}
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+@@ -149,12 +155,10 @@ pub async fn websocket_server_with_subscription() -> (SocketAddr, WsServerHandle
+ 			"subscribe_with_err_on_stream",
+ 			"n",
+ 			"unsubscribe_with_err_on_stream",
+-			move |_, pending, _| {
+-				let mut sink = pending.accept().unwrap();
+-
++			move |_, mut sink, _| {
+ 				let err: &'static str = "error on the stream";
+ 
+-				// create stream that produce an error which will cancel the subscription.
++				// Create stream that produce an error which will cancel the subscription.
+ 				let stream = futures::stream::iter(vec![Ok(1_u32), Err(err), Ok(2), Ok(3)]);
+ 				tokio::spawn(async move {
+ 					match sink.pipe_from_try_stream(stream).await {
+@@ -164,6 +168,7 @@ pub async fn websocket_server_with_subscription() -> (SocketAddr, WsServerHandle
+ 						_ => unreachable!(),
+ 					}
+ 				});
++				Ok(())
+ 			},
+ 		)
+ 		.unwrap();
+@@ -201,9 +206,7 @@ pub async fn websocket_server_with_sleeping_subscription(tx: futures::channel::m
+ 	let mut module = RpcModule::new(tx);
+ 
+ 	module
+-		.register_subscription("subscribe_sleep", "n", "unsubscribe_sleep", |_, pending, mut tx| {
+-			let mut sink = pending.accept().unwrap();
+-
++		.register_subscription("subscribe_sleep", "n", "unsubscribe_sleep", |_, mut sink, mut tx| {
+ 			tokio::spawn(async move {
+ 				let interval = interval(Duration::from_secs(60 * 60));
+ 				let stream = IntervalStream::new(interval).zip(futures::stream::iter(1..=5)).map(|(_, c)| c);
+@@ -212,6 +215,7 @@ pub async fn websocket_server_with_sleeping_subscription(tx: futures::channel::m
+ 				let send_back = std::sync::Arc::make_mut(&mut tx);
+ 				send_back.send(()).await.unwrap();
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 	server.start(module).unwrap();
+diff --git a/tests/tests/integration_tests.rs b/tests/tests/integration_tests.rs
+index 9369cd6b67..81fe1153b3 100644
+--- a/tests/tests/integration_tests.rs
++++ b/tests/tests/integration_tests.rs
+@@ -424,8 +424,8 @@ async fn ws_server_should_stop_subscription_after_client_drop() {
+ 	let mut module = RpcModule::new(tx);
+ 
+ 	module
+-		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, pending, mut tx| {
+-			let mut sink = pending.accept().unwrap();
++		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, mut sink, mut tx| {
++			sink.accept().unwrap();
+ 			tokio::spawn(async move {
+ 				let close_err = loop {
+ 					if !sink.send(&1_usize).expect("usize can be serialized; qed") {
+@@ -436,6 +436,7 @@ async fn ws_server_should_stop_subscription_after_client_drop() {
+ 				let send_back = Arc::make_mut(&mut tx);
+ 				send_back.feed(close_err).await.unwrap();
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+@@ -589,12 +590,7 @@ async fn ws_server_limit_subs_per_conn_works() {
+ 	let mut module = RpcModule::new(());
+ 
+ 	module
+-		.register_subscription("subscribe_forever", "n", "unsubscribe_forever", |_, pending, _| {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
+-
++		.register_subscription("subscribe_forever", "n", "unsubscribe_forever", |_, mut sink, _| {
+ 			tokio::spawn(async move {
+ 				let interval = interval(Duration::from_millis(50));
+ 				let stream = IntervalStream::new(interval).map(move |_| 0_usize);
+@@ -606,6 +602,7 @@ async fn ws_server_limit_subs_per_conn_works() {
+ 					_ => unreachable!(),
+ 				};
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 	server.start(module).unwrap();
+@@ -648,12 +645,7 @@ async fn ws_server_unsub_methods_should_ignore_sub_limit() {
+ 	let mut module = RpcModule::new(());
+ 
+ 	module
+-		.register_subscription("subscribe_forever", "n", "unsubscribe_forever", |_, pending, _| {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
+-
++		.register_subscription("subscribe_forever", "n", "unsubscribe_forever", |_, mut sink, _| {
+ 			tokio::spawn(async move {
+ 				let interval = interval(Duration::from_millis(50));
+ 				let stream = IntervalStream::new(interval).map(move |_| 0_usize);
+@@ -665,6 +657,7 @@ async fn ws_server_unsub_methods_should_ignore_sub_limit() {
+ 					_ => unreachable!(),
+ 				};
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 	server.start(module).unwrap();
+diff --git a/tests/tests/proc_macros.rs b/tests/tests/proc_macros.rs
+index 5ee1e67407..8b55ce039a 100644
+--- a/tests/tests/proc_macros.rs
++++ b/tests/tests/proc_macros.rs
+@@ -43,7 +43,8 @@ use serde_json::json;
+ mod rpc_impl {
+ 	use jsonrpsee::core::{async_trait, RpcResult};
+ 	use jsonrpsee::proc_macros::rpc;
+-	use jsonrpsee::PendingSubscription;
++	use jsonrpsee::types::SubscriptionResult;
++	use jsonrpsee::SubscriptionSink;
+ 
+ 	#[rpc(client, server, namespace = "foo")]
+ 	pub trait Rpc {
+@@ -166,22 +167,16 @@ mod rpc_impl {
+ 			Ok(10u16)
+ 		}
+ 
+-		fn sub(&self, pending: PendingSubscription) {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		fn sub(&self, mut sink: SubscriptionSink) -> SubscriptionResult {
+ 			let _ = sink.send(&"Response_A");
+ 			let _ = sink.send(&"Response_B");
++			Ok(())
+ 		}
+ 
+-		fn sub_with_params(&self, pending: PendingSubscription, val: u32) {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		fn sub_with_params(&self, mut sink: SubscriptionSink, val: u32) -> SubscriptionResult {
+ 			let _ = sink.send(&val);
+ 			let _ = sink.send(&val);
++			Ok(())
+ 		}
+ 	}
+ 
+@@ -194,12 +189,9 @@ mod rpc_impl {
+ 
+ 	#[async_trait]
+ 	impl OnlyGenericSubscriptionServer<String, String> for RpcServerImpl {
+-		fn sub(&self, pending: PendingSubscription, _: String) {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		fn sub(&self, mut sink: SubscriptionSink, _: String) -> SubscriptionResult {
+ 			let _ = sink.send(&"hello");
++			Ok(())
+ 		}
+ 	}
+ }
+diff --git a/tests/tests/resource_limiting.rs b/tests/tests/resource_limiting.rs
+index 56c2f97632..4784be06f2 100644
+--- a/tests/tests/resource_limiting.rs
++++ b/tests/tests/resource_limiting.rs
+@@ -33,9 +33,10 @@ use jsonrpsee::http_client::HttpClientBuilder;
+ use jsonrpsee::http_server::{HttpServerBuilder, HttpServerHandle};
+ use jsonrpsee::proc_macros::rpc;
+ use jsonrpsee::types::error::CallError;
++use jsonrpsee::types::SubscriptionResult;
+ use jsonrpsee::ws_client::WsClientBuilder;
+ use jsonrpsee::ws_server::{WsServerBuilder, WsServerHandle};
+-use jsonrpsee::{PendingSubscription, RpcModule};
++use jsonrpsee::{RpcModule, SubscriptionSink};
+ use tokio::time::sleep;
+ 
+ fn module_manual() -> Result<RpcModule<()>, Error> {
+@@ -64,29 +65,25 @@ fn module_manual() -> Result<RpcModule<()>, Error> {
+ 	// Drop the `SubscriptionSink` to cause the internal `ResourceGuard` allocated per subscription call
+ 	// to get dropped. This is the equivalent of not having any resource limits (ie, sink is never used).
+ 	module
+-		.register_subscription("subscribe_hello", "s_hello", "unsubscribe_hello", move |_, pending, _| {
+-			let mut _sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		.register_subscription("subscribe_hello", "s_hello", "unsubscribe_hello", move |_, mut sink, _| {
++			sink.accept()?;
++			Ok(())
+ 		})?
+ 		.resource("SUB", 3)?;
+ 
+ 	// Keep the `SubscriptionSink` alive for a bit to validate that `ResourceGuard` is alive
+ 	// and the subscription method gets limited.
+ 	module
+-		.register_subscription("subscribe_hello_limit", "s_hello", "unsubscribe_hello_limit", move |_, pending, _| {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
+-
++		.register_subscription("subscribe_hello_limit", "s_hello", "unsubscribe_hello_limit", move |_, mut sink, _| {
+ 			tokio::spawn(async move {
+ 				for val in 0..10 {
++					// Sink is accepted on the first `send` call.
+ 					sink.send(&val).unwrap();
+ 					sleep(Duration::from_secs(1)).await;
+ 				}
+ 			});
++
++			Ok(())
+ 		})?
+ 		.resource("SUB", 3)?;
+ 
+@@ -122,25 +119,20 @@ fn module_macro() -> RpcModule<()> {
+ 	}
+ 
+ 	impl RpcServer for () {
+-		fn sub_hello(&self, pending: PendingSubscription) {
+-			let mut _sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		fn sub_hello(&self, mut sink: SubscriptionSink) -> SubscriptionResult {
++			sink.accept()?;
++			Ok(())
+ 		}
+ 
+-		fn sub_hello_limit(&self, pending: PendingSubscription) {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
+-
++		fn sub_hello_limit(&self, mut sink: SubscriptionSink) -> SubscriptionResult {
+ 			tokio::spawn(async move {
+ 				for val in 0..10 {
+ 					sink.send(&val).unwrap();
+ 					sleep(Duration::from_secs(1)).await;
+ 				}
+ 			});
++
++			Ok(())
+ 		}
+ 	}
+ 
+diff --git a/tests/tests/rpc_module.rs b/tests/tests/rpc_module.rs
+index e96c74254a..3e1530db76 100644
+--- a/tests/tests/rpc_module.rs
++++ b/tests/tests/rpc_module.rs
+@@ -70,7 +70,7 @@ fn flatten_rpc_modules() {
+ fn rpc_context_modules_can_register_subscriptions() {
+ 	let cx = ();
+ 	let mut cxmodule = RpcModule::new(cx);
+-	cxmodule.register_subscription("hi", "hi", "goodbye", |_, _, _| {}).unwrap();
++	cxmodule.register_subscription("hi", "hi", "goodbye", |_, _, _| Ok(())).unwrap();
+ 
+ 	assert!(cxmodule.method("hi").is_some());
+ 	assert!(cxmodule.method("goodbye").is_some());
+@@ -203,11 +203,8 @@ async fn calling_method_without_server_using_proc_macro() {
+ async fn subscribing_without_server() {
+ 	let mut module = RpcModule::new(());
+ 	module
+-		.register_subscription("my_sub", "my_sub", "my_unsub", |_, pending, _| {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		.register_subscription("my_sub", "my_sub", "my_unsub", |_, mut sink, _| {
++			sink.accept()?;
+ 
+ 			let mut stream_data = vec!['0', '1', '2'];
+ 			std::thread::spawn(move || {
+@@ -219,6 +216,7 @@ async fn subscribing_without_server() {
+ 				let close = ErrorObject::borrowed(0, &"closed successfully", None);
+ 				sink.close(close.into_owned());
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+@@ -241,11 +239,8 @@ async fn close_test_subscribing_without_server() {
+ 
+ 	let mut module = RpcModule::new(());
+ 	module
+-		.register_subscription("my_sub", "my_sub", "my_unsub", |_, pending, _| {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		.register_subscription("my_sub", "my_sub", "my_unsub", |_, mut sink, _| {
++			sink.accept()?;
+ 
+ 			std::thread::spawn(move || {
+ 				// make sure to only send one item
+@@ -259,6 +254,7 @@ async fn close_test_subscribing_without_server() {
+ 					sink.close(SubscriptionClosed::RemotePeerAborted);
+ 				}
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+@@ -291,21 +287,19 @@ async fn close_test_subscribing_without_server() {
+ async fn subscribing_without_server_bad_params() {
+ 	let mut module = RpcModule::new(());
+ 	module
+-		.register_subscription("my_sub", "my_sub", "my_unsub", |params, pending, _| {
++		.register_subscription("my_sub", "my_sub", "my_unsub", |params, mut sink, _| {
+ 			let p = match params.one::<String>() {
+ 				Ok(p) => p,
+ 				Err(e) => {
+ 					let err: Error = e.into();
+-					let _ = pending.reject(err);
+-					return;
++					let _ = sink.reject(err);
++					return Ok(());
+ 				}
+ 			};
+ 
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++			sink.accept()?;
+ 			sink.send(&p).unwrap();
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+@@ -320,18 +314,14 @@ async fn subscribing_without_server_bad_params() {
+ async fn subscribe_unsubscribe_without_server() {
+ 	let mut module = RpcModule::new(());
+ 	module
+-		.register_subscription("my_sub", "my_sub", "my_unsub", |_, pending, _| {
+-			let mut sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
+-
++		.register_subscription("my_sub", "my_sub", "my_unsub", |_, mut sink, _| {
+ 			let interval = interval(Duration::from_millis(200));
+ 			let stream = IntervalStream::new(interval).map(move |_| 1);
+ 
+ 			tokio::spawn(async move {
+ 				sink.pipe_from_stream(stream).await;
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+@@ -358,3 +348,40 @@ async fn subscribe_unsubscribe_without_server() {
+ 
+ 	futures::future::join(sub1, sub2).await;
+ }
++
++#[tokio::test]
++async fn empty_subscription_without_server() {
++	let mut module = RpcModule::new(());
++	module
++		.register_subscription("my_sub", "my_sub", "my_unsub", |_, mut _sink, _| {
++			// Sink was never accepted or rejected. Expected to return `InvalidParams`.
++			Ok(())
++		})
++		.unwrap();
++
++	let sub_err = module.subscribe("my_sub", EmptyParams::new()).await.unwrap_err();
++
++	assert!(
++		matches!(sub_err, Error::Call(CallError::Custom(e)) if e.message().contains("Invalid params") && e.code() == ErrorCode::InvalidParams.code())
++	);
++}
++
++#[tokio::test]
++async fn rejected_subscription_without_server() {
++	// Specialized JSON-RPC server error for rejected purposes.
++	const ERROR: i32 = -32090;
++	let mut module = RpcModule::new(());
++	module
++		.register_subscription("my_sub", "my_sub", "my_unsub", |_, mut sink, _| {
++			let err = ErrorObject::borrowed(ERROR, &"rejected", None);
++			sink.reject(err.into_owned())?;
++			Ok(())
++		})
++		.unwrap();
++
++	let sub_err = module.subscribe("my_sub", EmptyParams::new()).await.unwrap_err();
++
++	assert!(
++		matches!(sub_err, Error::Call(CallError::Custom(e)) if e.message().contains("rejected") && e.code() == ERROR)
++	);
++}
+diff --git a/types/src/error.rs b/types/src/error.rs
+index 4db09994a9..8f29a9d9a0 100644
+--- a/types/src/error.rs
++++ b/types/src/error.rs
+@@ -80,6 +80,36 @@ impl<'a> fmt::Display for ErrorResponse<'a> {
+ 	}
+ }
+ 
++/// The return type of the subscription's method for the rpc server implementation.
++///
++/// **Note**: The error does not contain any data and is discarded on drop.
++pub type SubscriptionResult = Result<(), SubscriptionEmptyError>;
++
++/// The error returned by the subscription's method for the rpc server implementation.
++///
++/// It contains no data, and neither is the error utilized. It provides an abstraction to make the
++/// API more ergonomic while handling errors that may occur during the subscription callback.
++#[derive(Debug)]
++pub struct SubscriptionEmptyError;
++
++impl From<anyhow::Error> for SubscriptionEmptyError {
++	fn from(_: anyhow::Error) -> Self {
++		SubscriptionEmptyError
++	}
++}
++
++impl From<CallError> for SubscriptionEmptyError {
++	fn from(_: CallError) -> Self {
++		SubscriptionEmptyError
++	}
++}
++
++impl<'a> From<ErrorObject<'a>> for SubscriptionEmptyError {
++	fn from(_: ErrorObject<'a>) -> Self {
++		SubscriptionEmptyError
++	}
++}
++
+ /// Owned variant of [`ErrorObject`].
+ pub type ErrorObjectOwned = ErrorObject<'static>;
+ 
+@@ -156,6 +186,16 @@ impl<'a> From<ErrorCode> for ErrorObject<'a> {
+ 	}
+ }
+ 
++impl<'a> From<CallError> for ErrorObject<'a> {
++	fn from(error: CallError) -> Self {
++		match error {
++			CallError::InvalidParams(e) => ErrorObject::owned(INVALID_PARAMS_CODE, e.to_string(), None::<()>),
++			CallError::Failed(e) => ErrorObject::owned(CALL_EXECUTION_FAILED_CODE, e.to_string(), None::<()>),
++			CallError::Custom(err) => err,
++		}
++	}
++}
++
+ /// Parse error code.
+ pub const PARSE_ERROR_CODE: i32 = -32700;
+ /// Oversized request error code.
+diff --git a/types/src/lib.rs b/types/src/lib.rs
+index db81587161..5c7b4e04bd 100644
+--- a/types/src/lib.rs
++++ b/types/src/lib.rs
+@@ -43,7 +43,7 @@ pub mod response;
+ /// JSON-RPC response error object related types.
+ pub mod error;
+ 
+-pub use error::{ErrorObject, ErrorObjectOwned, ErrorResponse};
++pub use error::{ErrorObject, ErrorObjectOwned, ErrorResponse, SubscriptionEmptyError, SubscriptionResult};
+ pub use params::{Id, Params, ParamsSequence, ParamsSer, SubscriptionId, TwoPointZero};
+ pub use request::{InvalidRequest, Notification, NotificationSer, Request, RequestSer};
+ pub use response::{Response, SubscriptionPayload, SubscriptionResponse};
+diff --git a/ws-server/src/lib.rs b/ws-server/src/lib.rs
+index b90ff5adf2..26d58de6ae 100644
+--- a/ws-server/src/lib.rs
++++ b/ws-server/src/lib.rs
+@@ -39,7 +39,7 @@ mod server;
+ mod tests;
+ 
+ pub use future::{ServerHandle as WsServerHandle, ShutdownWaiter as WsShutdownWaiter};
+-pub use jsonrpsee_core::server::rpc_module::{PendingSubscription, RpcModule, SubscriptionSink};
++pub use jsonrpsee_core::server::rpc_module::{RpcModule, SubscriptionSink};
+ pub use jsonrpsee_core::{id_providers::*, traits::IdProvider};
+ pub use jsonrpsee_types as types;
+ pub use server::{Builder as WsServerBuilder, Server as WsServer};
+diff --git a/ws-server/src/tests.rs b/ws-server/src/tests.rs
+index cef1126586..e1ff992d92 100644
+--- a/ws-server/src/tests.rs
++++ b/ws-server/src/tests.rs
+@@ -120,15 +120,13 @@ async fn server_with_handles() -> (SocketAddr, ServerHandle) {
+ 		})
+ 		.unwrap();
+ 	module
+-		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, pending, _| {
+-			let sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, mut sink, _| {
++			sink.accept()?;
+ 			std::thread::spawn(move || loop {
+ 				let _ = &sink;
+ 				std::thread::sleep(std::time::Duration::from_secs(30));
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 
+@@ -507,10 +505,12 @@ async fn register_methods_works() {
+ 	assert!(module.register_method("say_hello", |_, _| Ok("lo")).is_ok());
+ 	assert!(module.register_method("say_hello", |_, _| Ok("lo")).is_err());
+ 	assert!(module
+-		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, _, _| {})
++		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, _, _| { Ok(()) })
+ 		.is_ok());
+ 	assert!(module
+-		.register_subscription("subscribe_hello_again", "subscribe_hello_again", "unsubscribe_hello", |_, _, _| {})
++		.register_subscription("subscribe_hello_again", "subscribe_hello_again", "unsubscribe_hello", |_, _, _| {
++			Ok(())
++		})
+ 		.is_err());
+ 	assert!(
+ 		module.register_method("subscribe_hello_again", |_, _| Ok("lo")).is_ok(),
+@@ -522,7 +522,7 @@ async fn register_methods_works() {
+ async fn register_same_subscribe_unsubscribe_is_err() {
+ 	let mut module = RpcModule::new(());
+ 	assert!(matches!(
+-		module.register_subscription("subscribe_hello", "subscribe_hello", "subscribe_hello", |_, _, _| {}),
++		module.register_subscription("subscribe_hello", "subscribe_hello", "subscribe_hello", |_, _, _| { Ok(()) }),
+ 		Err(Error::SubscriptionNameConflict(_))
+ 	));
+ }
+@@ -678,15 +678,14 @@ async fn custom_subscription_id_works() {
+ 	let addr = server.local_addr().unwrap();
+ 	let mut module = RpcModule::new(());
+ 	module
+-		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, pending, _| {
+-			let sink = match pending.accept() {
+-				Some(sink) => sink,
+-				_ => return,
+-			};
++		.register_subscription("subscribe_hello", "subscribe_hello", "unsubscribe_hello", |_, mut sink, _| {
++			sink.accept()?;
++
+ 			std::thread::spawn(move || loop {
+ 				let _ = &sink;
+ 				std::thread::sleep(std::time::Duration::from_secs(30));
+ 			});
++			Ok(())
+ 		})
+ 		.unwrap();
+ 	server.start(module).unwrap();

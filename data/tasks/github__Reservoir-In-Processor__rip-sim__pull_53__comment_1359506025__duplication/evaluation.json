@@ -1,0 +1,19 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "unittests/RIPSimulator/RIPSimulatorTest.cpp"
+  ],
+  "allow_test_callsite_sync_files": [
+    "unittests/RIPSimulator/RIPSimulatorTest.cpp"
+  ],
+  "test_command": "cmake --build /opt/rip-build --parallel 2 --target RIPSimulatorTest && ctest --test-dir /opt/rip-build/unittests -R '^RIPSimulatorTest\\.' --output-on-failure",
+  "test_timeout_seconds": 1800,
+  "min_executed_tests": 56,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C++ repository at /workspace (base image: gcc:12.5.0-bookworm); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

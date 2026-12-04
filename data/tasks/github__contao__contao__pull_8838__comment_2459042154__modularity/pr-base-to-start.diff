@@ -1,0 +1,862 @@
+diff --git a/core-bundle/config/listener.yaml b/core-bundle/config/listener.yaml
+index 2d76945e7ee..9e7e8a00c58 100644
+--- a/core-bundle/config/listener.yaml
++++ b/core-bundle/config/listener.yaml
+@@ -614,6 +614,9 @@ services:
+             - '@contao.routing.scope_matcher'
+             - '@event_dispatcher'
+ 
++    contao.listener.virtual_fields_mapping:
++        class: Contao\CoreBundle\EventListener\VirtualFieldsMappingListener
++
+     contao.listener.webauthn_route_backend:
+         class: Contao\CoreBundle\EventListener\WebauthnRouteListener
+         arguments:
+diff --git a/core-bundle/contao/classes/Versions.php b/core-bundle/contao/classes/Versions.php
+index 848837dd350..6f7aab0d521 100644
+--- a/core-bundle/contao/classes/Versions.php
++++ b/core-bundle/contao/classes/Versions.php
+@@ -459,6 +459,34 @@ public function compare($blnReturnBuffer=false)
+ 				$objDcaExtractor = DcaExtractor::getInstance($this->strTable);
+ 				$arrFields = $objDcaExtractor->getFields();
+ 
++				// Expand virtual fields
++				foreach (array_keys(array_merge($to, $from)) as $k)
++				{
++					if (!($GLOBALS['TL_DCA'][$this->strTable]['fields'][$k]['virtualTarget'] ?? null))
++					{
++						continue;
++					}
++
++					try
++					{
++						foreach (json_decode($to[$k], true, flags: JSON_THROW_ON_ERROR) as $virtualField => $virtualValue)
++						{
++							$to[$virtualField] = $virtualValue;
++						}
++
++						foreach (json_decode($from[$k], true, flags: JSON_THROW_ON_ERROR) as $virtualField => $virtualValue)
++						{
++							$from[$virtualField] = $virtualValue;
++						}
++					}
++					catch (\JsonException)
++					{
++						// noop
++					}
++
++					unset($to[$k], $from[$k]);
++				}
++
+ 				// Find the changed fields and highlight the changes
+ 				foreach (array_keys(array_merge($to, $from)) as $k)
+ 				{
+diff --git a/core-bundle/contao/drivers/DC_Table.php b/core-bundle/contao/drivers/DC_Table.php
+index 6b8e90e5ba1..ddf26596a61 100644
+--- a/core-bundle/contao/drivers/DC_Table.php
++++ b/core-bundle/contao/drivers/DC_Table.php
+@@ -256,6 +256,38 @@ public function __construct($strTable, $arrModule=array())
+ 		}
+ 	}
+ 
++	public function getCurrentRecord(int|string|null $id = null, string|null $table = null, bool $expandVirtualFields = true): array|null
++	{
++		if (!($currentRecord = parent::getCurrentRecord($id, $table)) || !$expandVirtualFields)
++		{
++			return $currentRecord;
++		}
++
++		$table = $table ?: $this->strTable;
++
++		Controller::loadDataContainer($table);
++
++		// Expand virtual fields
++		foreach ($currentRecord as $field => $value)
++		{
++			$config = $GLOBALS['TL_DCA'][$table]['fields'][$field] ?? array();
++
++			if (($config['virtualTarget'] ?? null) && $value)
++			{
++				try
++				{
++					$currentRecord = array_merge($currentRecord, json_decode($value, true, flags: JSON_THROW_ON_ERROR));
++				}
++				catch (\JsonException)
++				{
++					// noop
++				}
++			}
++		}
++
++		return $currentRecord;
++	}
++
+ 	/**
+ 	 * Returns the database record merged with the submitted changes.
+ 	 *
+@@ -501,7 +533,7 @@ public function show()
+ 		// Show all allowed fields
+ 		foreach ($fields as $i)
+ 		{
+-			if (($GLOBALS['TL_DCA'][$this->strTable]['fields'][$i]['inputType'] ?? null) == 'password' || ($GLOBALS['TL_DCA'][$this->strTable]['fields'][$i]['eval']['doNotShow'] ?? null) || ($GLOBALS['TL_DCA'][$this->strTable]['fields'][$i]['eval']['hideInput'] ?? null) || !\in_array($i, $allowedFields))
++			if (($GLOBALS['TL_DCA'][$this->strTable]['fields'][$i]['inputType'] ?? null) == 'password' || ($GLOBALS['TL_DCA'][$this->strTable]['fields'][$i]['eval']['doNotShow'] ?? null) || ($GLOBALS['TL_DCA'][$this->strTable]['fields'][$i]['eval']['hideInput'] ?? null) || ($GLOBALS['TL_DCA'][$this->strTable]['fields'][$i]['virtualTarget'] ?? null) || !\in_array($i, $allowedFields))
+ 			{
+ 				continue;
+ 			}
+@@ -3163,6 +3195,7 @@ protected function submit()
+ 		if (!$this->noReload && !empty($arrValues))
+ 		{
+ 			$arrTypes = array();
++			$arrVirtual = array();
+ 			$blnVersionize = false;
+ 
+ 			$db = Database::getInstance();
+@@ -3191,7 +3224,16 @@ protected function submit()
+ 					}
+ 				}
+ 
+-				$arrTypes[] = $GLOBALS['TL_DCA'][$this->strTable]['fields'][$strField]['sql']['type'] ?? null;
++				// Store virtual fields separately
++				if (($arrData['saveTo'] ?? null) && ($GLOBALS['TL_DCA'][$this->strTable]['fields'][$arrData['saveTo']]['virtualTarget'] ?? null))
++				{
++					$arrVirtual[$arrData['saveTo']][$strField] = StringUtil::ensureStringUuids($varValue);
++					unset($arrValues[$strField]);
++				}
++				else
++				{
++					$arrTypes[] = $GLOBALS['TL_DCA'][$this->strTable]['fields'][$strField]['sql']['type'] ?? null;
++				}
+ 
+ 				if (!isset($arrData['eval']['versionize']) || $arrData['eval']['versionize'] !== false)
+ 				{
+@@ -3210,7 +3252,35 @@ protected function submit()
+ 				->set($arrValues)
+ 				->query('', array_merge(array_values($arrValues), $this->values), $arrTypes);
+ 
+-			if ($objUpdateStmt->affectedRows)
++			// Update virtual fields
++			if ($arrVirtual)
++			{
++				$arrVirtualTypes = array();
++
++				// Combine with previous values
++				array_walk($arrVirtual, function (array &$fieldData, string $virtualField) use ($currentRecord, &$arrVirtualTypes): void {
++					if ($currentRecord[$virtualField] ?? null)
++					{
++						$fieldData = array_merge(json_decode($currentRecord[$virtualField], true, flags: JSON_THROW_ON_ERROR), $fieldData);
++					}
++
++					$type = $GLOBALS['TL_DCA'][$this->strTable]['fields'][$virtualField]['sql']['type'] ?? null;
++
++					if ('json' !== $type)
++					{
++						$fieldData = json_encode($fieldData, JSON_THROW_ON_ERROR);
++					}
++
++					$arrVirtualTypes[] = $type;
++				});
++
++				$objVirtualUpdateStmt = $db
++					->prepare("UPDATE " . $this->strTable . " %s WHERE " . implode(' AND ', $this->procedure))
++					->set($arrVirtual)
++					->query('', array_merge(array_values($arrVirtual), $this->values), $arrVirtualTypes);
++			}
++
++			if ($objUpdateStmt->affectedRows || $objVirtualUpdateStmt?->affectedRows)
+ 			{
+ 				// Empty cached data for this record
+ 				self::clearCurrentRecordCache($this->intId, $this->strTable);
+@@ -5053,7 +5123,7 @@ protected function searchMenu()
+ 		// Get search fields
+ 		foreach ($GLOBALS['TL_DCA'][$this->strTable]['fields'] as $k=>$v)
+ 		{
+-			if ($v['search'] ?? null)
++			if (($v['search'] ?? null) && !($v['saveTo'] ?? null))
+ 			{
+ 				$searchFields[] = $k;
+ 			}
+diff --git a/core-bundle/contao/library/Contao/Database/Statement.php b/core-bundle/contao/library/Contao/Database/Statement.php
+index d8bf155a777..2c18040cf18 100644
+--- a/core-bundle/contao/library/Contao/Database/Statement.php
++++ b/core-bundle/contao/library/Contao/Database/Statement.php
+@@ -254,6 +254,12 @@ public function query($strQuery='', array $arrParams = array(), array $arrTypes
+ 				continue;
+ 			}
+ 
++			// Native JSON support
++			if (\is_array($varParam) && 'json' === $arrTypes[$key])
++			{
++				continue;
++			}
++
+ 			$arrParams[$key] = serialize($varParam);
+ 		}
+ 
+diff --git a/core-bundle/contao/library/Contao/Model.php b/core-bundle/contao/library/Contao/Model.php
+index dfcbcd96951..18d60313100 100644
+--- a/core-bundle/contao/library/Contao/Model.php
++++ b/core-bundle/contao/library/Contao/Model.php
+@@ -106,6 +106,11 @@ abstract class Model
+ 	 */
+ 	protected $blnPreventSaving = false;
+ 
++	/**
++	 * Expanded virtual fields
++	 */
++	protected $arrVirtualExpanded = array();
++
+ 	/**
+ 	 * @var array<string, array<string, string>>
+ 	 */
+@@ -276,7 +281,35 @@ public function __set($strKey, $varValue)
+ 	 */
+ 	public function __get($strKey)
+ 	{
+-		return $this->arrData[$strKey] ?? null;
++		if (\array_key_exists($strKey, $this->arrData))
++		{
++			return $this->arrData[$strKey];
++		}
++
++		// Check for virtual fields
++		$table = $this->getTable();
++		Controller::loadDataContainer($table);
++
++		if ($virtualStorage = ($GLOBALS['TL_DCA'][$table]['fields'][$strKey]['saveTo'] ?? null))
++		{
++			if (!\array_key_exists($virtualStorage, $this->arrVirtualExpanded))
++			{
++				try
++				{
++					$expanded = json_decode($this->arrData[$virtualStorage], true, flags: JSON_THROW_ON_ERROR);
++				}
++				catch (\JsonException)
++				{
++					$expanded = null;
++				}
++
++				$this->arrVirtualExpanded[$virtualStorage] = $expanded;
++			}
++
++			return $this->arrVirtualExpanded[$virtualStorage][$strKey] ?? null;
++		}
++
++		return null;
+ 	}
+ 
+ 	/**
+diff --git a/core-bundle/contao/library/Contao/StringUtil.php b/core-bundle/contao/library/Contao/StringUtil.php
+index bcddaa9d3a0..42c1feba6e5 100644
+--- a/core-bundle/contao/library/Contao/StringUtil.php
++++ b/core-bundle/contao/library/Contao/StringUtil.php
+@@ -533,6 +533,29 @@ public static function binToUuid($data)
+ 		return implode('-', unpack('H8time_low/H4time_mid/H4time_high/H4clock_seq/H12node', $data));
+ 	}
+ 
++	/**
++	 * Converts binary UUIDs to string if detected.
++	 * Also supports serialized arrays (e.g. from the fileTree widget).
++	 */
++	public static function ensureStringUuids(mixed $data): mixed
++	{
++		if (!\is_string($data))
++		{
++			return $data;
++		}
++
++		$deserialized = self::deserialize($data);
++
++		if (\is_array($deserialized))
++		{
++			$deserialized = array_map(static fn (mixed $v) => Validator::isBinaryUuid($v) ? self::binToUuid($v) : $v, $deserialized);
++
++			return serialize($deserialized);
++		}
++
++		return Validator::isBinaryUuid($data) ? self::binToUuid($data) : $data;
++	}
++
+ 	/**
+ 	 * Encode a string with Crockford’s Base32 (0123456789ABCDEFGHJKMNPQRSTVWXYZ)
+ 	 *
+diff --git a/core-bundle/contao/widgets/FileTree.php b/core-bundle/contao/widgets/FileTree.php
+index 8b64c94ac4d..f5e026ae6c9 100644
+--- a/core-bundle/contao/widgets/FileTree.php
++++ b/core-bundle/contao/widgets/FileTree.php
+@@ -83,14 +83,22 @@ protected function validator($varInput)
+ 
+ 		if (!str_contains($varInput, ','))
+ 		{
+-			$varInput = StringUtil::uuidToBin($varInput);
++			if (false !== $this->binary)
++			{
++				$varInput = StringUtil::uuidToBin($varInput);
++			}
+ 
+ 			return $this->multiple ? array($varInput) : $varInput;
+ 		}
+ 
+ 		$arrValue = array_values(array_filter(explode(',', $varInput)));
+ 
+-		return $this->multiple ? array_map('\Contao\StringUtil::uuidToBin', $arrValue) : StringUtil::uuidToBin($arrValue[0]);
++		if (false === $this->binary)
++		{
++			return $this->multiple ? $arrValue : $arrValue[0];
++		}
++
++		return $this->multiple ? array_map(StringUtil::uuidToBin(...), $arrValue) : StringUtil::uuidToBin($arrValue[0]);
+ 	}
+ 
+ 	/**
+diff --git a/core-bundle/src/Controller/ContentElement/AbstractContentElementController.php b/core-bundle/src/Controller/ContentElement/AbstractContentElementController.php
+index b6014dec94a..d4b9f83ef29 100644
+--- a/core-bundle/src/Controller/ContentElement/AbstractContentElementController.php
++++ b/core-bundle/src/Controller/ContentElement/AbstractContentElementController.php
+@@ -15,6 +15,7 @@
+ use Contao\ContentModel;
+ use Contao\CoreBundle\Controller\AbstractFragmentController;
+ use Contao\CoreBundle\Twig\FragmentTemplate;
++use Contao\CoreBundle\Twig\ModelProxy;
+ use Contao\StringUtil;
+ use Symfony\Component\HttpFoundation\Request;
+ use Symfony\Component\HttpFoundation\Response;
+@@ -35,6 +36,9 @@ public function __invoke(Request $request, ContentModel $model, string $section,
+             $request->attributes->get('nestedFragments', []),
+         );
+ 
++        // Overwrite model data with model proxy to automatically expand virtual fields
++        $template->set('data', new ModelProxy($model));
++
+         $this->tagResponse($model);
+ 
+         return $this->getResponse($template, $model, $request);
+diff --git a/core-bundle/src/EventListener/VirtualFieldsMappingListener.php b/core-bundle/src/EventListener/VirtualFieldsMappingListener.php
+new file mode 100644
+index 00000000000..30c3d32bdb2
+--- /dev/null
++++ b/core-bundle/src/EventListener/VirtualFieldsMappingListener.php
+@@ -0,0 +1,66 @@
++<?php
++
++declare(strict_types=1);
++
++/*
++ * This file is part of Contao.
++ *
++ * (c) Leo Feyer
++ *
++ * @license LGPL-3.0-or-later
++ */
++
++namespace Contao\CoreBundle\EventListener;
++
++use Contao\CoreBundle\DependencyInjection\Attribute\AsHook;
++use Contao\DataContainer;
++use Contao\DC_Table;
++use Doctrine\DBAL\Platforms\MySQLPlatform;
++
++/**
++ * Adds "saveTo" automatically to fields without an "sql" definition. Defines
++ * "saveTo" targets automatically as "virtualTarget". Adds an "sql" definition
++ * automatically to virtual field targets.
++ */
++#[AsHook('loadDataContainer')]
++class VirtualFieldsMappingListener
++{
++    public function __construct(private readonly string $defaultStorageName = 'jsonData')
++    {
++    }
++
++    public function __invoke(string $table): void
++    {
++        if (!is_a(DataContainer::getDriverForTable($table), DC_Table::class, true)) {
++            return;
++        }
++
++        $targets = [];
++
++        $GLOBALS['TL_DCA'][$table]['fields'] = array_map(
++            function (array $config) use (&$targets): array {
++                // Automatically save to virtual field in DC_Table
++                if (!\array_key_exists('sql', $config) && !\array_key_exists('saveTo', $config) && !\array_key_exists('input_field_callback', $config) && !\array_key_exists('save_callback', $config)) {
++                    $config['saveTo'] = $this->defaultStorageName;
++                }
++
++                // Collect virtual field storage targets
++                if ($config['saveTo'] ?? null) {
++                    $targets[$config['saveTo']] = true;
++                }
++
++                return $config;
++            },
++            $GLOBALS['TL_DCA'][$table]['fields'],
++        );
++
++        // Configure virtual field targets
++        foreach (array_keys($targets) as $target) {
++            $GLOBALS['TL_DCA'][$table]['fields'][$target]['virtualTarget'] = true;
++
++            if (!($GLOBALS['TL_DCA'][$table]['fields'][$target]['sql'] ?? null)) {
++                $GLOBALS['TL_DCA'][$table]['fields'][$target]['sql'] = ['type' => 'json', 'length' => MySQLPlatform::LENGTH_LIMIT_MEDIUMTEXT, 'notnull' => false];
++            }
++        }
++    }
++}
+diff --git a/core-bundle/src/Search/Backend/Provider/TableDataContainerProvider.php b/core-bundle/src/Search/Backend/Provider/TableDataContainerProvider.php
+index 3c8048afd50..bdf9032eba7 100644
+--- a/core-bundle/src/Search/Backend/Provider/TableDataContainerProvider.php
++++ b/core-bundle/src/Search/Backend/Provider/TableDataContainerProvider.php
+@@ -236,6 +236,24 @@ private function extractSearchableContent(array $row, array $fieldsConfig, array
+         $searchableContent = [];
+ 
+         foreach (array_keys($searchableFields) as $field) {
++            if ($targetField = ($fieldsConfig[$field]['saveTo'] ?? null)) {
++                // Do nothing if target field is empty
++                if (!($row[$targetField] ?? null)) {
++                    continue;
++                }
++
++                // Expand storage of virtual fields
++                if (\is_string($row[$targetField])) {
++                    try {
++                        $row[$targetField] = json_decode($row[$targetField], true, flags: JSON_THROW_ON_ERROR);
++                    } catch (\JsonException) {
++                        $row[$targetField] = [];
++                    }
++
++                    $row = array_merge($row, $row[$targetField]);
++                }
++            }
++
+             if (isset($row[$field])) {
+                 $event = new FormatTableDataContainerDocumentEvent($row[$field], $fieldsConfig[$field] ?? []);
+                 $this->eventDispatcher->dispatch($event);
+diff --git a/core-bundle/src/Twig/ModelProxy.php b/core-bundle/src/Twig/ModelProxy.php
+new file mode 100644
+index 00000000000..c886e944c9f
+--- /dev/null
++++ b/core-bundle/src/Twig/ModelProxy.php
+@@ -0,0 +1,41 @@
++<?php
++
++declare(strict_types=1);
++
++/*
++ * This file is part of Contao.
++ *
++ * (c) Leo Feyer
++ *
++ * @license LGPL-3.0-or-later
++ */
++
++namespace Contao\CoreBundle\Twig;
++
++use Contao\Model;
++
++/**
++ * Simple proxy class to provide access to model data in Twig templates. We also
++ * implement JsonSerializable for the ContentElementTestCase.
++ */
++class ModelProxy implements \JsonSerializable
++{
++    public function __construct(private readonly Model $model)
++    {
++    }
++
++    public function __get(string $key): mixed
++    {
++        return $this->model->__get($key);
++    }
++
++    public function __isset(string $key)
++    {
++        return null !== $this->model->__get($key);
++    }
++
++    public function jsonSerialize(): mixed
++    {
++        return $this->model->row();
++    }
++}
+diff --git a/core-bundle/tests/Contao/DcTableTest.php b/core-bundle/tests/Contao/DcTableTest.php
+index 71d6efa2165..d22e4342166 100644
+--- a/core-bundle/tests/Contao/DcTableTest.php
++++ b/core-bundle/tests/Contao/DcTableTest.php
+@@ -12,9 +12,11 @@
+ 
+ namespace Contao\CoreBundle\Tests\Contao;
+ 
++use Contao\Config;
+ use Contao\CoreBundle\Tests\TestCase;
+ use Contao\DataContainer;
+ use Contao\DC_Table;
++use Contao\DcaLoader;
+ use Contao\System;
+ use Doctrine\DBAL\Connection;
+ use Doctrine\DBAL\Result;
+@@ -25,9 +27,9 @@ class DcTableTest extends TestCase
+ {
+     protected function tearDown(): void
+     {
+-        unset($GLOBALS['TL_DCA']);
++        unset($GLOBALS['TL_DCA'], $GLOBALS['TL_MIME']);
+ 
+-        $this->resetStaticProperties([System::class, DataContainer::class]);
++        $this->resetStaticProperties([System::class, DataContainer::class, Config::class, DcaLoader::class]);
+ 
+         parent::tearDown();
+     }
+diff --git a/core-bundle/tests/Contao/ModelTest.php b/core-bundle/tests/Contao/ModelTest.php
+index c236e4eb1d1..02534eca41f 100644
+--- a/core-bundle/tests/Contao/ModelTest.php
++++ b/core-bundle/tests/Contao/ModelTest.php
+@@ -12,10 +12,12 @@
+ 
+ namespace Contao\CoreBundle\Tests\Contao;
+ 
++use Contao\Config;
+ use Contao\CoreBundle\Doctrine\Schema\SchemaProvider;
+ use Contao\CoreBundle\Tests\Fixtures\Enum\IntBackedEnum;
+ use Contao\CoreBundle\Tests\Fixtures\Enum\StringBackedEnum;
+ use Contao\CoreBundle\Tests\TestCase;
++use Contao\DcaLoader;
+ use Contao\Model;
+ use Contao\System;
+ use Doctrine\DBAL\Connection;
+@@ -56,7 +58,9 @@ protected function setUp(): void
+ 
+     protected function tearDown(): void
+     {
+-        $this->resetStaticProperties([Model::class, System::class]);
++        unset($GLOBALS['TL_DCA'], $GLOBALS['TL_MIME']);
++
++        $this->resetStaticProperties([Model::class, System::class, Config::class, DcaLoader::class]);
+ 
+         parent::tearDown();
+     }
+@@ -179,6 +183,34 @@ public static function getEnumFieldValues(): iterable
+         yield [IntBackedEnum::class, 100, null];
+     }
+ 
++    public function testReturnsVirtualStorageValue(): void
++    {
++        $GLOBALS['TL_DCA']['tl_foobar']['fields'] = [
++            'foo' => [
++                'saveTo' => 'jsonData',
++            ],
++            'empty' => [
++                'saveTo' => 'jsonData',
++            ],
++        ];
++
++        $fooModel = new class() extends Model {
++            protected static $strTable = 'tl_foobar';
++
++            public function __construct()
++            {
++                $this->arrData = [
++                    'lorem' => 'ipsum',
++                    'jsonData' => json_encode(['foo' => 'bar'], JSON_THROW_ON_ERROR),
++                ];
++            }
++        };
++
++        $this->assertSame('ipsum', $fooModel->lorem);
++        $this->assertSame('bar', $fooModel->foo);
++        $this->assertNull($fooModel->empty);
++    }
++
+     private function createSchema(bool $fromDatabase): Schema
+     {
+         $schema = new Schema();
+diff --git a/core-bundle/tests/Contao/StringUtilTest.php b/core-bundle/tests/Contao/StringUtilTest.php
+index 3aae9659f59..8428e227413 100644
+--- a/core-bundle/tests/Contao/StringUtilTest.php
++++ b/core-bundle/tests/Contao/StringUtilTest.php
+@@ -684,4 +684,40 @@ public static function basicEntitiesProvider(): iterable
+             ],
+         ];
+     }
++
++    #[DataProvider('ensureStringUuidsProvider')]
++    public function testEnsureStringUuids(mixed $input, mixed $expected): void
++    {
++        $this->assertSame($expected, StringUtil::ensureStringUuids($input));
++    }
++
++    public static function ensureStringUuidsProvider(): iterable
++    {
++        yield 'Single binary UUID' => [
++            StringUtil::uuidToBin('0f075396-ed26-11ee-a657-14ac60298720'),
++            '0f075396-ed26-11ee-a657-14ac60298720',
++        ];
++
++        yield 'Serialized UUIDs' => [
++            serialize([StringUtil::uuidToBin('0f075374-ed26-11ee-a657-14ac60298720'), StringUtil::uuidToBin('0f07538b-ed26-11ee-a657-14ac60298720')]),
++            'a:2:{i:0;s:36:"0f075374-ed26-11ee-a657-14ac60298720";i:1;s:36:"0f07538b-ed26-11ee-a657-14ac60298720";}',
++        ];
++
++        yield 'Ignores regular string' => [
++            'Lorem',
++            'Lorem',
++        ];
++
++        $object = (object) [StringUtil::uuidToBin('0f075374-ed26-11ee-a657-14ac60298720'), StringUtil::uuidToBin('0f07538b-ed26-11ee-a657-14ac60298720')];
++
++        yield 'Ignores object' => [
++            $object,
++            $object,
++        ];
++
++        yield 'Ignores invalid UUID' => [
++            StringUtil::uuidToBin('0f075396-ed26-11ee-a657-14ac60298720').'-foobar',
++            StringUtil::uuidToBin('0f075396-ed26-11ee-a657-14ac60298720').'-foobar',
++        ];
++    }
+ }
+diff --git a/core-bundle/tests/Controller/ContentElement/ContentElementControllerTest.php b/core-bundle/tests/Controller/ContentElement/ContentElementControllerTest.php
+index 50f62f4e798..bf6c76009fe 100644
+--- a/core-bundle/tests/Controller/ContentElement/ContentElementControllerTest.php
++++ b/core-bundle/tests/Controller/ContentElement/ContentElementControllerTest.php
+@@ -214,7 +214,8 @@ public function testSetsTemplateContextForModernFragments(bool $backendScope): v
+         $this->assertSame('foo-id', $template['element_html_id']);
+         $this->assertSame('foo-class bar-class baz-class', $template['element_css_classes']);
+         $this->assertSame(['text' => 'foo', 'tag_name' => 'h3'], $template['headline']);
+-        $this->assertSame($model->row(), $template['data']);
++        $this->assertSame(serialize(['value' => 'foo', 'unit' => 'h3']), $template['data']['headline']);
++        $this->assertSame(serialize(['foo-id', 'foo-class']), $template['data']['cssID']);
+     }
+ 
+     public static function provideScope(): iterable
+diff --git a/core-bundle/tests/EventListener/VirtualFieldsMappingListenerTest.php b/core-bundle/tests/EventListener/VirtualFieldsMappingListenerTest.php
+new file mode 100644
+index 00000000000..58bd8d5ea08
+--- /dev/null
++++ b/core-bundle/tests/EventListener/VirtualFieldsMappingListenerTest.php
+@@ -0,0 +1,114 @@
++<?php
++
++declare(strict_types=1);
++
++/*
++ * This file is part of Contao.
++ *
++ * (c) Leo Feyer
++ *
++ * @license LGPL-3.0-or-later
++ */
++
++namespace Contao\CoreBundle\Tests\EventListener;
++
++use Contao\CoreBundle\EventListener\VirtualFieldsMappingListener;
++use Contao\CoreBundle\Tests\TestCase;
++use Contao\DC_File;
++use Contao\DC_Table;
++use Doctrine\DBAL\Platforms\MySQLPlatform;
++use PHPUnit\Framework\Attributes\DataProvider;
++
++class VirtualFieldsMappingListenerTest extends TestCase
++{
++    #[DataProvider('virtualFieldsMappingProvider')]
++    public function testVirtualFieldsMapping(array $fields, array $expected, string $dc = DC_Table::class): void
++    {
++        $GLOBALS['TL_DCA']['tl_foobar'] = [
++            'config' => [
++                'dataContainer' => $dc,
++            ],
++            'fields' => $fields,
++        ];
++
++        (new VirtualFieldsMappingListener())('tl_foobar');
++
++        $this->assertSame($expected, $GLOBALS['TL_DCA']['tl_foobar']['fields']);
++
++        unset($GLOBALS['TL_DCA']);
++    }
++
++    public static function virtualFieldsMappingProvider(): iterable
++    {
++        $defaultSql = ['type' => 'json', 'length' => MySQLPlatform::LENGTH_LIMIT_MEDIUMTEXT, 'notnull' => false];
++        $textSql = ['type' => 'text', 'length' => MySQLPlatform::LENGTH_LIMIT_MEDIUMTEXT, 'notnull' => false];
++
++        yield 'Adds saveTo and virtualTarget and sql' => [
++            [
++                'foobar' => ['inputType' => 'text'],
++            ],
++            [
++                'foobar' => ['inputType' => 'text', 'saveTo' => 'jsonData'],
++                'jsonData' => ['virtualTarget' => true, 'sql' => $defaultSql],
++            ],
++        ];
++
++        yield 'Does not change saveTo' => [
++            [
++                'foobar' => ['inputType' => 'text', 'saveTo' => 'fooData'],
++            ],
++            [
++                'foobar' => ['inputType' => 'text', 'saveTo' => 'fooData'],
++                'fooData' => ['virtualTarget' => true, 'sql' => $defaultSql],
++            ],
++        ];
++
++        yield 'Does not change sql' => [
++            [
++                'foobar' => ['inputType' => 'text'],
++                'jsonData' => ['sql' => $textSql],
++            ],
++            [
++                'foobar' => ['inputType' => 'text', 'saveTo' => 'jsonData'],
++                'jsonData' => ['sql' => $textSql, 'virtualTarget' => true],
++            ],
++        ];
++
++        yield 'Does not auto map with existing sql config' => [
++            [
++                'foobar' => ['inputType' => 'text', 'sql' => []],
++            ],
++            [
++                'foobar' => ['inputType' => 'text', 'sql' => []],
++            ],
++        ];
++
++        yield 'Does not auto map with existing input_field_callback' => [
++            [
++                'foobar' => ['inputType' => 'text', 'input_field_callback' => []],
++            ],
++            [
++                'foobar' => ['inputType' => 'text', 'input_field_callback' => []],
++            ],
++        ];
++
++        yield 'Does not auto map with existing save_callback' => [
++            [
++                'foobar' => ['inputType' => 'text', 'save_callback' => []],
++            ],
++            [
++                'foobar' => ['inputType' => 'text', 'save_callback' => []],
++            ],
++        ];
++
++        yield 'Does not auto map for non-DC_Table based DCAs' => [
++            [
++                'foobar' => ['inputType' => 'text'],
++            ],
++            [
++                'foobar' => ['inputType' => 'text'],
++            ],
++            DC_File::class,
++        ];
++    }
++}
+diff --git a/core-bundle/tests/Fixtures/table-data-container-provider/dca/tl_content.php b/core-bundle/tests/Fixtures/table-data-container-provider/dca/tl_content.php
+index aa6187aa6eb..70a75a6cc8f 100644
+--- a/core-bundle/tests/Fixtures/table-data-container-provider/dca/tl_content.php
++++ b/core-bundle/tests/Fixtures/table-data-container-provider/dca/tl_content.php
+@@ -28,5 +28,30 @@
+         'text' => [
+             'search' => true,
+         ],
++        'foo' => [
++            'search' => true,
++            'saveTo' => 'jsonData',
++        ],
++        'moo' => [
++            'search' => true,
++            'saveTo' => 'jsonData',
++        ],
++        'lorem' => [
++            'search' => true,
++            'saveTo' => 'emptyTarget',
++        ],
++        'ipsum' => [
++            'search' => true,
++            'saveTo' => 'invalidTarget',
++        ],
++        'jsonData' => [
++            'virtualTarget' => true,
++        ],
++        'emptyTarget' => [
++            'virtualTarget' => true,
++        ],
++        'invalidTarget' => [
++            'virtualTarget' => true,
++        ],
+     ],
+ ];
+diff --git a/core-bundle/tests/Routing/ContentUrlGeneratorTest.php b/core-bundle/tests/Routing/ContentUrlGeneratorTest.php
+index 125a37fe97e..f54571a4ced 100644
+--- a/core-bundle/tests/Routing/ContentUrlGeneratorTest.php
++++ b/core-bundle/tests/Routing/ContentUrlGeneratorTest.php
+@@ -13,13 +13,16 @@
+ namespace Contao\CoreBundle\Tests\Routing;
+ 
+ use Contao\ArticleModel;
++use Contao\Config;
+ use Contao\CoreBundle\Routing\Content\ContentUrlResolverInterface;
+ use Contao\CoreBundle\Routing\Content\ContentUrlResult;
+ use Contao\CoreBundle\Routing\ContentUrlGenerator;
+ use Contao\CoreBundle\Routing\Page\PageRegistry;
+ use Contao\CoreBundle\Routing\Page\PageRoute;
+ use Contao\CoreBundle\Tests\TestCase;
++use Contao\DcaLoader;
+ use Contao\PageModel;
++use Contao\System;
+ use Doctrine\ORM\EntityManagerInterface;
+ use PHPUnit\Framework\MockObject\MockObject;
+ use Symfony\Cmf\Component\Routing\RouteObjectInterface;
+@@ -27,6 +30,22 @@
+ 
+ class ContentUrlGeneratorTest extends TestCase
+ {
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        System::setContainer($this->getContainerWithContaoConfiguration());
++    }
++
++    protected function tearDown(): void
++    {
++        unset($GLOBALS['TL_MIME']);
++
++        $this->resetStaticProperties([System::class, DcaLoader::class, Config::class]);
++
++        parent::tearDown();
++    }
++
+     public function testGeneratesPageUrlUsingUrlGenerator(): void
+     {
+         $content = $this->mockPageModel();
+diff --git a/core-bundle/tests/Search/Backend/Provider/TableDataContainerProviderTest.php b/core-bundle/tests/Search/Backend/Provider/TableDataContainerProviderTest.php
+index fd8ee790e95..717a5b46eeb 100644
+--- a/core-bundle/tests/Search/Backend/Provider/TableDataContainerProviderTest.php
++++ b/core-bundle/tests/Search/Backend/Provider/TableDataContainerProviderTest.php
+@@ -67,6 +67,9 @@ public function testUpdateIndex(): void
+                     new Column('id', Type::getType(Types::INTEGER)),
+                     new Column('type', Type::getType(Types::STRING)),
+                     new Column('text', Type::getType(Types::STRING)),
++                    new Column('jsonData', Type::getType(Types::TEXT)),
++                    new Column('emptyTarget', Type::getType(Types::TEXT), ['notnull' => false]),
++                    new Column('invalidTarget', Type::getType(Types::TEXT), ['notnull' => false]),
+                 ]),
+                 new Table('tl_news', [
+                     new Column('id', Type::getType(Types::INTEGER)),
+@@ -84,6 +87,9 @@ public function testUpdateIndex(): void
+                         'id' => 1,
+                         'type' => 'text',
+                         'text' => '<p>This is <em>some</em> content.',
++                        'jsonData' => json_encode(['foo' => 'bar', 'moo' => 'koo'], JSON_THROW_ON_ERROR),
++                        'emptyTarget' => null,
++                        'invalidTarget' => 'this is not JSON',
+                     ],
+                 ],
+                 'tl_news' => [
+@@ -139,7 +145,7 @@ public function testUpdateIndex(): void
+         $this->assertSame('1', $documents[0]->getId());
+         $this->assertSame('contao.db.tl_content', $documents[0]->getType());
+         $this->assertSame('tl_content', $documents[0]->getMetadata()['table']);
+-        $this->assertSame('<p>This is <em>some</em> content.', $documents[0]->getSearchableContent());
++        $this->assertSame('<p>This is <em>some</em> content. bar koo', $documents[0]->getSearchableContent());
+         $this->assertSame('2', $documents[1]->getId());
+         $this->assertSame('contao.db.tl_news', $documents[1]->getType());
+         $this->assertSame('tl_news', $documents[1]->getMetadata()['table']);

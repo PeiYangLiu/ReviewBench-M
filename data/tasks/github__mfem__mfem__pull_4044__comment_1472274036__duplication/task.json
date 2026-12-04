@@ -1,0 +1,14 @@
+{
+  "id": "github__mfem__mfem__pull_4044__comment_1472274036__duplication",
+  "repo": "mfem/mfem",
+  "start_sha": "bc44bb9ebfc254a9d23dc56f4674c23e68109676",
+  "locality": {
+    "diff_hunk": "@@ -0,0 +1,194 @@\n+// Copyright (c) 2010-2023, Lawrence Livermore National Security, LLC. Produced\n+// at the Lawrence Livermore National Laboratory. All Rights reserved. See files\n+// LICENSE and NOTICE for details. LLNL-CODE-806117.\n+//\n+// This file is part of the MFEM library. For more information and source code\n+// availability visit https://mfem.org.\n+//\n+// MFEM is free software; you can redistribute it and/or modify it under the\n+// terms of the BSD-3 license. We welcome feedback and contributions, see file\n+// CONTRIBUTING.md for details.\n+\n+#ifndef MFEM_ATTRIBUTE_SETS\n+#define MFEM_ATTRIBUTE_SETS\n+\n+#include \"../config/config.hpp\"\n+#include \"../general/arrays_by_name.hpp\"\n+\n+#include <iostream>\n+#include <map>\n+#include <set>\n+#include <string>\n+\n+namespace mfem\n+{\n+\n+class AttributeSets\n+{\n+public:\n+   /// Named sets of element attributes\n+   ArraysByName<int> attr_sets;\n+\n+   /// Named sets of boundary attributes\n+   ArraysByName<int> bdr_attr_sets;\n+\n+   AttributeSets() {}\n+\n+   /// @brief Create a copy of the internal data to the provided @a copy.\n+   void Copy(AttributeSets &copy) const;\n+\n+   /// @brief Return true if any named sets are currently been defined\n+   bool SetsExist() const;\n+\n+   /// @brief Return all attribute set names as an STL set\n+   std::set<std::string> GetAttributeSetNames() const;\n+\n+   /// @brief Return all boundary attribute set names as an STL set\n+   std::set<std::string> GetBdrAttributeSetNames() const;",
+    "line": 47,
+    "path": "mesh/attribute_sets.hpp",
+    "start_line": 47
+  },
+  "category": "duplication",
+  "task_instruction": "There is a lot of duplication in this class for `Attribute` and `BdrAttribute`, although the functionality is the same for both. This duplication could be eliminated by just having `Attribute`, which would require `attribute_sets` and `bdr_attribute_sets` in the `Mesh` class. This would mean some lines of code for `attribute_sets` would be copied for `bdr_attribute_sets` in `Mesh`, but it seems like less duplication. In some places, there are already separate calls for `attribute_sets.attr_sets` and `attribute_sets.bdr_attr_sets`, which would not require further duplication.",
+  "inferred_language": "C++"
+}

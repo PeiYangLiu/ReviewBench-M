@@ -1,0 +1,51 @@
+{
+  "session_files": [
+    {
+      "content": "use libp2p_gossipsub::{Behaviour, Config, IdentTopic, MessageAuthenticity};\nuse libp2p_identity::Keypair;\n\n#[test]\nfn public_behaviour_subscribes_and_unsubscribes_a_topic() {\n    let identity = Keypair::generate_ed25519();\n    let mut behaviour: Behaviour = Behaviour::new(\n        MessageAuthenticity::Signed(identity),\n        Config::default(),\n    )\n    .expect(\"construct gossipsub behaviour\");\n    let topic = IdentTopic::new(\"reviewbench/oracle\");\n\n    assert!(behaviour.subscribe(&topic).expect(\"subscribe topic\"));\n    assert!(behaviour.unsubscribe(&topic).expect(\"unsubscribe topic\"));\n    assert!(!behaviour.unsubscribe(&topic).expect(\"repeat unsubscribe\"));\n}\n",
+      "path": "protocols/gossipsub/tests/oracle_session.rs",
+      "purpose": "Subscribe and unsubscribe a real topic through the public gossipsub Behaviour API."
+    },
+    {
+      "path": "protocols/gossipsub/tests/oracle.start.Cargo.lock",
+      "purpose": "Pin the exact-start workspace dependency graph.",
+      "source": "session/058/start.Cargo.lock"
+    },
+    {
+      "path": "protocols/gossipsub/tests/oracle.golden.Cargo.lock",
+      "purpose": "Pin the target-era workspace dependency graph required by the cohesive protocol source.",
+      "source": "session/058/golden.Cargo.lock"
+    }
+  ],
+  "environment_replacements": [
+    {
+      "path": "protocols/gossipsub/Cargo.toml",
+      "reason": "Match each source variant to the commit-era asynchronous-codec API without changing production behavior.",
+      "start_new": "asynchronous-codec = \"0.6\"",
+      "start_old": "asynchronous-codec = \"0.6\""
+    },
+    {
+      "path": "misc/quick-protobuf-codec/Cargo.toml",
+      "reason": "Match the cohesive protobuf codec source to asynchronous-codec 0.7 only in the golden variant.",
+      "start_new": "asynchronous-codec = { version = \"0.6\" }",
+      "start_old": "asynchronous-codec = { version = \"0.6\" }"
+    },
+    {
+      "path": "protocols/gossipsub/Cargo.toml",
+      "reason": "Match the golden protocol source to unsigned-varint 0.8 while preserving the exact-start dependency.",
+      "start_new": "unsigned-varint = { version = \"0.7.2\"",
+      "start_old": "unsigned-varint = { version = \"0.7.2\""
+    },
+    {
+      "path": "misc/quick-protobuf-codec/Cargo.toml",
+      "reason": "Match the cohesive golden protobuf codec source to unsigned-varint 0.8.",
+      "start_new": "unsigned-varint = { version = \"0.7\"",
+      "start_old": "unsigned-varint = { version = \"0.7\""
+    },
+    {
+      "new": "",
+      "old": "[dev-dependencies]\nasync-std = { version = \"1.6.3\", features = [\"unstable\"] }\nhex = \"0.4.2\"\nlibp2p-core = { workspace = true }\nlibp2p-yamux = { workspace = true }\nlibp2p-noise = { workspace = true }\nlibp2p-swarm-test = { path = \"../../swarm-test\" }\nquickcheck = { workspace = true }\ntracing-subscriber = { version = \"0.3\", features = [\"env-filter\"] }\n",
+      "path": "protocols/gossipsub/Cargo.toml",
+      "reason": "Exclude unrelated repository test-network dependencies; the session target uses only public production dependencies."
+    }
+  ]
+}

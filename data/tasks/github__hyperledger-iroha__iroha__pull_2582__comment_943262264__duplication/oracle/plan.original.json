@@ -1,0 +1,18 @@
+{
+  "session_files": [
+    {
+      "path": "data_model/tests/oracle_expr.rs",
+      "content": "//! Oracle behavior test driving the public iroha_data_model expression API.\n//!\n//! On the exact-start tree the arithmetic expression types (`Add`, `Subtract`)\n//! and their `new`/`len`/`From` impls are hand-written in\n//! data_model/src/expression.rs. On the source-only-golden tree the same public\n//! items are produced by the `gen_expr_and_impls!` macro. The operand-count\n//! behavior is identical on both trees, so this test passes on both while, on\n//! the start tree, executing the reviewed hand-written `len` bodies (deleted OLD\n//! lines) via the crate's public API.\n\nuse iroha_data_model::expression::{Add, Subtract};\n\n#[test]\nfn arithmetic_expression_len_counts_operands() {\n    // Two raw u32 operands (len 1 each) plus the expression node itself.\n    let add = Add::new(2_u32, 3_u32);\n    assert_eq!(add.len(), 3, \"Add over two raw values must count 3 nodes\");\n\n    let subtract = Subtract::new(10_u32, 4_u32);\n    assert_eq!(\n        subtract.len(),\n        3,\n        \"Subtract over two raw values must count 3 nodes\"\n    );\n\n    // Nested (2 + 3) - 4: three leaf operands plus the Add and Subtract nodes.\n    let nested = Subtract::new(Add::new(2_u32, 3_u32), 4_u32);\n    assert_eq!(\n        nested.len(),\n        5,\n        \"nested arithmetic expression must count 5 nodes\"\n    );\n}\n",
+      "purpose": "Drives public iroha_data_model::expression::{Add,Subtract}::new + len. On the start tree this executes the deleted OLD hand-written `len` bodies in data_model/src/expression.rs; on the golden tree it executes the macro-generated equivalents. Observable operand counts (3, 3, 5) are identical on both trees."
+    }
+  ],
+  "environment_replacements": [
+    {
+      "path": "data_model/Cargo.toml",
+      "old": "[dev-dependencies]\niroha_core = { path = \"../core\", version = \"=2.0.0-pre-rc.7\" }\niroha_client = { path = \"../client\", version = \"=2.0.0-pre-rc.7\" }\niroha = { path = \"../cli\" }\nhex = { version = \"0.4.0\", default-features = false, features = [\"alloc\", \"serde\"] }\n\ntest_network = { path = \"../core/test_network\", version = \"=2.0.0-pre-rc.7\" }\n\ntokio = { version = \"1.6.0\", features = [\"rt\", \"rt-multi-thread\"]}\ntrybuild = \"1.0.53\"\ncriterion = \"0.3\"\n\n[[bench]]\nname = \"time_event_filter\"\nharness = false",
+      "new": "[dev-dependencies]",
+      "count": 1,
+      "reason": "The oracle integration test only needs iroha_data_model itself. Strip the heavy dev-dependencies (iroha_core, iroha_client, iroha cli, test_network) and the criterion bench so `cargo test -p iroha_data_model --test oracle_expr` builds only the data_model dep tree instead of the whole workspace. data_model/Cargo.toml is byte-identical at start and target, so one replacement serves both variants; the removed targets (data_model.rs, ui.rs, benches) are never selected by --test oracle_expr."
+    }
+  ]
+}

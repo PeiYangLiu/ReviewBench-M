@@ -1,0 +1,997 @@
+diff --git a/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/DeleteKeystoresAcceptanceTest.java b/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/DeleteKeystoresAcceptanceTest.java
+new file mode 100644
+index 000000000..3077fbdbb
+--- /dev/null
++++ b/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/DeleteKeystoresAcceptanceTest.java
+@@ -0,0 +1,173 @@
++/*
++ * Copyright 2021 ConsenSys AG.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
++ * the License. You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
++ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
++ * specific language governing permissions and limitations under the License.
++ */
++package tech.pegasys.web3signer.tests.keymanager;
++
++import static org.assertj.core.api.Assertions.assertThat;
++import static org.hamcrest.CoreMatchers.is;
++
++import tech.pegasys.web3signer.core.service.http.handlers.keymanager.delete.DeleteKeystoresRequestBody;
++
++import java.io.IOException;
++import java.net.URISyntaxException;
++
++import com.fasterxml.jackson.databind.ObjectMapper;
++import io.restassured.http.ContentType;
++import io.restassured.response.Response;
++import io.vertx.core.json.JsonArray;
++import io.vertx.core.json.JsonObject;
++import org.junit.jupiter.api.Test;
++
++public class DeleteKeystoresAcceptanceTest extends KeyManagerTestBase {
++
++  private final String singleEntrySlashingData =
++      "{\"metadata\" : {\n"
++          + "  \"interchange_format_version\" : \"5\",\n"
++          + "  \"genesis_validators_root\" : \"0x04700007fabc8282644aed6d1c7c9e21d38a03a0c4ba193f3afe428824b3a673\"\n"
++          + "},\n"
++          + "\"data\" : [ {\n"
++          + "  \"pubkey\" : \"0x98d083489b3b06b8740da2dfec5cc3c01b2086363fe023a9d7dc1f907633b1ff11f7b99b19e0533e969862270061d884\",\n"
++          + "  \"signed_blocks\" : [ {\n"
++          + "    \"slot\" : \"12345\",\n"
++          + "    \"signing_root\" : \"0x4ff6f743a43f3b4f95350831aeaf0a122a1a392922c45d804280284a69eb850b\"\n"
++          + "  } ],\n"
++          + "  \"signed_attestations\" : [ {\n"
++          + "    \"source_epoch\" : \"5\",\n"
++          + "    \"target_epoch\" : \"6\",\n"
++          + "    \"signing_root\" : \"0x30752da173420e64a66f6ca6b97c55a96390a3158a755ecd277812488bb84e57\"\n"
++          + "  } ]\n"
++          + "} ]\n"
++          + "}";
++
++  private final String emptySlashingData =
++      "{\"metadata\" : {\n"
++          + "  \"interchange_format_version\" : \"5\",\n"
++          + "  \"genesis_validators_root\" : \"0x04700007fabc8282644aed6d1c7c9e21d38a03a0c4ba193f3afe428824b3a673\"\n"
++          + "},\n"
++          + "\"data\" : [ ]\n"
++          + "}";
++
++  @Test
++  public void invalidRequestBodyReturnsError() throws URISyntaxException {
++    setupSignerWithKeyManagerApi(true);
++    final Response response = callDeleteKeystores("{\"invalid\": \"json body\"}");
++    response.then().assertThat().statusCode(400);
++  }
++
++  @Test
++  public void deletingNonExistingKeyReturnNotFound() throws URISyntaxException {
++    createBlsKey("eth2/bls_keystore_2.json", "otherpassword");
++    setupSignerWithKeyManagerApi(true);
++    callDeleteKeystores(composeRequestBody())
++        .then()
++        .contentType(ContentType.JSON)
++        .assertThat()
++        .statusCode(200)
++        .body("data[0].status", is("not_found"))
++        .and()
++        .body("slashing_protection", is(emptySlashingData));
++  }
++
++  @Test
++  public void deletingExistingKeyReturnDeleted() throws URISyntaxException {
++    createBlsKey("eth2/bls_keystore.json", "somepassword");
++    setupSignerWithKeyManagerApi(true);
++    callDeleteKeystores(composeRequestBody())
++        .then()
++        .contentType(ContentType.JSON)
++        .assertThat()
++        .statusCode(200)
++        .body("data[0].status", is("deleted"))
++        .and()
++        .body("slashing_protection", is(singleEntrySlashingData));
++  }
++
++  @Test
++  public void deletingExistingTwiceReturnsNotActive() throws URISyntaxException {
++    createBlsKey("eth2/bls_keystore.json", "somepassword");
++    setupSignerWithKeyManagerApi(true);
++    callDeleteKeystores(composeRequestBody())
++        .then()
++        .contentType(ContentType.JSON)
++        .assertThat()
++        .statusCode(200)
++        .body("data[0].status", is("deleted"))
++        .and()
++        .body("slashing_protection", is(singleEntrySlashingData));
++
++    // call API again with same key should return not_active with the same exported slashing
++    // protection data
++    callDeleteKeystores(composeRequestBody())
++        .then()
++        .contentType(ContentType.JSON)
++        .assertThat()
++        .statusCode(200)
++        .body("data[0].status", is("not_active"))
++        .and()
++        .body("slashing_protection", is(singleEntrySlashingData));
++  }
++
++  @Test
++  public void deletingRemovesSignerFromActiveSigners() throws URISyntaxException {
++    final String firstPubkey = createBlsKey("eth2/bls_keystore.json", "somepassword");
++    final String secondPubKey = createBlsKey("eth2/bls_keystore_2.json", "otherpassword");
++    setupSignerWithKeyManagerApi(true);
++
++    callListKeys()
++        .then()
++        .statusCode(200)
++        .contentType(ContentType.JSON)
++        .body("data.size()", is(2))
++        .and()
++        .body("data[0].validating_pubkey", is(firstPubkey))
++        .and()
++        .body("data[1].validating_pubkey", is(secondPubKey));
++
++    callDeleteKeystores(composeRequestBody())
++        .then()
++        .contentType(ContentType.JSON)
++        .assertThat()
++        .statusCode(200)
++        .body("data[0].status", is("deleted"))
++        .and()
++        .body("slashing_protection", is(singleEntrySlashingData));
++
++    callListKeys()
++        .then()
++        .statusCode(200)
++        .contentType(ContentType.JSON)
++        .body("data.size()", is(1))
++        .and()
++        .body("data[0].validating_pubkey", is(secondPubKey));
++  }
++
++  @Test
++  public void testRequestBodyParsing() throws IOException {
++    final ObjectMapper objectMapper = new ObjectMapper();
++    final DeleteKeystoresRequestBody parsedBody =
++        objectMapper.readValue(composeRequestBody(), DeleteKeystoresRequestBody.class);
++    assertThat(parsedBody.getPubkeys().get(0))
++        .isEqualTo(
++            "0x98d083489b3b06b8740da2dfec5cc3c01b2086363fe023a9d7dc1f907633b1ff11f7b99b19e0533e969862270061d884");
++  }
++
++  private String composeRequestBody() {
++    final JsonObject requestBody =
++        new JsonObject()
++            .put(
++                "pubkeys",
++                new JsonArray()
++                    .add(
++                        "0x98d083489b3b06b8740da2dfec5cc3c01b2086363fe023a9d7dc1f907633b1ff11f7b99b19e0533e969862270061d884"));
++    return requestBody.toString();
++  }
++}
+diff --git a/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/ImportKeystoresAcceptanceTest.java b/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/ImportKeystoresAcceptanceTest.java
+index e16737aa0..5f6c19d8d 100644
+--- a/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/ImportKeystoresAcceptanceTest.java
++++ b/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/ImportKeystoresAcceptanceTest.java
+@@ -40,7 +40,7 @@ public class ImportKeystoresAcceptanceTest extends KeyManagerTestBase {
+       "0x98d083489b3b06b8740da2dfec5cc3c01b2086363fe023a9d7dc1f907633b1ff11f7b99b19e0533e969862270061d884";
+ 
+   @Test
+-  public void invalidRequestBodyReturnsError() {
++  public void invalidRequestBodyReturnsError() throws URISyntaxException {
+     setupSignerWithKeyManagerApi();
+     final Response response = callImportKeystores("{\"invalid\": \"json body\"}");
+     response.then().assertThat().statusCode(400);
+@@ -54,7 +54,7 @@ public void mismatchKeysAndPasswordsReturnsError() throws IOException, URISyntax
+   }
+ 
+   @Test
+-  public void emptyKeystoresReturnSuccess() {
++  public void emptyKeystoresReturnSuccess() throws URISyntaxException {
+     setupSignerWithKeyManagerApi();
+     final Response response = callImportKeystores("{\"keystores\": [], \"passwords\": [] }");
+     response.then().assertThat().statusCode(200);
+@@ -161,6 +161,7 @@ public void importLoadsSlashingData() throws IOException, URISyntaxException {
+     callImportKeystores(composeRequestBody()).then().statusCode(200);
+     final List<Map<String, Object>> validatorsAfter =
+         jdbi.withHandle(h -> h.select("SELECT * from validators").mapToMap().list());
++
+     // assert that only one pubkey got inserted
+     assertThat(validatorsAfter).hasSize(1);
+     assertThat(validatorsAfter.get(0).get("public_key"))
+diff --git a/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/KeyManagerTestBase.java b/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/KeyManagerTestBase.java
+index 0bd936ce0..62ab9d453 100644
+--- a/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/KeyManagerTestBase.java
++++ b/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/KeyManagerTestBase.java
+@@ -13,7 +13,9 @@
+ package tech.pegasys.web3signer.tests.keymanager;
+ 
+ import static io.restassured.RestAssured.given;
++import static org.assertj.core.api.Assertions.assertThat;
+ import static tech.pegasys.web3signer.core.signing.KeyType.BLS;
++import static tech.pegasys.web3signer.dsl.utils.WaitUtils.waitFor;
+ 
+ import tech.pegasys.signers.bls.keystore.KeyStore;
+ import tech.pegasys.signers.bls.keystore.KeyStoreLoader;
+@@ -22,6 +24,7 @@
+ import tech.pegasys.teku.bls.BLSKeyPair;
+ import tech.pegasys.teku.bls.BLSPublicKey;
+ import tech.pegasys.teku.bls.BLSSecretKey;
++import tech.pegasys.web3signer.dsl.signer.Signer;
+ import tech.pegasys.web3signer.dsl.signer.SignerConfigurationBuilder;
+ import tech.pegasys.web3signer.dsl.utils.MetadataFileHelpers;
+ import tech.pegasys.web3signer.tests.AcceptanceTestBase;
+@@ -50,7 +53,12 @@ public class KeyManagerTestBase extends AcceptanceTestBase {
+ 
+   @TempDir protected Path testDirectory;
+ 
+-  protected void setupSignerWithKeyManagerApi() {
++  protected void setupSignerWithKeyManagerApi() throws URISyntaxException {
++    setupSignerWithKeyManagerApi(false);
++  }
++
++  protected void setupSignerWithKeyManagerApi(final boolean insertSlashingProtectionData)
++      throws URISyntaxException {
+     final SignerConfigurationBuilder builder = new SignerConfigurationBuilder();
+     builder
+         .withKeyStoreDirectory(testDirectory)
+@@ -63,6 +71,23 @@ protected void setupSignerWithKeyManagerApi() {
+     startSigner(builder.build());
+     final Jdbi jdbi = Jdbi.create(signer.getSlashingDbUrl(), DB_USERNAME, DB_PASSWORD);
+     jdbi.withHandle(h -> h.execute("DELETE FROM validators"));
++
++    if (insertSlashingProtectionData) {
++      final SignerConfigurationBuilder importBuilder = new SignerConfigurationBuilder();
++      importBuilder
++          .withMode("eth2")
++          .withSlashingEnabled(true)
++          .withSlashingProtectionDbUrl(signer.getSlashingDbUrl())
++          .withSlashingProtectionDbUsername(DB_USERNAME)
++          .withSlashingProtectionDbPassword(DB_PASSWORD)
++          .withKeyStoreDirectory(testDirectory)
++          .withSlashingImportPath(getResourcePath("slashing/slashingImport_two_entries.json"))
++          .withHttpPort(12345); // prevent wait for Ports file in AT
++
++      final Signer importSigner = new Signer(importBuilder.build(), null);
++      importSigner.start();
++      waitFor(() -> assertThat(importSigner.isRunning()).isFalse());
++    }
+   }
+ 
+   public Response callListKeys() {
+@@ -77,12 +102,20 @@ public Response callImportKeystores(final String body) {
+         .post(KEYSTORE_ENDPOINT);
+   }
+ 
+-  protected void createBlsKey(String keystorePath, String password) throws URISyntaxException {
++  public Response callDeleteKeystores(final String body) {
++    return given()
++        .baseUri(signer.getUrl())
++        .contentType(ContentType.JSON)
++        .body(body)
++        .delete(KEYSTORE_ENDPOINT);
++  }
++
++  protected String createBlsKey(String keystorePath, String password) throws URISyntaxException {
+     final Path keystoreFile =
+         Path.of(new File(Resources.getResource(keystorePath).toURI()).getAbsolutePath());
+     final KeyStoreData keyStoreData = KeyStoreLoader.loadFromFile(keystoreFile);
+     final Bytes privateKey = KeyStore.decrypt(password, keyStoreData);
+-    createKeystoreYamlFile(privateKey.toHexString());
++    return createKeystoreYamlFile(privateKey.toHexString());
+   }
+ 
+   protected void validateApiResponse(
+@@ -101,11 +134,14 @@ protected String createKeystoreYamlFile(final String privateKey) {
+   }
+ 
+   protected String readFile(final String filePath) throws IOException, URISyntaxException {
+-    final Path keystoreFile =
+-        Path.of(new File(Resources.getResource(filePath).toURI()).getAbsolutePath());
++    final Path keystoreFile = getResourcePath(filePath);
+     return Files.readString(keystoreFile);
+   }
+ 
++  protected Path getResourcePath(final String filePath) throws URISyntaxException {
++    return Path.of(new File(Resources.getResource(filePath).toURI()).getAbsolutePath());
++  }
++
+   protected String createRawPrivateKeyFile(final String privateKey) {
+     final BLSSecretKey key = BLSSecretKey.fromBytes(Bytes32.fromHexString(privateKey));
+     final BLSKeyPair keyPair = new BLSKeyPair(key);
+diff --git a/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/ListKeysAcceptanceTest.java b/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/ListKeysAcceptanceTest.java
+index 5776276a6..7b4151872 100644
+--- a/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/ListKeysAcceptanceTest.java
++++ b/acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/ListKeysAcceptanceTest.java
+@@ -18,6 +18,8 @@
+ import static org.hamcrest.Matchers.hasItems;
+ import static org.hamcrest.Matchers.is;
+ 
++import java.net.URISyntaxException;
++
+ import io.restassured.http.ContentType;
+ import org.awaitility.Awaitility;
+ import org.junit.jupiter.api.Test;
+@@ -29,27 +31,27 @@ public class ListKeysAcceptanceTest extends KeyManagerTestBase {
+       "32ae313afff2daa2ef7005a7f834bdf291855608fe82c24d30be6ac2017093a8";
+ 
+   @Test
+-  public void noLoadedKeysReturnsEmptyPublicKeyResponse() {
++  public void noLoadedKeysReturnsEmptyPublicKeyResponse() throws URISyntaxException {
+     setupSignerWithKeyManagerApi();
+     validateApiResponse(callListKeys(), "data", empty());
+   }
+ 
+   @Test
+-  public void loadedKeysAreReturnedInPublicKeyResponse() {
++  public void loadedKeysAreReturnedInPublicKeyResponse() throws URISyntaxException {
+     final String pubkey = createKeystoreYamlFile(BLS_PRIVATE_KEY_1);
+     setupSignerWithKeyManagerApi();
+     validateApiResponse(callListKeys(), "data.validating_pubkey", hasItem(pubkey));
+   }
+ 
+   @Test
+-  public void pathIsReturnedForKeystoreFiles() {
++  public void pathIsReturnedForKeystoreFiles() throws URISyntaxException {
+     createKeystoreYamlFile(BLS_PRIVATE_KEY_1);
+     setupSignerWithKeyManagerApi();
+     validateApiResponse(callListKeys(), "data.derivation_path", hasItem("m/12381/3600/0/0/0"));
+   }
+ 
+   @Test
+-  public void additionalPublicKeyAreReportedAfterReload() {
++  public void additionalPublicKeyAreReportedAfterReload() throws URISyntaxException {
+     final String firstPubKey = createKeystoreYamlFile(BLS_PRIVATE_KEY_1);
+     setupSignerWithKeyManagerApi();
+     validateApiResponse(callListKeys(), "data.validating_pubkey", hasItem(firstPubKey));
+@@ -67,14 +69,14 @@ public void additionalPublicKeyAreReportedAfterReload() {
+   }
+ 
+   @Test
+-  public void nonKeystoreKeysAreReadOnly() {
++  public void nonKeystoreKeysAreReadOnly() throws URISyntaxException {
+     createRawPrivateKeyFile(BLS_PRIVATE_KEY_1);
+     setupSignerWithKeyManagerApi();
+     validateApiResponse(callListKeys(), "data.readonly", hasItems(true));
+   }
+ 
+   @Test
+-  public void canReturnBothReadOnlyAndEditableKeystores() {
++  public void canReturnBothReadOnlyAndEditableKeystores() throws URISyntaxException {
+     final String firstPubkey = createKeystoreYamlFile(BLS_PRIVATE_KEY_1);
+     final String secondPubKey = createRawPrivateKeyFile(BLS_PRIVATE_KEY_2);
+     setupSignerWithKeyManagerApi();
+diff --git a/core/src/main/java/tech/pegasys/web3signer/core/Eth2Runner.java b/core/src/main/java/tech/pegasys/web3signer/core/Eth2Runner.java
+index 54c648d0e..88ca801a3 100644
+--- a/core/src/main/java/tech/pegasys/web3signer/core/Eth2Runner.java
++++ b/core/src/main/java/tech/pegasys/web3signer/core/Eth2Runner.java
+@@ -14,6 +14,7 @@
+ 
+ import static tech.pegasys.web3signer.core.service.http.OpenApiOperationsId.ETH2_LIST;
+ import static tech.pegasys.web3signer.core.service.http.OpenApiOperationsId.ETH2_SIGN;
++import static tech.pegasys.web3signer.core.service.http.OpenApiOperationsId.KEYMANAGER_DELETE;
+ import static tech.pegasys.web3signer.core.service.http.OpenApiOperationsId.KEYMANAGER_IMPORT;
+ import static tech.pegasys.web3signer.core.service.http.OpenApiOperationsId.KEYMANAGER_LIST;
+ import static tech.pegasys.web3signer.core.service.http.OpenApiOperationsId.RELOAD;
+@@ -38,6 +39,7 @@
+ import tech.pegasys.web3signer.core.multikey.metadata.yubihsm.YubiHsmOpaqueDataProvider;
+ import tech.pegasys.web3signer.core.service.http.SigningObjectMapperFactory;
+ import tech.pegasys.web3signer.core.service.http.handlers.LogErrorHandler;
++import tech.pegasys.web3signer.core.service.http.handlers.keymanager.delete.DeleteKeystoresHandler;
+ import tech.pegasys.web3signer.core.service.http.handlers.keymanager.imports.ImportKeystoresHandler;
+ import tech.pegasys.web3signer.core.service.http.handlers.keymanager.list.ListKeystoresHandler;
+ import tech.pegasys.web3signer.core.service.http.handlers.signing.SignerForIdentifier;
+@@ -178,6 +180,13 @@ private void registerEth2Routes(
+               new ImportKeystoresHandler(
+                   objectMapper, config.getKeyConfigPath(), slashingProtection, blsSignerProvider),
+               false));
++
++      routerFactory.addHandlerByOperationId(
++          KEYMANAGER_DELETE.name(),
++          new BlockingHandlerDecorator(
++              new DeleteKeystoresHandler(
++                  objectMapper, config.getKeyConfigPath(), slashingProtection, blsSignerProvider),
++              false));
+     }
+   }
+ 
+diff --git a/core/src/main/java/tech/pegasys/web3signer/core/service/http/OpenApiOperationsId.java b/core/src/main/java/tech/pegasys/web3signer/core/service/http/OpenApiOperationsId.java
+index 630b1db78..4b3562010 100644
+--- a/core/src/main/java/tech/pegasys/web3signer/core/service/http/OpenApiOperationsId.java
++++ b/core/src/main/java/tech/pegasys/web3signer/core/service/http/OpenApiOperationsId.java
+@@ -22,4 +22,5 @@ public enum OpenApiOperationsId {
+   UPCHECK,
+   KEYMANAGER_LIST,
+   KEYMANAGER_IMPORT,
++  KEYMANAGER_DELETE,
+ }
+diff --git a/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoreResult.java b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoreResult.java
+new file mode 100644
+index 000000000..f30256f09
+--- /dev/null
++++ b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoreResult.java
+@@ -0,0 +1,39 @@
++/*
++ * Copyright 2021 ConsenSys AG.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
++ * the License. You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
++ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
++ * specific language governing permissions and limitations under the License.
++ */
++package tech.pegasys.web3signer.core.service.http.handlers.keymanager.delete;
++
++import com.fasterxml.jackson.annotation.JsonCreator;
++import com.fasterxml.jackson.annotation.JsonProperty;
++
++public class DeleteKeystoreResult {
++  private final DeleteKeystoreStatus status;
++  private final String message;
++
++  @JsonCreator
++  public DeleteKeystoreResult(
++      @JsonProperty("status") DeleteKeystoreStatus status,
++      @JsonProperty("message") String message) {
++    this.status = status;
++    this.message = message;
++  }
++
++  @JsonProperty("status")
++  public DeleteKeystoreStatus getStatus() {
++    return status;
++  }
++
++  @JsonProperty("message")
++  public String getMessage() {
++    return message;
++  }
++}
+diff --git a/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoreStatus.java b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoreStatus.java
+new file mode 100644
+index 000000000..65f13c8d6
+--- /dev/null
++++ b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoreStatus.java
+@@ -0,0 +1,26 @@
++/*
++ * Copyright 2021 ConsenSys AG.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
++ * the License. You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
++ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
++ * specific language governing permissions and limitations under the License.
++ */
++package tech.pegasys.web3signer.core.service.http.handlers.keymanager.delete;
++
++import com.fasterxml.jackson.annotation.JsonProperty;
++
++public enum DeleteKeystoreStatus {
++  @JsonProperty("deleted")
++  DELETED,
++  @JsonProperty("not_active")
++  NOT_ACTIVE,
++  @JsonProperty("not_found")
++  NOT_FOUND,
++  @JsonProperty("error")
++  ERROR
++}
+diff --git a/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoresHandler.java b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoresHandler.java
+new file mode 100644
+index 000000000..973cc16ab
+--- /dev/null
++++ b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoresHandler.java
+@@ -0,0 +1,229 @@
++/*
++ * Copyright 2021 ConsenSys AG.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
++ * the License. You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
++ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
++ * specific language governing permissions and limitations under the License.
++ */
++package tech.pegasys.web3signer.core.service.http.handlers.keymanager.delete;
++
++import static io.vertx.core.http.HttpHeaders.CONTENT_TYPE;
++import static tech.pegasys.web3signer.core.service.http.handlers.ContentTypes.JSON_UTF_8;
++
++import tech.pegasys.signers.bls.keystore.KeyStoreLoader;
++import tech.pegasys.signers.bls.keystore.model.KeyStoreData;
++import tech.pegasys.web3signer.core.multikey.metadata.FileKeyStoreMetadata;
++import tech.pegasys.web3signer.core.multikey.metadata.SigningMetadata;
++import tech.pegasys.web3signer.core.multikey.metadata.parser.YamlSignerParser;
++import tech.pegasys.web3signer.core.signing.ArtifactSignerProvider;
++import tech.pegasys.web3signer.core.signing.KeyType;
++import tech.pegasys.web3signer.core.util.IdentifierUtils;
++import tech.pegasys.web3signer.slashingprotection.SlashingProtection;
++
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.util.AbstractMap;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Map;
++import java.util.Objects;
++import java.util.Optional;
++import java.util.Set;
++import java.util.stream.Collectors;
++import java.util.stream.Stream;
++
++import com.fasterxml.jackson.core.JsonProcessingException;
++import com.fasterxml.jackson.databind.ObjectMapper;
++import io.vertx.core.Handler;
++import io.vertx.ext.web.RoutingContext;
++import io.vertx.ext.web.api.RequestParameters;
++import org.apache.commons.io.FilenameUtils;
++import org.apache.logging.log4j.LogManager;
++import org.apache.logging.log4j.Logger;
++import org.apache.tuweni.bytes.Bytes;
++
++public class DeleteKeystoresHandler implements Handler<RoutingContext> {
++
++  private static final Logger LOG = LogManager.getLogger();
++  public static final int SUCCESS = 200;
++  public static final int BAD_REQUEST = 400;
++  public static final int SERVER_ERROR = 500;
++
++  private final ObjectMapper objectMapper;
++  private final Path keystorePath;
++  private final Optional<SlashingProtection> slashingProtection;
++  private final ArtifactSignerProvider signerProvider;
++
++  public DeleteKeystoresHandler(
++      final ObjectMapper objectMapper,
++      final Path keystorePath,
++      final Optional<SlashingProtection> slashingProtection,
++      final ArtifactSignerProvider signerProvider) {
++    this.objectMapper = objectMapper;
++    this.keystorePath = keystorePath;
++    this.slashingProtection = slashingProtection;
++    this.signerProvider = signerProvider;
++  }
++
++  @Override
++  public void handle(RoutingContext context) {
++    // API spec - https://github.com/ethereum/keymanager-APIs/tree/master/flows#delete
++    final RequestParameters params = context.get("parsedParameters");
++    final DeleteKeystoresRequestBody parsedBody;
++    try {
++      parsedBody = parseRequestBody(params);
++    } catch (final IllegalArgumentException | JsonProcessingException e) {
++      handleInvalidRequest(context, e);
++      return;
++    }
++
++    // normalize incoming keys to delete
++    final List<String> pubkeysToDelete =
++        parsedBody.getPubkeys().stream()
++            .map(IdentifierUtils::normaliseIdentifier)
++            .collect(Collectors.toList());
++
++    // load active keys
++    final Set<String> activePubkeys =
++        signerProvider.availableIdentifiers().stream()
++            .map(IdentifierUtils::normaliseIdentifier)
++            .collect(Collectors.toSet());
++
++    final List<DeleteKeystoreResult> results = new ArrayList<>();
++    final List<String> keysToExport = new ArrayList<>();
++    // process each incoming key individually
++    for (String pubkey : pubkeysToDelete) {
++      try {
++        final boolean isActive = activePubkeys.contains(pubkey);
++        final Optional<Path> keystoreConfigFile = findKeystoreConfigFile(pubkey);
++
++        // check that key is active
++        if (!isActive) {
++          // if not active, check if we ever had this key registered in the slashing DB
++          final boolean wasRegistered =
++              slashingProtection
++                  .map(protection -> protection.isRegisteredValidator(Bytes.fromHexString(pubkey)))
++                  .orElse(false);
++          // if it was registered previously, return not_active and add to list of keys to export,
++          // otherwise not_found
++          if (wasRegistered) {
++            keysToExport.add(pubkey);
++            results.add(new DeleteKeystoreResult(DeleteKeystoreStatus.NOT_ACTIVE, ""));
++          } else {
++            results.add(new DeleteKeystoreResult(DeleteKeystoreStatus.NOT_FOUND, ""));
++          }
++          continue;
++        }
++        // Remove active key from memory first, will stop any further signing with this key
++        signerProvider.removeSigner(pubkey).get();
++        // Then, delete the corresponding keystore file
++        if (keystoreConfigFile.isPresent()) {
++          Files.delete(keystoreConfigFile.get());
++        }
++        // finally, add result response
++        keysToExport.add(pubkey);
++        results.add(new DeleteKeystoreResult(DeleteKeystoreStatus.DELETED, ""));
++      } catch (Exception e) {
++        results.add(
++            new DeleteKeystoreResult(
++                DeleteKeystoreStatus.ERROR, "Error deleting keystore file: " + e.getMessage()));
++      }
++    }
++
++    // export slashing protection data for 'deleted' and 'not_active' keys
++    String slashingProtectionExport = null;
++    if (slashingProtection.isPresent()) {
++      try {
++        final ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
++        slashingProtection.get().exportWithFilter(outputStream, keysToExport);
++        slashingProtectionExport = outputStream.toString(StandardCharsets.UTF_8);
++      } catch (Exception e) {
++        LOG.debug("Failed to export slashing data", e);
++        // if export fails - set all results to error
++        final List<DeleteKeystoreResult> errorResults =
++            results.stream()
++                .map(
++                    result ->
++                        new DeleteKeystoreResult(
++                            DeleteKeystoreStatus.ERROR,
++                            "Error exporting slashing data: " + e.getMessage()))
++                .collect(Collectors.toList());
++        results.clear();
++        results.addAll(errorResults);
++      }
++    }
++
++    try {
++      context
++          .response()
++          .putHeader(CONTENT_TYPE, JSON_UTF_8)
++          .setStatusCode(SUCCESS)
++          .end(
++              objectMapper.writeValueAsString(
++                  new DeleteKeystoresResponse(results, slashingProtectionExport)));
++    } catch (JsonProcessingException e) {
++      context.fail(SERVER_ERROR, e);
++    }
++  }
++
++  private Optional<Path> findKeystoreConfigFile(final String pubkey) throws IOException {
++    // find keystore files and map them to their pubkeys
++    try (final Stream<Path> fileStream = Files.list(keystorePath)) {
++      Map<String, Path> map =
++          fileStream
++              .filter(
++                  path ->
++                      FilenameUtils.getExtension(path.toString()).toLowerCase().endsWith("yaml"))
++              .map(
++                  path -> {
++                    try {
++                      final String fileContent = Files.readString(path, StandardCharsets.UTF_8);
++                      final SigningMetadata metaDataInfo =
++                          YamlSignerParser.OBJECT_MAPPER.readValue(
++                              fileContent, SigningMetadata.class);
++                      if (metaDataInfo.getKeyType() == KeyType.BLS
++                          && metaDataInfo instanceof FileKeyStoreMetadata) {
++                        final Path keystoreFile =
++                            ((FileKeyStoreMetadata) metaDataInfo).getKeystoreFile();
++                        final KeyStoreData keyStoreData = KeyStoreLoader.loadFromFile(keystoreFile);
++                        final String decodedPubKey =
++                            IdentifierUtils.normaliseIdentifier(
++                                keyStoreData
++                                    .getPubkey()
++                                    .appendHexTo(new StringBuilder())
++                                    .toString());
++                        return new AbstractMap.SimpleEntry<>(decodedPubKey, path);
++                      } else {
++                        return null;
++                      }
++                    } catch (final IOException e) {
++                      LOG.error("Error reading config file: {}", path, e);
++                      return null;
++                    }
++                  })
++              .filter(Objects::nonNull)
++              .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
++      // return the matching file
++      return Optional.ofNullable(map.get(pubkey));
++    }
++  }
++
++  private DeleteKeystoresRequestBody parseRequestBody(final RequestParameters params)
++      throws JsonProcessingException {
++    final String body = params.body().toString();
++    return objectMapper.readValue(body, DeleteKeystoresRequestBody.class);
++  }
++
++  private void handleInvalidRequest(final RoutingContext routingContext, final Exception e) {
++    LOG.debug("Invalid delete keystores request - " + routingContext.getBodyAsString(), e);
++    routingContext.fail(BAD_REQUEST);
++  }
++}
+diff --git a/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoresRequestBody.java b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoresRequestBody.java
+new file mode 100644
+index 000000000..697fc27eb
+--- /dev/null
++++ b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoresRequestBody.java
+@@ -0,0 +1,32 @@
++/*
++ * Copyright 2021 ConsenSys AG.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
++ * the License. You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
++ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
++ * specific language governing permissions and limitations under the License.
++ */
++package tech.pegasys.web3signer.core.service.http.handlers.keymanager.delete;
++
++import java.util.List;
++
++import com.fasterxml.jackson.annotation.JsonCreator;
++import com.fasterxml.jackson.annotation.JsonProperty;
++
++public class DeleteKeystoresRequestBody {
++  private final List<String> pubkeys;
++
++  @JsonCreator
++  public DeleteKeystoresRequestBody(@JsonProperty("pubkeys") List<String> pubkeys) {
++    this.pubkeys = pubkeys;
++  }
++
++  @JsonProperty("pubkeys")
++  public List<String> getPubkeys() {
++    return pubkeys;
++  }
++}
+diff --git a/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoresResponse.java b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoresResponse.java
+new file mode 100644
+index 000000000..3b48a1266
+--- /dev/null
++++ b/core/src/main/java/tech/pegasys/web3signer/core/service/http/handlers/keymanager/delete/DeleteKeystoresResponse.java
+@@ -0,0 +1,41 @@
++/*
++ * Copyright 2021 ConsenSys AG.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
++ * the License. You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
++ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
++ * specific language governing permissions and limitations under the License.
++ */
++package tech.pegasys.web3signer.core.service.http.handlers.keymanager.delete;
++
++import java.util.List;
++
++import com.fasterxml.jackson.annotation.JsonCreator;
++import com.fasterxml.jackson.annotation.JsonProperty;
++
++public class DeleteKeystoresResponse {
++  private final List<DeleteKeystoreResult> data;
++  private final String slashingProtection;
++
++  @JsonCreator
++  public DeleteKeystoresResponse(
++      @JsonProperty("data") List<DeleteKeystoreResult> data,
++      @JsonProperty("slashing_protection") String slashingProtection) {
++    this.data = data;
++    this.slashingProtection = slashingProtection;
++  }
++
++  @JsonProperty("data")
++  public List<DeleteKeystoreResult> getData() {
++    return data;
++  }
++
++  @JsonProperty("slashing_protection")
++  public String getSlashingProtection() {
++    return slashingProtection;
++  }
++}
+diff --git a/slashing-protection/src/integration-test/java/tech/pegasys/web3signer/slashingprotection/PruningRunnerIntegrationTest.java b/slashing-protection/src/integration-test/java/tech/pegasys/web3signer/slashingprotection/PruningRunnerIntegrationTest.java
+index d4016a7df..575643aee 100644
+--- a/slashing-protection/src/integration-test/java/tech/pegasys/web3signer/slashingprotection/PruningRunnerIntegrationTest.java
++++ b/slashing-protection/src/integration-test/java/tech/pegasys/web3signer/slashingprotection/PruningRunnerIntegrationTest.java
+@@ -220,11 +220,21 @@ public void registerValidators(final List<Bytes> validators) {
+       delegate.registerValidators(validators);
+     }
+ 
++    @Override
++    public boolean isRegisteredValidator(final Bytes publicKey) {
++      return delegate.isRegisteredValidator(publicKey);
++    }
++
+     @Override
+     public void export(final OutputStream output) {
+       delegate.export(output);
+     }
+ 
++    @Override
++    public void exportWithFilter(OutputStream output, List<String> pubkeys) {
++      delegate.exportWithFilter(output, pubkeys);
++    }
++
+     @Override
+     public void importData(final InputStream output) {
+       delegate.importData(output);
+diff --git a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/DbSlashingProtection.java b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/DbSlashingProtection.java
+index ff55c3f40..431a319db 100644
+--- a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/DbSlashingProtection.java
++++ b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/DbSlashingProtection.java
+@@ -155,6 +155,17 @@ public void export(final OutputStream output) {
+     }
+   }
+ 
++  @Override
++  public void exportWithFilter(final OutputStream output, final List<String> pubkeys) {
++    try {
++      LOG.info("Exporting slashing protection database for keys: " + String.join(",", pubkeys));
++      interchangeManager.exportWithFilter(output, pubkeys);
++      LOG.info("Export complete");
++    } catch (IOException e) {
++      throw new RuntimeException("Failed to export database content", e);
++    }
++  }
++
+   @Override
+   public boolean maySignAttestation(
+       final Bytes publicKey,
+@@ -264,6 +275,11 @@ public void prune() {
+     LOG.info("Pruning slashing protection database complete");
+   }
+ 
++  @Override
++  public boolean isRegisteredValidator(final Bytes publicKey) {
++    return registeredValidators.get(publicKey) != null;
++  }
++
+   private int validatorId(final Bytes publicKey) {
+     final Integer validatorId = registeredValidators.get(publicKey);
+     if (validatorId == null) {
+diff --git a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/SlashingProtection.java b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/SlashingProtection.java
+index 13447a86b..e8ee055d4 100644
+--- a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/SlashingProtection.java
++++ b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/SlashingProtection.java
+@@ -34,8 +34,12 @@ boolean maySignBlock(
+ 
+   void registerValidators(List<Bytes> validators);
+ 
++  boolean isRegisteredValidator(Bytes publicKey);
++
+   void export(OutputStream output);
+ 
++  void exportWithFilter(OutputStream output, List<String> pubkeys);
++
+   void importData(InputStream output);
+ 
+   void importDataWithFilter(InputStream output, List<String> pubkeys);
+diff --git a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeManager.java b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeManager.java
+index b9e35d356..fce374bec 100644
+--- a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeManager.java
++++ b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeManager.java
+@@ -24,4 +24,6 @@ public interface InterchangeManager {
+   void importDataWithFilter(InputStream in, List<String> pubkeys) throws IOException;
+ 
+   void export(OutputStream out) throws IOException;
++
++  void exportWithFilter(OutputStream output, List<String> pubkeys) throws IOException;
+ }
+diff --git a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeV5Exporter.java b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeV5Exporter.java
+index 53bdd2d1a..83ab3fc58 100644
+--- a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeV5Exporter.java
++++ b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeV5Exporter.java
+@@ -24,6 +24,7 @@
+ import java.io.IOException;
+ import java.io.OutputStream;
+ import java.io.UncheckedIOException;
++import java.util.List;
+ import java.util.Optional;
+ 
+ import com.fasterxml.jackson.core.JsonGenerator;
+@@ -66,6 +67,15 @@ public InterchangeV5Exporter(
+   }
+ 
+   public void export(final OutputStream out) throws IOException {
++    exportInternal(out, Optional.empty());
++  }
++
++  public void exportWithFilter(OutputStream out, List<String> pubkeys) throws IOException {
++    exportInternal(out, Optional.of(pubkeys));
++  }
++
++  private void exportInternal(final OutputStream out, final Optional<List<String>> pubkeys)
++      throws IOException {
+     try (final JsonGenerator jsonGenerator = mapper.getFactory().createGenerator(out)) {
+       final Optional<Bytes32> gvr = jdbi.inTransaction(metadataDao::findGenesisValidatorsRoot);
+       if (gvr.isEmpty()) {
+@@ -80,14 +90,15 @@ public void export(final OutputStream out) throws IOException {
+       mapper.writeValue(jsonGenerator, metadata);
+ 
+       jsonGenerator.writeArrayFieldStart("data");
+-      populateInterchangeData(jsonGenerator);
++      populateInterchangeData(jsonGenerator, pubkeys);
+       jsonGenerator.writeEndArray();
+ 
+       jsonGenerator.writeEndObject();
+     }
+   }
+ 
+-  private void populateInterchangeData(final JsonGenerator jsonGenerator) {
++  private void populateInterchangeData(
++      final JsonGenerator jsonGenerator, final Optional<List<String>> pubkeys) {
+     jdbi.useTransaction(
+         h ->
+             validatorsDao
+@@ -95,7 +106,7 @@ private void populateInterchangeData(final JsonGenerator jsonGenerator) {
+                 .forEach(
+                     validator -> {
+                       try {
+-                        populateValidatorRecord(h, validator, jsonGenerator);
++                        populateValidatorRecord(h, validator, jsonGenerator, pubkeys);
+                       } catch (final IOException e) {
+                         throw new UncheckedIOException(
+                             "Failed to construct a validator entry in json", e);
+@@ -104,8 +115,15 @@ private void populateInterchangeData(final JsonGenerator jsonGenerator) {
+   }
+ 
+   private void populateValidatorRecord(
+-      final Handle handle, final Validator validator, final JsonGenerator jsonGenerator)
++      final Handle handle,
++      final Validator validator,
++      final JsonGenerator jsonGenerator,
++      final Optional<List<String>> pubkeys)
+       throws IOException {
++    if (pubkeys.isPresent() && !pubkeys.get().contains(validator.getPublicKey().toHexString())) {
++      LOG.info("Skipping data export for validator " + validator.getPublicKey().toHexString());
++      return;
++    }
+     final Optional<SigningWatermark> watermark =
+         lowWatermarkDao.findLowWatermarkForValidator(handle, validator.getId());
+     if (watermark.isEmpty()) {
+diff --git a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeV5Manager.java b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeV5Manager.java
+index bb6abe59a..f77b73250 100644
+--- a/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeV5Manager.java
++++ b/slashing-protection/src/main/java/tech/pegasys/web3signer/slashingprotection/interchange/InterchangeV5Manager.java
+@@ -65,7 +65,8 @@ public void importData(final InputStream in) throws IOException {
+   }
+ 
+   @Override
+-  public void importDataWithFilter(InputStream in, List<String> pubkeys) throws IOException {
++  public void importDataWithFilter(final InputStream in, final List<String> pubkeys)
++      throws IOException {
+     importer.importDataWithFilter(in, pubkeys);
+   }
+ 
+@@ -73,4 +74,10 @@ public void importDataWithFilter(InputStream in, List<String> pubkeys) throws IO
+   public void export(final OutputStream out) throws IOException {
+     exporter.export(out);
+   }
++
++  @Override
++  public void exportWithFilter(final OutputStream out, final List<String> pubkeys)
++      throws IOException {
++    exporter.exportWithFilter(out, pubkeys);
++  }
+ }

@@ -1,0 +1,14 @@
+{
+  "id": "github__microsoft__vcpkg-tool__pull_908__comment_1120995340__modularity",
+  "repo": "microsoft/vcpkg-tool",
+  "start_sha": "9d999d814d045a161cd8ff07fbb616c57b0c0b45",
+  "locality": {
+    "diff_hunk": "@@ -42,6 +46,21 @@ namespace vcpkg\n         const IBinaryProvider* m_available_provider = nullptr; // meaningful iff m_status == available\n     };\n \n+    struct BinaryPackageInformation\n+    {\n+        explicit BinaryPackageInformation(const InstallPlanAction& action);\n+        std::string package_abi;\n+        // The following fields are only needed for the nuget binary cache\n+        PackageSpec spec;\n+        SourceControlFile& source_control_file;\n+        std::string& raw_version;\n+        std::string compiler_id;\n+        std::string compiler_version;\n+        std::string triplet_abi;\n+        InternalFeatureSet feature_list;\n+        std::vector<PackageSpec> package_dependencies;",
+    "line": 61,
+    "path": "include/vcpkg/binarycaching.h",
+    "start_line": 55
+  },
+  "category": "modularity",
+  "task_instruction": "Instead of keeping references to unowned data with independent lifetime (`source_control_file`), I think we should perform any needed data extraction up front based on the currently configured binary caches. In the simplest case, this would be: `BinaryCache` would keep track of whether any configured providers need nuget data and calculate it up-front if required. I think this would change `BinaryPackageInformation` to have the following members (with my other suggestions): This makes the lifetime management of data much easier to handle since there aren't external references.",
+  "inferred_language": "C/C++"
+}

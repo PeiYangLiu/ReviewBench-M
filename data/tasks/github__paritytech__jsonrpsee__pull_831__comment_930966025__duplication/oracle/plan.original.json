@@ -1,0 +1,60 @@
+{
+  "session_files": [
+    {
+      "content": "[package]\nname = \"reviewbench-jsonrpsee-oracle\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.64\"\npublish = false\n\n[workspace]\nresolver = \"2\"\n\n[dependencies]\njsonrpsee-http-server = { path = \"../../http-server\" }\nhyper = { version = \"=0.14.20\", features = [\"client\", \"http1\", \"tcp\"] }\ntokio = { version = \"=1.20.1\", features = [\"macros\", \"rt-multi-thread\"] }\nserde_json = \"=1.0.82\"\nh2 = \"=0.3.14\"\nglobset = \"=0.4.9\"\npin-project = \"=1.0.12\"\nregex = \"=1.6.0\"\nasync-trait = \"=0.1.57\"\nserde = \"=1.0.143\"\nthiserror = \"=1.0.32\"\ntracing = \"=0.1.36\"\ntracing-core = \"=0.1.29\"\ntracing-attributes = \"=0.1.23\"\nproc-macro2 = \"=1.0.86\"\nquote = \"=1.0.37\"\nsyn = \"=1.0.99\"\nsyn2 = { package = \"syn\", version = \"=2.0.77\" }\nunicode-ident = \"=1.0.5\"\nonce_cell = \"=1.14.0\"\nlog = \"=0.4.17\"\nitoa = \"=1.0.3\"\nryu = \"=1.0.11\"\nlibc = \"=0.2.132\"\nparking_lot = \"=0.12.1\"\nparking_lot_core = \"=0.9.3\"\nlock_api = \"=0.4.7\"\nsmallvec = \"=1.9.0\"\nanyhow = \"=1.0.62\"\nfutures-channel = \"=0.3.31\"\nfutures-core = \"=0.3.31\"\nfutures-io = \"=0.3.31\"\nfutures-macro = \"=0.3.31\"\nfutures-sink = \"=0.3.31\"\nfutures-task = \"=0.3.31\"\nfutures-util = \"=0.3.31\"\n",
+      "path": "tests/oracle-session/Cargo.toml",
+      "purpose": "Define a minimal session crate using only the public HTTP server API."
+    },
+    {
+      "content": "",
+      "path": "tests/oracle-session/src/lib.rs",
+      "purpose": "Provide the session crate target."
+    },
+    {
+      "content": "use hyper::{Body, Client, Request, StatusCode};\nuse jsonrpsee_http_server::{HttpServerBuilder, RpcModule};\nuse serde_json::{json, Value};\n\n#[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]\nasync fn public_http_server_round_trip() {\n    let server = HttpServerBuilder::default()\n        .build(\"127.0.0.1:0\")\n        .await\n        .expect(\"bind HTTP server\");\n    let address = server.local_addr().expect(\"server address\");\n    let mut module = RpcModule::new(());\n    module\n        .register_method(\"oracle\", |_, _| Ok(\"stable\"))\n        .expect(\"register public method\");\n    let handle = server.start(module).expect(\"start HTTP server\");\n\n    let request = Request::post(format!(\"http://{address}\"))\n        .header(\"content-type\", \"application/json\")\n        .body(Body::from(\n            r#\"{\"jsonrpc\":\"2.0\",\"method\":\"oracle\",\"id\":7}\"#,\n        ))\n        .expect(\"build request\");\n    let response = Client::new()\n        .request(request)\n        .await\n        .expect(\"HTTP response\");\n    assert_eq!(response.status(), StatusCode::OK);\n    let body = hyper::body::to_bytes(response.into_body())\n        .await\n        .expect(\"response body\");\n    let payload: Value = serde_json::from_slice(&body).expect(\"JSON response\");\n    assert_eq!(payload, json!({\"jsonrpc\":\"2.0\",\"result\":\"stable\",\"id\":7}));\n\n    handle.stop().expect(\"stop server\").await.expect(\"join server\");\n}\n",
+      "path": "tests/oracle-session/tests/oracle_session.rs",
+      "purpose": "Exercise a registered RPC method through an actual public HTTP server connection."
+    },
+    {
+      "path": "tests/oracle-session/Cargo.lock",
+      "purpose": "Pin the validated Rust-1.64-compatible dependency graph.",
+      "source": "session/074/session.Cargo.lock"
+    },
+    {
+      "content": "include!(\"../../tests/oracle-session/tests/oracle_session.rs\");\n",
+      "path": "http-server/tests/oracle_coverage.rs",
+      "purpose": "Run the same public behavior as a production-package integration target for changed-line coverage."
+    },
+    {
+      "path": "http-server/tests/oracle.Cargo.lock",
+      "purpose": "Pin the validated Rust-1.64-compatible narrowed production workspace.",
+      "source": "session/074/root.Cargo.lock"
+    }
+  ],
+  "environment_replacements": [
+    {
+      "new": "[workspace]\nmembers = [\"http-server\"]\nexclude = [\"core\", \"types\"]\nresolver = \"2\"\n",
+      "old": "[workspace]\nmembers = [\n\t\"examples\",\n\t\"benches\",\n\t\"http-server\",\n\t\"test-utils\",\n\t\"jsonrpsee\",\n\t\"tests\",\n\t\"types\",\n\t\"core\",\n\t\"ws-server\",\n\t\"client/ws-client\",\n\t\"client/http-client\",\n\t\"client/transport\",\n\t\"client/wasm-client\",\n\t\"proc-macros\",\n\t\"wasm-tests\",\n]\nresolver = \"2\"\n",
+      "path": "Cargo.toml",
+      "reason": "Narrow the temporary coverage workspace to the production HTTP server while treating its path dependencies as external crates."
+    },
+    {
+      "new": "hyper = { version = \"0.14.10\", features = [\"server\", \"http1\", \"http2\", \"tcp\", \"client\"] }",
+      "old": "hyper = { version = \"0.14.10\", features = [\"server\", \"http1\", \"http2\", \"tcp\"] }",
+      "path": "http-server/Cargo.toml",
+      "reason": "Enable Hyper client support symmetrically for the real TCP session request."
+    },
+    {
+      "new": "tokio = { version = \"1.16\", features = [\"rt-multi-thread\", \"macros\"] }\ntower = \"=0.4.13\"",
+      "old": "tokio = { version = \"1.16\", features = [\"rt-multi-thread\", \"macros\"] }",
+      "path": "http-server/Cargo.toml",
+      "reason": "Make the reviewed tower dependency available symmetrically while preserving commit-era package versions."
+    },
+    {
+      "new": "",
+      "old": "[dev-dependencies]\ntracing-subscriber = { version = \"0.3.3\", features = [\"env-filter\"] }\njsonrpsee-test-utils = { path = \"../test-utils\" }\njsonrpsee = { path = \"../jsonrpsee\", features = [\"full\"] }\nsocket2 = \"0.4\"\n",
+      "path": "http-server/Cargo.toml",
+      "reason": "Exclude unrelated repository test dependencies; the session integration target uses only public production dependencies."
+    }
+  ]
+}

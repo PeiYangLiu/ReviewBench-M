@@ -1,0 +1,14 @@
+{
+  "id": "github__hoverkraft-tech__ci-dokumentor__pull_186__comment_2395724185__duplication",
+  "repo": "hoverkraft-tech/ci-dokumentor",
+  "start_sha": "68d6412c5900014b7d19c101428d10922d0aaae2",
+  "locality": {
+    "diff_hunk": "",
+    "line": 1,
+    "path": "packages/cli/src/lib/usecases/generate-documentation.usecase.ts",
+    "start_line": 1
+  },
+  "category": "duplication",
+  "task_instruction": "Refactor this class using best practices such as SOLID, DRY, Clean Code",
+  "inferred_language": "TypeScript"
+}

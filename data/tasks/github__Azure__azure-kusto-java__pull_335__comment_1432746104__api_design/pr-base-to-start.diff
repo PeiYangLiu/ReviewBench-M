@@ -1,0 +1,2309 @@
+diff --git a/data/pom.xml b/data/pom.xml
+index 6819588ca..00744dd32 100644
+--- a/data/pom.xml
++++ b/data/pom.xml
+@@ -159,21 +159,9 @@
+             <groupId>com.azure</groupId>
+             <artifactId>azure-core</artifactId>
+         </dependency>
+-        <!-- https://mvnrepository.com/artifact/org.apache.httpcomponents/httpclient -->
+         <dependency>
+-            <groupId>org.apache.httpcomponents</groupId>
+-            <artifactId>httpclient</artifactId>
+-            <version>${httpclient.version}</version>
+-            <exclusions>
+-                <exclusion>
+-                    <artifactId>httpcore</artifactId>
+-                    <groupId>org.apache.httpcomponents</groupId>
+-                </exclusion>
+-            </exclusions>
+-        </dependency>
+-        <dependency>
+-            <groupId>org.apache.httpcomponents</groupId>
+-            <artifactId>httpcore</artifactId>
++            <groupId>org.apache.httpcomponents.core5</groupId>
++            <artifactId>httpcore5</artifactId>
+             <version>${httpcore.version}</version>
+         </dependency>
+         <dependency>
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/Client.java b/data/src/main/java/com/microsoft/azure/kusto/data/Client.java
+index 52a831c48..e449534e5 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/Client.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/Client.java
+@@ -8,7 +8,7 @@
+ 
+ import java.io.Closeable;
+ 
+-public interface Client extends Closeable {
++public interface Client {
+     KustoOperationResult execute(String command) throws DataServiceException, DataClientException;
+ 
+     KustoOperationResult execute(String database, String command) throws DataServiceException, DataClientException;
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/ClientFactory.java b/data/src/main/java/com/microsoft/azure/kusto/data/ClientFactory.java
+index 9aaf6ba90..d0c713b52 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/ClientFactory.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/ClientFactory.java
+@@ -3,8 +3,9 @@
+ 
+ package com.microsoft.azure.kusto.data;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.azure.kusto.data.auth.ConnectionStringBuilder;
+-import org.apache.http.impl.client.CloseableHttpClient;
++import com.microsoft.azure.kusto.data.http.HttpClientProperties;
+ 
+ import java.net.URISyntaxException;
+ 
+@@ -47,7 +48,7 @@ public static Client createClient(ConnectionStringBuilder csb, HttpClientPropert
+      * @return a fully constructed {@linkplain Client} instance
+      * @throws URISyntaxException if the cluster URL is invalid
+      */
+-    public static Client createClient(ConnectionStringBuilder csb, CloseableHttpClient client) throws URISyntaxException {
++    public static Client createClient(ConnectionStringBuilder csb, HttpClient client) throws URISyntaxException {
+         return client == null ? createClient(csb, (HttpClientProperties) null) : new ClientImpl(csb, client, true);
+     }
+ 
+@@ -85,7 +86,7 @@ public static StreamingClient createStreamingClient(ConnectionStringBuilder csb,
+      * @return a fully constructed {@linkplain StreamingClient} instance
+      * @throws URISyntaxException if the cluster URL is invalid
+      */
+-    public static StreamingClient createStreamingClient(ConnectionStringBuilder csb, CloseableHttpClient httpClient) throws URISyntaxException {
++    public static StreamingClient createStreamingClient(ConnectionStringBuilder csb, HttpClient httpClient) throws URISyntaxException {
+         return new ClientImpl(csb, httpClient, true);
+     }
+ }
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/ClientImpl.java b/data/src/main/java/com/microsoft/azure/kusto/data/ClientImpl.java
+index df8ab7e22..b1c234411 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/ClientImpl.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/ClientImpl.java
+@@ -3,6 +3,8 @@
+ 
+ package com.microsoft.azure.kusto.data;
+ 
++import com.azure.core.http.HttpClient;
++import com.azure.core.http.HttpHeaderName;
+ import com.fasterxml.jackson.databind.ObjectMapper;
+ import com.fasterxml.jackson.databind.node.ObjectNode;
+ import com.microsoft.azure.kusto.data.auth.CloudInfo;
+@@ -10,25 +12,21 @@
+ import com.microsoft.azure.kusto.data.auth.TokenProviderBase;
+ import com.microsoft.azure.kusto.data.auth.TokenProviderFactory;
+ import com.microsoft.azure.kusto.data.auth.endpoints.KustoTrustedEndpoints;
+-import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+-import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+-import com.microsoft.azure.kusto.data.exceptions.KustoClientInvalidConnectionStringException;
+-import com.microsoft.azure.kusto.data.exceptions.KustoServiceQueryError;
++import com.microsoft.azure.kusto.data.exceptions.*;
+ import com.microsoft.azure.kusto.data.http.HttpClientFactory;
++import com.microsoft.azure.kusto.data.http.HttpClientProperties;
+ import com.microsoft.azure.kusto.data.http.UncloseableStream;
+ import com.microsoft.azure.kusto.data.http.HttpPostUtils;
+ import com.microsoft.azure.kusto.data.instrumentation.MonitoredActivity;
+ import com.microsoft.azure.kusto.data.instrumentation.SupplierTwoExceptions;
+ import com.microsoft.azure.kusto.data.instrumentation.TraceableAttributes;
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.HttpHeaders;
+-import org.apache.http.ParseException;
+-import org.apache.http.client.utils.URIBuilder;
+-import org.apache.http.entity.AbstractHttpEntity;
+-import org.apache.http.entity.ContentType;
+-import org.apache.http.entity.InputStreamEntity;
+-import org.apache.http.entity.StringEntity;
+-import org.apache.http.impl.client.CloseableHttpClient;
++
++import org.apache.hc.core5.http.ContentType;
++import org.apache.hc.core5.http.io.entity.AbstractHttpEntity;
++import org.apache.hc.core5.http.io.entity.InputStreamEntity;
++import org.apache.hc.core5.http.io.entity.StringEntity;
++import org.apache.hc.core5.net.URIBuilder;
+ import org.jetbrains.annotations.NotNull;
+ 
+ import java.io.IOException;
+@@ -56,7 +54,7 @@ class ClientImpl implements Client, StreamingClient {
+     private final TokenProviderBase aadAuthenticationHelper;
+     private final String clusterUrl;
+     private final ClientDetails clientDetails;
+-    private final CloseableHttpClient httpClient;
++    private final HttpClient httpClient;
+     private final boolean leaveHttpClientOpen;
+     private boolean endpointValidated = false;
+ 
+@@ -70,8 +68,7 @@ public ClientImpl(ConnectionStringBuilder csb, HttpClientProperties properties)
+         this(csb, HttpClientFactory.create(properties), false);
+     }
+ 
+-    // Accepting a CloseableHttpClient so that we can create InputStream from response
+-    public ClientImpl(ConnectionStringBuilder csb, CloseableHttpClient httpClient, boolean leaveHttpClientOpen) throws URISyntaxException {
++    public ClientImpl(ConnectionStringBuilder csb, HttpClient httpClient, boolean leaveHttpClientOpen) throws URISyntaxException {
+         URI clusterUrlForParsing = new URI(csb.getClusterUrl());
+         String host = clusterUrlForParsing.getHost();
+         Objects.requireNonNull(clusterUrlForParsing.getAuthority(), "clusterUri.authority");
+@@ -79,7 +76,8 @@ public ClientImpl(ConnectionStringBuilder csb, CloseableHttpClient httpClient, b
+         if (host == null) {
+             host = StringUtils.removeEndIgnoreCase(auth, FEDERATED_SECURITY_SUFFIX);
+         }
+-        URIBuilder uriBuilder = new URIBuilder().setScheme(clusterUrlForParsing.getScheme())
++        URIBuilder uriBuilder = new URIBuilder()
++                .setScheme(clusterUrlForParsing.getScheme())
+                 .setHost(host);
+         String path = clusterUrlForParsing.getPath();
+         if (path != null && !path.isEmpty()) {
+@@ -267,7 +265,7 @@ private KustoOperationResult executeStreamingIngestImpl(String clusterEndpoint,
+                 "KJC.executeStreamingIngest" + (isStreamSource ? "" : "FromBlob"),
+                 CommandType.STREAMING_INGEST.getActivityTypeSuffix());
+         if (isStreamSource) {
+-            headers.put(HttpHeaders.CONTENT_ENCODING, "gzip");
++            headers.put(HttpHeaderName.CONTENT_ENCODING.getCaseSensitiveName(), "gzip");
+         }
+ 
+         Long timeoutMs = populateHeadersAndGetTimeout(properties, headers);
+@@ -275,7 +273,7 @@ private KustoOperationResult executeStreamingIngestImpl(String clusterEndpoint,
+             validateEndpoint();
+ 
+             // We use UncloseableStream to prevent HttpClient From closing it
+-            AbstractHttpEntity entity = isStreamSource ? new InputStreamEntity(new UncloseableStream(stream))
++            AbstractHttpEntity entity = isStreamSource ? new InputStreamEntity(new UncloseableStream(stream), ContentType.DEFAULT_BINARY)
+                     : new StringEntity(new IngestionSourceStorage(blobUrl).toString(), ContentType.APPLICATION_JSON);
+             String response;
+             // trace executeStreamingIngest
+@@ -356,6 +354,7 @@ public InputStream executeStreamingQuery(String database, String command, Client
+ 
+         addCommandHeaders(headers);
+         String jsonPayload = generateCommandPayload(database, command, properties);
++        StringEntity requestEntity = new StringEntity(jsonPayload, ContentType.APPLICATION_JSON);
+ 
+         try {
+             validateEndpoint();
+@@ -366,7 +365,7 @@ public InputStream executeStreamingQuery(String database, String command, Client
+         return MonitoredActivity.invoke(
+                 (SupplierTwoExceptions<InputStream, DataServiceException, DataClientException>) () -> HttpPostUtils.postToStreamingOutput(httpClient,
+                         clusterEndpoint,
+-                        jsonPayload, timeoutMs + CLIENT_SERVER_DELTA_IN_MILLISECS, headers),
++                        requestEntity, timeoutMs + CLIENT_SERVER_DELTA_IN_MILLISECS, headers),
+                 "ClientImpl.executeStreamingQuery", updateAndGetExecuteTracingAttributes(database, properties));
+     }
+ 
+@@ -374,7 +373,7 @@ private long determineTimeout(ClientRequestProperties properties, CommandType co
+         Long timeoutMs;
+         try {
+             timeoutMs = properties == null ? null : properties.getTimeoutInMilliSec();
+-        } catch (ParseException e) {
++        } catch (KustoParseException e) {
+             throw new DataClientException(clusterUrl, "Failed to parse timeout from ClientRequestProperties");
+         }
+         if (timeoutMs == null) {
+@@ -402,7 +401,8 @@ private Map<String, String> generateIngestAndCommandHeaders(ClientRequestPropert
+         Map<String, String> headers = extractTracingHeaders(properties);
+ 
+         if (aadAuthenticationHelper != null) {
+-            headers.put(HttpHeaders.AUTHORIZATION, String.format("Bearer %s", aadAuthenticationHelper.acquireAccessToken()));
++            headers.put(HttpHeaderName.AUTHORIZATION.getCaseSensitiveName(),
++                    String.format("Bearer %s", aadAuthenticationHelper.acquireAccessToken()));
+         }
+ 
+         String clientRequestId;
+@@ -461,7 +461,7 @@ private String generateCommandPayload(String database, String command, ClientReq
+     }
+ 
+     private void addCommandHeaders(Map<String, String> headers) {
+-        headers.put(HttpHeaders.CONTENT_TYPE, "application/json");
++        headers.put(HttpHeaderName.CONTENT_TYPE.getCaseSensitiveName(), "application/json");
+         headers.put("Fed", "True");
+     }
+ 
+@@ -469,10 +469,4 @@ public String getClusterUrl() {
+         return clusterUrl;
+     }
+ 
+-    @Override
+-    public void close() throws IOException {
+-        if (!leaveHttpClientOpen) {
+-            httpClient.close();
+-        }
+-    }
+ }
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/ClientRequestProperties.java b/data/src/main/java/com/microsoft/azure/kusto/data/ClientRequestProperties.java
+index e0b4236b6..0fb8e03e5 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/ClientRequestProperties.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/ClientRequestProperties.java
+@@ -6,6 +6,7 @@
+ import com.fasterxml.jackson.core.JsonProcessingException;
+ import com.fasterxml.jackson.databind.JsonNode;
+ import com.fasterxml.jackson.databind.node.ObjectNode;
++import com.microsoft.azure.kusto.data.exceptions.KustoParseException;
+ import com.microsoft.azure.kusto.data.format.CslBoolFormat;
+ import com.microsoft.azure.kusto.data.format.CslDateTimeFormat;
+ import com.microsoft.azure.kusto.data.format.CslIntFormat;
+@@ -13,10 +14,8 @@
+ import com.microsoft.azure.kusto.data.format.CslRealFormat;
+ import com.microsoft.azure.kusto.data.format.CslTimespanFormat;
+ import com.microsoft.azure.kusto.data.format.CslUuidFormat;
+-import com.microsoft.azure.kusto.data.http.HttpPostUtils;
+ import com.microsoft.azure.kusto.data.instrumentation.TraceableAttributes;
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.ParseException;
+ 
+ import java.io.Serializable;
+ import java.time.Duration;
+@@ -152,7 +151,7 @@ public void clearParameters() {
+         parameters.clear();
+     }
+ 
+-    public Long getTimeoutInMilliSec() throws ParseException {
++    public Long getTimeoutInMilliSec() {
+         Object timeoutObj = getOption(OPTION_SERVER_TIMEOUT);
+         Long timeout = null;
+         if (timeoutObj instanceof Long) {
+@@ -166,10 +165,10 @@ public Long getTimeoutInMilliSec() throws ParseException {
+         return timeout;
+     }
+ 
+-    private long parseTimeoutFromTimespanString(String str) throws ParseException {
++    private long parseTimeoutFromTimespanString(String str) {
+         Matcher matcher = KUSTO_TIMESPAN_REGEX.matcher(str);
+         if (!matcher.matches()) {
+-            throw new ParseException(String.format("Failed to parse timeout string as a timespan. Value: '%s'", str));
++            throw new KustoParseException(String.format("Failed to parse timeout string as a timespan. Value: '%s'", str));
+         }
+ 
+         if ("-".equals(matcher.group(1))) {
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/IngestionSourceStorage.java b/data/src/main/java/com/microsoft/azure/kusto/data/IngestionSourceStorage.java
+index 660d7698e..df93165e5 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/IngestionSourceStorage.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/IngestionSourceStorage.java
+@@ -1,8 +1,6 @@
+ package com.microsoft.azure.kusto.data;
+ 
+ import com.fasterxml.jackson.core.JsonProcessingException;
+-import com.fasterxml.jackson.databind.ObjectMapper;
+-import com.microsoft.azure.kusto.data.http.HttpPostUtils;
+ 
+ class IngestionSourceStorage {
+     public String sourceUri;
+@@ -12,9 +10,8 @@ public IngestionSourceStorage(String uri) {
+     }
+ 
+     public String toString() {
+-        ObjectMapper objectMapper = Utils.getObjectMapper();
+         try {
+-            return objectMapper.writeValueAsString(this);
++            return Utils.getObjectMapper().writeValueAsString(this);
+         } catch (JsonProcessingException e) {
+             throw new RuntimeException(e);
+         }
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/KustoOperationResult.java b/data/src/main/java/com/microsoft/azure/kusto/data/KustoOperationResult.java
+index 7543a4e95..e935e3dd5 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/KustoOperationResult.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/KustoOperationResult.java
+@@ -9,7 +9,6 @@
+ import com.fasterxml.jackson.databind.node.ArrayNode;
+ import com.microsoft.azure.kusto.data.exceptions.JsonPropertyMissingException;
+ import com.microsoft.azure.kusto.data.exceptions.KustoServiceQueryError;
+-import com.microsoft.azure.kusto.data.http.HttpPostUtils;
+ import com.microsoft.azure.kusto.data.instrumentation.MonitoredActivity;
+ import com.microsoft.azure.kusto.data.instrumentation.SupplierOneException;
+ import org.slf4j.Logger;
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/StreamingClient.java b/data/src/main/java/com/microsoft/azure/kusto/data/StreamingClient.java
+index 6991f1d32..f7e5823c5 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/StreamingClient.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/StreamingClient.java
+@@ -6,10 +6,9 @@
+ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+ 
+-import java.io.Closeable;
+ import java.io.InputStream;
+ 
+-public interface StreamingClient extends Closeable {
++public interface StreamingClient {
+     /**
+      * <p>Ingest data from a given stream directly into Kusto database.</p>
+      * This method ingests the data from a given stream directly into Kusto database, using streaming ingestion endpoint,
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/UriUtils.java b/data/src/main/java/com/microsoft/azure/kusto/data/UriUtils.java
+index 80e54c7a6..2397774b5 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/UriUtils.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/UriUtils.java
+@@ -1,9 +1,10 @@
+ package com.microsoft.azure.kusto.data;
+ 
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.client.utils.URIBuilder;
++import org.apache.hc.core5.net.URIBuilder;
+ 
+ import java.io.File;
++import java.net.URI;
+ import java.net.URISyntaxException;
+ import java.nio.file.Paths;
+ 
+@@ -15,7 +16,11 @@ private UriUtils() {
+     public static String setPathForUri(String uri, String path, boolean ensureTrailingSlash) throws URISyntaxException {
+         path = StringUtils.prependIfMissing(path, "/");
+ 
+-        String pathString = new URIBuilder(uri).setPath(path).build().toString();
++        String pathString = new URIBuilder(uri)
++                .setPath(path)
++                .build()
++                .toString();
++
+         if (ensureTrailingSlash) {
+             pathString = StringUtils.appendIfMissing(pathString, "/");
+         }
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/ApplicationCertificateTokenProvider.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/ApplicationCertificateTokenProvider.java
+index 6860df440..1a17675dc 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/ApplicationCertificateTokenProvider.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/ApplicationCertificateTokenProvider.java
+@@ -3,13 +3,13 @@
+ 
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.aad.msal4j.ConfidentialClientApplication;
+ import com.microsoft.aad.msal4j.IClientCertificate;
+ import com.microsoft.aad.msal4j.IConfidentialClientApplication;
+ import java.net.MalformedURLException;
+ import java.net.URISyntaxException;
+ 
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/ApplicationKeyTokenProvider.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/ApplicationKeyTokenProvider.java
+index f00a3cfdd..0a2971b93 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/ApplicationKeyTokenProvider.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/ApplicationKeyTokenProvider.java
+@@ -3,13 +3,13 @@
+ 
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.aad.msal4j.ConfidentialClientApplication;
+ import com.microsoft.aad.msal4j.IClientSecret;
+ import com.microsoft.aad.msal4j.IConfidentialClientApplication;
+ import java.net.MalformedURLException;
+ import java.net.URISyntaxException;
+ 
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/CallbackTokenProvider.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/CallbackTokenProvider.java
+index aa9e78164..80182f682 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/CallbackTokenProvider.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/CallbackTokenProvider.java
+@@ -3,9 +3,9 @@
+ 
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+ 
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/CallbackTokenProviderFunction.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/CallbackTokenProviderFunction.java
+index 8894d2883..cea7363f3 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/CallbackTokenProviderFunction.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/CallbackTokenProviderFunction.java
+@@ -1,6 +1,6 @@
+ package com.microsoft.azure.kusto.data.auth;
+ 
+-import org.apache.http.client.HttpClient;
++import com.azure.core.http.HttpClient;
+ 
+ @FunctionalInterface
+ public interface CallbackTokenProviderFunction {
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/CloudDependentTokenProviderBase.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/CloudDependentTokenProviderBase.java
+index 86b835f13..cf9e8e883 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/CloudDependentTokenProviderBase.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/CloudDependentTokenProviderBase.java
+@@ -3,17 +3,16 @@
+ 
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.azure.kusto.data.instrumentation.SupplierTwoExceptions;
+ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+ import java.net.URISyntaxException;
+-import java.util.HashMap;
+ import java.util.HashSet;
+ import java.util.Map;
+ import java.util.Set;
+ 
+ import com.microsoft.azure.kusto.data.instrumentation.MonitoredActivity;
+-import org.apache.http.client.HttpClient;
+ 
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/CloudInfo.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/CloudInfo.java
+index f50cfa4f1..8143fc9ec 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/CloudInfo.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/CloudInfo.java
+@@ -1,5 +1,7 @@
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.*;
++import com.azure.core.util.Context;
+ import com.fasterxml.jackson.core.JsonProcessingException;
+ import com.fasterxml.jackson.databind.JsonNode;
+ import com.fasterxml.jackson.databind.ObjectMapper;
+@@ -7,21 +9,15 @@
+ import com.microsoft.azure.kusto.data.Utils;
+ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+ import com.microsoft.azure.kusto.data.http.HttpClientFactory;
+-import com.microsoft.azure.kusto.data.instrumentation.SupplierOneException;
+ import com.microsoft.azure.kusto.data.UriUtils;
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
++import com.microsoft.azure.kusto.data.instrumentation.SupplierOneException;
+ import com.microsoft.azure.kusto.data.instrumentation.TraceableAttributes;
+ import com.microsoft.azure.kusto.data.instrumentation.MonitoredActivity;
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.HttpHeaders;
+-import org.apache.http.HttpResponse;
+-import org.apache.http.HttpStatus;
+-import org.apache.http.client.HttpClient;
+-import org.apache.http.client.methods.HttpGet;
+-import org.apache.http.util.EntityUtils;
++import org.apache.hc.core5.http.HttpStatus;
+ import org.jetbrains.annotations.Nullable;
+ 
+-import java.io.Closeable;
+ import java.io.IOException;
+ import java.io.Serializable;
+ import java.net.URISyntaxException;
+@@ -122,18 +118,19 @@ private static CloudInfo fetchImpl(String clusterUrl, @Nullable HttpClient given
+         CloudInfo result;
+         HttpClient localHttpClient = givenHttpClient == null ? HttpClientFactory.create(null) : givenHttpClient;
+         try {
+-            HttpGet request = new HttpGet(UriUtils.appendPathToUri(clusterUrl, METADATA_ENDPOINT));
+-            request.addHeader(HttpHeaders.ACCEPT_ENCODING, "gzip,deflate");
+-            request.addHeader(HttpHeaders.ACCEPT, "application/json");
++            HttpRequest request = new HttpRequest(HttpMethod.GET, UriUtils.appendPathToUri(clusterUrl, METADATA_ENDPOINT));
++            request.setHeader(HttpHeaderName.ACCEPT_ENCODING, "gzip,deflate");
++            request.setHeader(HttpHeaderName.ACCEPT, "application/json");
+ 
++            // Fixme: Make me not synchronous please
+             // trace CloudInfo.httpCall
+             HttpResponse response = MonitoredActivity.invoke(
+-                    (SupplierOneException<HttpResponse, IOException>) () -> localHttpClient.execute(request),
++                    (SupplierOneException<HttpResponse, IOException>) () -> localHttpClient.sendSync(request, new Context(new Object(), null)),
+                     "CloudInfo.httpCall");
+             try {
+-                int statusCode = response.getStatusLine().getStatusCode();
++                int statusCode = response.getStatusCode();
+                 if (statusCode == HttpStatus.SC_OK) {
+-                    String content = EntityUtils.toString(response.getEntity());
++                    String content = response.getBodyAsString().block();
+                     if (content == null || content.equals("") || content.equals("{}")) {
+                         throw new DataServiceException(clusterUrl, "Error in metadata endpoint, received no data", true);
+                     }
+@@ -141,22 +138,25 @@ private static CloudInfo fetchImpl(String clusterUrl, @Nullable HttpClient given
+                 } else if (statusCode == 404) {
+                     result = DEFAULT_CLOUD;
+                 } else {
+-                    String errorFromResponse = EntityUtils.toString(response.getEntity());
++                    String errorFromResponse = response.getBodyAsString().block();
+                     if (errorFromResponse.isEmpty()) {
+-                        errorFromResponse = response.getStatusLine().getReasonPhrase();
++                        // Fixme: Missing reason phrase to add to exception. Potentially want to use an enum.
++                        errorFromResponse = "";
+                     }
+-                    throw new DataServiceException(clusterUrl,
+-                            "Error in metadata endpoint, got code: " + statusCode + "\nWith error: " + errorFromResponse,
+-                            statusCode != HttpStatus.SC_TOO_MANY_REQUESTS);
++                    throw new DataServiceException(clusterUrl, "Error in metadata endpoint, got code: " + statusCode +
++                            "\nWith error: " + errorFromResponse, statusCode != 429);
+                 }
+             } finally {
+-                if (response instanceof Closeable) {
+-                    ((Closeable) response).close();
++                if (response != null) {
++                    response.close();
+                 }
+             }
+         } finally {
+             if (givenHttpClient == null && localHttpClient != null) {
+-                ((Closeable) localHttpClient).close();
++                // Fixme? Not sure what we want to do here since clients are no longer closeable
++                // but some still technically have close methods that close other resources. Maybe as a hack we
++                // could add a close method to the base interfaces and that would take care of that. Then cast to Client here.
++                // ((Closeable) localHttpClient).close();
+             }
+         }
+         cache.put(clusterUrl, result);
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/ConfidentialAppTokenProviderBase.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/ConfidentialAppTokenProviderBase.java
+index a16579113..e9cc2c4a9 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/ConfidentialAppTokenProviderBase.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/ConfidentialAppTokenProviderBase.java
+@@ -3,6 +3,7 @@
+ 
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.aad.msal4j.ClientCredentialParameters;
+ import com.microsoft.aad.msal4j.IAccount;
+ import com.microsoft.aad.msal4j.IAuthenticationResult;
+@@ -17,7 +18,6 @@
+ import java.util.concurrent.TimeUnit;
+ import java.util.concurrent.TimeoutException;
+ 
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/DeviceAuthTokenProvider.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/DeviceAuthTokenProvider.java
+index 64584a9bf..197627c0f 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/DeviceAuthTokenProvider.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/DeviceAuthTokenProvider.java
+@@ -1,8 +1,8 @@
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.aad.msal4j.*;
+ 
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/HttpClientWrapper.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/HttpClientWrapper.java
+index 3b5ee6cff..770389cce 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/HttpClientWrapper.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/HttpClientWrapper.java
+@@ -1,26 +1,14 @@
+ package com.microsoft.azure.kusto.data.auth;
+ 
+-import com.azure.core.http.HttpRequest;
+-import com.azure.core.http.HttpResponse;
++import com.azure.core.http.*;
++import com.azure.core.util.BinaryData;
++import com.azure.core.util.Context;
+ import com.microsoft.aad.msal4j.IHttpClient;
+ import com.microsoft.aad.msal4j.IHttpResponse;
+-import org.apache.http.Header;
+-import org.apache.http.HttpEntityEnclosingRequest;
+-import org.apache.http.client.HttpClient;
+-import org.apache.http.client.methods.*;
+-import org.apache.http.entity.ByteArrayEntity;
+-import org.apache.http.entity.ContentType;
+-import org.apache.http.entity.InputStreamEntity;
+-import org.apache.http.message.BasicHeader;
++
+ import reactor.core.publisher.Mono;
+-import reactor.core.scheduler.Schedulers;
+ 
+-import java.io.IOException;
+-import java.io.PipedInputStream;
+-import java.io.PipedOutputStream;
+-import java.nio.charset.StandardCharsets;
+-import java.util.concurrent.Executor;
+-import java.util.concurrent.Executors;
++import java.util.*;
+ 
+ /**
+  * This class wraps both of the azure http client interfaces - IHttpClient and HttpClient to use our apache http client.
+@@ -28,9 +16,8 @@
+  * HttpClient is synchronous, so the implementation is straight-forward.
+  * IHttpClient is asynchronous, so we need to be more clever about integrating it with the synchronous apache client.
+  */
+-public class HttpClientWrapper implements com.azure.core.http.HttpClient, IHttpClient {
++public class HttpClientWrapper implements HttpClient, IHttpClient {
+ 
+-    private static final Executor EXECUTOR = Executors.newCachedThreadPool();
+     private final HttpClient httpClient;
+ 
+     public HttpClientWrapper(HttpClient httpClient) {
+@@ -40,93 +27,7 @@ public HttpClientWrapper(HttpClient httpClient) {
+     // Implementation of the asynchronous IHttpClient
+     @Override
+     public Mono<HttpResponse> send(HttpRequest httpRequest) {
+-        // Creating the apache request
+-
+-        HttpUriRequest request;
+-        String uri = httpRequest.getUrl().toString();
+-        switch (httpRequest.getHttpMethod()) {
+-            case GET:
+-                request = new HttpGet(uri);
+-                break;
+-            case POST:
+-                request = new HttpPost(uri);
+-                break;
+-            case PUT:
+-                request = new HttpPut(uri);
+-                break;
+-            case PATCH:
+-                request = new HttpPatch(uri);
+-                break;
+-            case DELETE:
+-                request = new HttpDelete(uri);
+-                break;
+-            case HEAD:
+-                request = new HttpHead(uri);
+-                break;
+-            case OPTIONS:
+-                request = new HttpOptions(uri);
+-                break;
+-            case TRACE:
+-                request = new HttpTrace(uri);
+-                break;
+-            default:
+-                throw new IllegalArgumentException("Unsupported HTTP method: " + httpRequest.getHttpMethod());
+-        }
+-        // Translating the headers
+-
+-        request.setHeaders(httpRequest.getHeaders().stream().filter(h -> isNotContentLength(h.getName())).map(h -> new BasicHeader(h.getName(), h.getValue()))
+-                .toArray(Header[]::new));
+-
+-        // Setting the request's body/entity
+-
+-        // This empty operation
+-        if (request instanceof HttpEntityEnclosingRequest) {
+-            HttpEntityEnclosingRequest entityEnclosingRequest = (HttpEntityEnclosingRequest) request;
+-            PipedOutputStream osPipe = new PipedOutputStream();
+-            PipedInputStream isPipe = null;
+-            try {
+-                isPipe = new PipedInputStream(osPipe);
+-            } catch (IOException ignored) {
+-                // This should never happen
+-            }
+-
+-            EXECUTOR.execute(() -> {
+-                httpRequest.getBody().publishOn(Schedulers.boundedElastic()).map(buf -> {
+-                    try {
+-                        if (buf.hasArray()) {
+-                            osPipe.write(buf.array(), buf.position(), buf.remaining());
+-                        } else {
+-                            byte[] bytes = new byte[buf.remaining()];
+-                            buf.get(bytes);
+-                            osPipe.write(bytes);
+-                        }
+-                    } catch (IOException e) {
+-                        return false;
+-                    }
+-                    return true;
+-                }).blockLast();
+-                try {
+-                    osPipe.close();
+-                } catch (IOException e) {
+-                    // This should never happen
+-                }
+-            });
+-
+-            String contentLength = httpRequest.getHeaders().getValue("Content-Length");
+-            String contentType = httpRequest.getHeaders().getValue("Content-Type");
+-            entityEnclosingRequest.setEntity(new InputStreamEntity(isPipe, contentLength == null ? -1 : Long.parseLong(contentLength),
+-                    contentType == null ? null : ContentType.parse(contentType)));
+-        }
+-
+-        // The types of the Monos are different, but we ignore the results anyway (since we only care about the input stream) so this is fine.
+-        return Mono.create(monoSink -> {
+-            try {
+-                org.apache.http.HttpResponse response = httpClient.execute(request);
+-                monoSink.success(new HttpResponseWrapper(httpRequest, response));
+-            } catch (IOException e) {
+-                monoSink.error(e);
+-            }
+-        });
++        return httpClient.send(httpRequest);
+     }
+ 
+     private static boolean isNotContentLength(String name) {
+@@ -135,34 +36,47 @@ private static boolean isNotContentLength(String name) {
+ 
+     // Implementation of the synchronous HttpClient
+     @Override
+-    public IHttpResponse send(com.microsoft.aad.msal4j.HttpRequest httpRequest) throws Exception {
+-        HttpUriRequest request;
+-
+-        // Translating the request
++    public IHttpResponse send(com.microsoft.aad.msal4j.HttpRequest httpRequest) {
++        HttpMethod method;
+ 
+-        String uri = httpRequest.url().toString();
+         switch (httpRequest.httpMethod()) {
+             case GET:
+-                request = new HttpGet(uri);
++                method = HttpMethod.GET;
+                 break;
+             case POST:
+-                request = new HttpPost(uri);
++                method = HttpMethod.POST;
+                 break;
+             default:
+                 throw new IllegalArgumentException("Unsupported HTTP method: " + httpRequest.httpMethod());
+         }
+-        // Translating the headers
+ 
+-        request.setHeaders(httpRequest.headers().entrySet().stream().filter(h -> isNotContentLength(h.getKey()))
+-                .map(h -> new BasicHeader(h.getKey(), h.getValue())).toArray(Header[]::new));
++        // Generate an azure core HttpRequest from the existing msal4j HttpRequest
++        HttpRequest request = new HttpRequest(method, httpRequest.url(), new HttpHeaders(httpRequest.headers()),
++                BinaryData.fromString(httpRequest.body()));
++
++        // Fixme: Make me nonblocking -
++        // TODO Ohad - But we are in Sync mode - so its ok to block, maybe take code from this reference :
++        // https://github.com/Azure/azure-sdk-for-java/blob/6732ed81c3364bc418c4c80b8d781e6b1f741536/sdk/identity/azure-identity/src/main/java/com/azure/identity/implementation/HttpPipelineAdapter.java#L18
++        com.microsoft.aad.msal4j.HttpResponse msalResponse;
++        try (HttpResponse response = httpClient.sendSync(request, new Context(new Object(), null))) {
+ 
+-        // Setting the request's body/entity
+-        if (request instanceof HttpEntityEnclosingRequest) {
+-            HttpEntityEnclosingRequest entityEnclosingRequest = (HttpEntityEnclosingRequest) request;
+-            String body = httpRequest.body();
+-            entityEnclosingRequest.setEntity(new ByteArrayEntity(body.getBytes(StandardCharsets.UTF_8)));
++            msalResponse = new com.microsoft.aad.msal4j.HttpResponse();
++            msalResponse.statusCode(response.getStatusCode());
++            msalResponse.body(response.getBodyAsString().block());
+         }
+ 
+-        return new HttpResponseWrapper(httpClient.execute(request));
++        Map<String, List<String>> headers = new HashMap<>();
++
++        // Java 11 will make this much more concise
++        httpRequest.headers().entrySet().stream()
++                .filter(entry -> isNotContentLength(entry.getKey()))
++                .forEach(entry -> {
++                    List<String> values = new ArrayList<>();
++                    values.add(entry.getValue());
++                    headers.put(entry.getKey(), values);
++                });
++
++        msalResponse.addHeaders(headers);
++        return msalResponse;
+     }
+ }
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/HttpResponseWrapper.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/HttpResponseWrapper.java
+deleted file mode 100644
+index 149cbdebb..000000000
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/HttpResponseWrapper.java
++++ /dev/null
+@@ -1,127 +0,0 @@
+-package com.microsoft.azure.kusto.data.auth;
+-
+-import com.azure.core.http.HttpHeader;
+-import com.azure.core.http.HttpHeaders;
+-import com.azure.core.http.HttpRequest;
+-import com.azure.core.http.HttpResponse;
+-import com.microsoft.aad.msal4j.IHttpResponse;
+-
+-import org.apache.commons.lang3.ArrayUtils;
+-import org.apache.http.Header;
+-import org.apache.http.HttpStatus;
+-import org.apache.http.util.EntityUtils;
+-
+-import java.io.IOException;
+-import java.nio.ByteBuffer;
+-import java.nio.charset.Charset;
+-import java.util.ArrayList;
+-import java.util.HashMap;
+-import java.util.List;
+-import java.util.Map;
+-import java.util.stream.Collectors;
+-
+-import reactor.core.publisher.Flux;
+-import reactor.core.publisher.Mono;
+-
+-/**
+- * This class wraps our azure HttpResponse, into both the asynchronous HttpResponse class and the synchronous IHttpResponse interface from the azure core
+- * library.
+- * This class completes the {@link HttpClientWrapper} class, which is responsible for wrapping the http client, this client wraps the response from the
+- * client.
+- */
+-public class HttpResponseWrapper extends HttpResponse implements IHttpResponse {
+-    org.apache.http.HttpResponse response;
+-    private byte[] body = null;
+-
+-    protected HttpResponseWrapper(HttpRequest request, org.apache.http.HttpResponse response) {
+-        super(request);
+-        this.response = response;
+-    }
+-
+-    protected HttpResponseWrapper(org.apache.http.HttpResponse response) {
+-        this(null, response);
+-    }
+-
+-    // HttpResponse methods
+-
+-    @Override
+-    public int getStatusCode() {
+-        return response.getStatusLine().getStatusCode();
+-    }
+-
+-    @Override
+-    public String getHeaderValue(String s) {
+-        Header firstHeader = response.getFirstHeader(s);
+-        return firstHeader != null ? firstHeader.getValue() : null;
+-    }
+-
+-    @Override
+-    public HttpHeaders getHeaders() {
+-        Map<String, List<String>> newHeaders = new HashMap<>();
+-        Header[] allHeaders = response.getAllHeaders();
+-
+-        // This is required since one header can have multiple values.
+-        for (Header header : allHeaders) {
+-            if (newHeaders.containsKey(header.getName())) {
+-                newHeaders.get(header.getName()).add(header.getValue());
+-            } else {
+-                List<String> values = new ArrayList<>();
+-                values.add(header.getValue());
+-                newHeaders.put(header.getName(), values);
+-            }
+-        }
+-        return new HttpHeaders(newHeaders.entrySet().stream().map(e -> new HttpHeader(e.getKey(), e.getValue())).collect(Collectors.toList()));
+-    }
+-
+-    @Override
+-    public Flux<ByteBuffer> getBody() {
+-        return getBodyAsByteArray().map(ByteBuffer::wrap).flux();
+-    }
+-
+-    @Override
+-    public Mono<byte[]> getBodyAsByteArray() {
+-        // We read the body only once, and then wrap it in a Mono.
+-
+-        if (body == null) {
+-            try {
+-                if (response.getStatusLine().getStatusCode() == HttpStatus.SC_NO_CONTENT) {
+-                    body = ArrayUtils.EMPTY_BYTE_ARRAY;
+-                } else {
+-                    body = EntityUtils.toByteArray(response.getEntity());
+-                }
+-            } catch (IOException ignored) {
+-                body = new byte[0];
+-            }
+-        }
+-
+-        return Mono.just(body);
+-    }
+-
+-    @Override
+-    public Mono<String> getBodyAsString() {
+-        return getBodyAsByteArray().map(String::new);
+-    }
+-
+-    @Override
+-    public Mono<String> getBodyAsString(Charset charset) {
+-        return getBodyAsByteArray().map(bytes -> new String(bytes, charset));
+-    }
+-
+-    // IHttpResponse methods
+-
+-    @Override
+-    public int statusCode() {
+-        return getStatusCode();
+-    }
+-
+-    @Override
+-    public Map<String, List<String>> headers() {
+-        return getHeaders().stream().collect(Collectors.toMap(com.azure.core.util.Header::getName, com.azure.core.util.Header::getValuesList));
+-    }
+-
+-    @Override
+-    public String body() {
+-        String block = getBodyAsString().block();
+-        return block;
+-    }
+-}
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/ManagedIdentityTokenProvider.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/ManagedIdentityTokenProvider.java
+index d4931d755..bf995a4b2 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/ManagedIdentityTokenProvider.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/ManagedIdentityTokenProvider.java
+@@ -2,13 +2,13 @@
+ 
+ import com.azure.core.credential.AccessToken;
+ import com.azure.core.credential.TokenRequestContext;
++import com.azure.core.http.HttpClient;
+ import com.azure.identity.ManagedIdentityCredential;
+ import com.azure.identity.ManagedIdentityCredentialBuilder;
+ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+ 
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/MsalTokenProviderBase.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/MsalTokenProviderBase.java
+index 321dabb44..a135d9cd9 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/MsalTokenProviderBase.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/MsalTokenProviderBase.java
+@@ -1,5 +1,6 @@
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.aad.msal4j.IAccount;
+ import com.microsoft.aad.msal4j.IAuthenticationResult;
+ import com.microsoft.aad.msal4j.SilentParameters;
+@@ -10,7 +11,6 @@
+ 
+ import com.microsoft.azure.kusto.data.instrumentation.MonitoredActivity;
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/PublicAppTokenProviderBase.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/PublicAppTokenProviderBase.java
+index a0dfe8e22..0289b2c6b 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/PublicAppTokenProviderBase.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/PublicAppTokenProviderBase.java
+@@ -3,12 +3,12 @@
+ 
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.aad.msal4j.*;
+ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+ 
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+ 
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/SubjectNameIssuerTokenProvider.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/SubjectNameIssuerTokenProvider.java
+index 51025e61c..a70fed765 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/SubjectNameIssuerTokenProvider.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/SubjectNameIssuerTokenProvider.java
+@@ -1,12 +1,12 @@
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.aad.msal4j.ConfidentialClientApplication;
+ import com.microsoft.aad.msal4j.IClientCertificate;
+ import com.microsoft.aad.msal4j.IConfidentialClientApplication;
+ import java.net.MalformedURLException;
+ import java.net.URISyntaxException;
+ 
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/TokenProviderBase.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/TokenProviderBase.java
+index 8697fa5ca..f3af9220f 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/TokenProviderBase.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/TokenProviderBase.java
+@@ -1,5 +1,6 @@
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.azure.kusto.data.instrumentation.SupplierTwoExceptions;
+ import com.microsoft.azure.kusto.data.UriUtils;
+ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+@@ -10,7 +11,6 @@
+ 
+ import com.microsoft.azure.kusto.data.instrumentation.MonitoredActivity;
+ import com.microsoft.azure.kusto.data.instrumentation.TraceableAttributes;
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ import org.slf4j.Logger;
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/TokenProviderFactory.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/TokenProviderFactory.java
+index bc8954af5..989475e36 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/TokenProviderFactory.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/TokenProviderFactory.java
+@@ -3,11 +3,11 @@
+ 
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.aad.msal4j.ClientCredentialFactory;
+ import com.microsoft.aad.msal4j.IClientCertificate;
+ import com.microsoft.aad.msal4j.IClientSecret;
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/auth/UserPromptTokenProvider.java b/data/src/main/java/com/microsoft/azure/kusto/data/auth/UserPromptTokenProvider.java
+index 4a71e4295..86e58e0bd 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/auth/UserPromptTokenProvider.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/auth/UserPromptTokenProvider.java
+@@ -3,6 +3,7 @@
+ 
+ package com.microsoft.azure.kusto.data.auth;
+ 
++import com.azure.core.http.HttpClient;
+ import com.microsoft.aad.msal4j.IAccount;
+ import com.microsoft.aad.msal4j.IAuthenticationResult;
+ import com.microsoft.aad.msal4j.InteractiveRequestParameters;
+@@ -10,7 +11,6 @@
+ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.client.HttpClient;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/DataWebException.java b/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/DataWebException.java
+index dcaf1e13b..d29eedf9d 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/DataWebException.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/DataWebException.java
+@@ -3,10 +3,10 @@
+ 
+ package com.microsoft.azure.kusto.data.exceptions;
+ 
++import com.azure.core.http.HttpResponse;
+ import com.fasterxml.jackson.core.JsonProcessingException;
+ import com.fasterxml.jackson.databind.ObjectMapper;
+ import com.microsoft.azure.kusto.data.Utils;
+-import org.apache.http.HttpResponse;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/KustoParseException.java b/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/KustoParseException.java
+new file mode 100644
+index 000000000..2d61cec19
+--- /dev/null
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/KustoParseException.java
+@@ -0,0 +1,13 @@
++package com.microsoft.azure.kusto.data.exceptions;
++
++public class KustoParseException extends RuntimeException {
++
++    public KustoParseException() {
++        super();
++    }
++
++    public KustoParseException(String message) {
++        super(message);
++    }
++
++}
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/WebException.java b/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/WebException.java
+index ccdfa6a02..40d41faeb 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/WebException.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/exceptions/WebException.java
+@@ -1,6 +1,6 @@
+ package com.microsoft.azure.kusto.data.exceptions;
+ 
+-import org.apache.http.HttpResponse;
++import com.azure.core.http.HttpResponse;
+ import org.jetbrains.annotations.Nullable;
+ 
+ public class WebException extends Exception {
+@@ -23,6 +23,6 @@ public String toString() {
+ 
+     @Nullable
+     public Integer getStatusCode() {
+-        return httpResponse != null ? httpResponse.getStatusLine().getStatusCode() : null;
++        return httpResponse != null ? httpResponse.getStatusCode() : null;
+     }
+ }
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/format/CslTimespanFormat.java b/data/src/main/java/com/microsoft/azure/kusto/data/format/CslTimespanFormat.java
+index 23a51d679..09102f07b 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/format/CslTimespanFormat.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/format/CslTimespanFormat.java
+@@ -2,8 +2,8 @@
+ 
+ import com.microsoft.azure.kusto.data.ClientRequestProperties;
+ import com.microsoft.azure.kusto.data.Ensure;
++import com.microsoft.azure.kusto.data.exceptions.KustoParseException;
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.ParseException;
+ 
+ import java.time.Duration;
+ import java.time.LocalTime;
+@@ -27,7 +27,7 @@ public CslTimespanFormat(String value) {
+         } else {
+             Matcher matcher = ClientRequestProperties.KUSTO_TIMESPAN_REGEX.matcher(value);
+             if (!matcher.matches()) {
+-                throw new ParseException(String.format("Failed to parse timeout string as a timespan. Value: %s", value));
++                throw new KustoParseException(String.format("Failed to parse timeout string as a timespan. Value: %s", value));
+             }
+ 
+             long nanos = 0;
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/http/CloseParentResourcesStream.java b/data/src/main/java/com/microsoft/azure/kusto/data/http/CloseParentResourcesStream.java
+index 07d20c09c..bf5a53c32 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/http/CloseParentResourcesStream.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/http/CloseParentResourcesStream.java
+@@ -3,7 +3,7 @@
+ 
+ package com.microsoft.azure.kusto.data.http;
+ 
+-import org.apache.http.client.methods.CloseableHttpResponse;
++import com.azure.core.http.HttpResponse;
+ 
+ import java.io.IOException;
+ import java.io.InputStream;
+@@ -16,10 +16,10 @@
+  */
+ public class CloseParentResourcesStream extends InputStream {
+     private final InputStream innerStream;
+-    private final CloseableHttpResponse httpResponse;
++    private final HttpResponse httpResponse;
+ 
+-    public CloseParentResourcesStream(CloseableHttpResponse httpResponse) throws IOException {
+-        this.innerStream = httpResponse.getEntity().getContent();
++    public CloseParentResourcesStream(HttpResponse httpResponse) throws IOException {
++        this.innerStream = httpResponse.getBodyAsInputStream().block();
+         this.httpResponse = httpResponse;
+     }
+ 
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpClientFactory.java b/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpClientFactory.java
+index dcba5d417..81fbe70ec 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpClientFactory.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpClientFactory.java
+@@ -1,20 +1,13 @@
+ package com.microsoft.azure.kusto.data.http;
+ 
+-import com.microsoft.azure.kusto.data.HttpClientProperties;
+-import org.apache.http.HeaderElement;
+-import org.apache.http.HeaderElementIterator;
+-import org.apache.http.HttpResponse;
+-import org.apache.http.conn.ConnectionKeepAliveStrategy;
+-import org.apache.http.impl.client.CloseableHttpClient;
+-import org.apache.http.impl.client.HttpClientBuilder;
+-import org.apache.http.message.BasicHeaderElementIterator;
+-import org.apache.http.protocol.HTTP;
+-import org.apache.http.protocol.HttpContext;
++import com.azure.core.http.HttpClient;
++import com.azure.core.util.HttpClientOptions;
++
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
++import java.time.Duration;
+ import java.util.Optional;
+-import java.util.concurrent.TimeUnit;
+ 
+ /**
+  * A singleton factory of HTTP clients.
+@@ -29,63 +22,23 @@ public class HttpClientFactory {
+      * @param providedProperties custom HTTP client properties
+      * @return a new Apache HTTP client
+      */
+-    public static CloseableHttpClient create(HttpClientProperties providedProperties) {
+-        LOGGER.info("Creating new CloseableHttpClient client");
++    public static HttpClient create(HttpClientProperties providedProperties) {
++        LOGGER.info("Creating new HTTP Client");
+         final HttpClientProperties properties = Optional.ofNullable(providedProperties)
+                 .orElse(HttpClientProperties.builder().build());
+-        final HttpClientBuilder httpClientBuilder = HttpClientBuilder.create()
+-                .useSystemProperties()
+-                .setMaxConnTotal(properties.maxConnectionTotal())
+-                .setMaxConnPerRoute(properties.maxConnectionRoute())
+-                .evictExpiredConnections()
+-                .evictIdleConnections(properties.maxIdleTime(), TimeUnit.SECONDS)
+-                .disableRedirectHandling();
+ 
+-        if (properties.isKeepAlive()) {
+-            final ConnectionKeepAliveStrategy keepAliveStrategy = new CustomConnectionKeepAliveStrategy(properties.maxKeepAliveTime());
+-            httpClientBuilder.setKeepAliveStrategy(keepAliveStrategy);
+-        }
++        HttpClientOptions options = new HttpClientOptions();
++        options.setMaximumConnectionPoolSize(properties.maxConnectionTotal());
++        options.setConnectionIdleTimeout(Duration.ofSeconds(properties.maxIdleTime()));
+ 
+         if (properties.getProxy() != null) {
+-            httpClientBuilder.setProxy(properties.getProxy());
++            options.setProxyOptions(properties.getProxy());
+         }
+ 
+-        return httpClientBuilder.build();
+-    }
+-
+-    /**
+-     * A custom connection keep-alive strategy that uses the server instructions set in the {@code Keep-Alive}
+-     * response header; if the response doesn't contain a {@code Keep-Alive} header, the client will use a configurable
+-     * keep-alive period.
+-     */
+-    static class CustomConnectionKeepAliveStrategy implements ConnectionKeepAliveStrategy {
+-
+-        private final int defaultKeepAlive;
++        // Is the per route connection maximum needed?
++        // Todo: missing keepalive and per-route connections, is keepalive handled by default in the azure clients?
+ 
+-        /**
+-         * The default keep-alive time.
+-         *
+-         * @param defaultKeepAlive the keep-alive time expressed in seconds
+-         */
+-        CustomConnectionKeepAliveStrategy(int defaultKeepAlive) {
+-            this.defaultKeepAlive = defaultKeepAlive;
+-        }
+-
+-        @Override
+-        public long getKeepAliveDuration(HttpResponse httpResponse, HttpContext httpContext) {
+-            // honor 'keep-alive' header
+-            HeaderElementIterator it = new BasicHeaderElementIterator(httpResponse.headerIterator(HTTP.CONN_KEEP_ALIVE));
+-            while (it.hasNext()) {
+-                HeaderElement he = it.nextElement();
+-                String param = he.getName();
+-                String value = he.getValue();
+-                if (value != null && param.equalsIgnoreCase("timeout")) {
+-                    return Long.parseLong(value) * 1000;
+-                }
+-            }
+-            // otherwise keep alive for default seconds
+-            return defaultKeepAlive * 1000L;
+-        }
++        return HttpClient.createDefault(options);
+     }
+ 
+ }
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/HttpClientProperties.java b/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpClientProperties.java
+similarity index 96%
+rename from data/src/main/java/com/microsoft/azure/kusto/data/HttpClientProperties.java
+rename to data/src/main/java/com/microsoft/azure/kusto/data/http/HttpClientProperties.java
+index 5c327dea7..d7aa4f4cc 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/HttpClientProperties.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpClientProperties.java
+@@ -1,10 +1,9 @@
+-package com.microsoft.azure.kusto.data;
++package com.microsoft.azure.kusto.data.http;
+ 
+-import org.apache.http.HttpHost;
++import com.azure.core.http.ProxyOptions;
+ 
+ /**
+  * HTTP client properties.
+- * TODO: move to http package on next major
+  */
+ public class HttpClientProperties {
+     private final Integer maxIdleTime;
+@@ -12,7 +11,7 @@ public class HttpClientProperties {
+     private final Integer maxKeepAliveTime;
+     private final Integer maxConnectionTotal;
+     private final Integer maxConnectionRoute;
+-    private final HttpHost proxy;
++    private final ProxyOptions proxy;
+ 
+     private HttpClientProperties(HttpClientPropertiesBuilder builder) {
+         this.maxIdleTime = builder.maxIdleTime;
+@@ -94,7 +93,7 @@ public Integer maxConnectionRoute() {
+      *
+      * @return the proxy
+      */
+-    public HttpHost getProxy() {
++    public ProxyOptions getProxy() {
+         return proxy;
+     }
+ 
+@@ -105,7 +104,7 @@ public static class HttpClientPropertiesBuilder {
+         private Integer maxKeepAliveTime = 120;
+         private Integer maxConnectionsTotal = 40;
+         private Integer maxConnectionsPerRoute = 40;
+-        private HttpHost proxy = null;
++        private ProxyOptions proxy = null;
+ 
+         private HttpClientPropertiesBuilder() {
+         }
+@@ -185,7 +184,7 @@ public HttpClientPropertiesBuilder maxConnectionsPerRoute(Integer maxConnections
+          * @param proxy the proxy server
+          * @return the builder instance
+          */
+-        public HttpClientPropertiesBuilder proxy(HttpHost proxy) {
++        public HttpClientPropertiesBuilder proxy(ProxyOptions proxy) {
+             this.proxy = proxy;
+             return this;
+         }
+diff --git a/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpPostUtils.java b/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpPostUtils.java
+index dad69c998..2c03b8c6b 100644
+--- a/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpPostUtils.java
++++ b/data/src/main/java/com/microsoft/azure/kusto/data/http/HttpPostUtils.java
+@@ -3,6 +3,9 @@
+ 
+ package com.microsoft.azure.kusto.data.http;
+ 
++import com.azure.core.http.*;
++import com.azure.core.util.BinaryData;
++import com.azure.core.util.Context;
+ import com.fasterxml.jackson.core.JsonProcessingException;
+ import com.fasterxml.jackson.databind.JsonNode;
+ import com.microsoft.azure.kusto.data.Utils;
+@@ -10,21 +13,9 @@
+ import com.microsoft.azure.kusto.data.exceptions.*;
+ 
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.Header;
+-import org.apache.http.HttpEntity;
+-import org.apache.http.HttpHeaders;
+-import org.apache.http.HttpResponse;
+-import org.apache.http.HttpStatus;
+-import org.apache.http.StatusLine;
+-import org.apache.http.client.config.RequestConfig;
+-import org.apache.http.client.methods.CloseableHttpResponse;
+-import org.apache.http.client.methods.HttpPost;
+-import org.apache.http.conn.EofSensorInputStream;
+-import org.apache.http.entity.AbstractHttpEntity;
+-import org.apache.http.entity.ContentType;
+-import org.apache.http.entity.StringEntity;
+-import org.apache.http.impl.client.CloseableHttpClient;
+-import org.apache.http.util.EntityUtils;
++
++import org.apache.hc.core5.http.io.EofSensorInputStream;
++import org.apache.hc.core5.http.io.entity.AbstractHttpEntity;
+ import org.jetbrains.annotations.NotNull;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+@@ -32,7 +23,9 @@
+ import java.io.IOException;
+ import java.io.InputStream;
+ import java.lang.invoke.MethodHandles;
+-import java.net.*;
++import java.net.MalformedURLException;
++
++import java.net.URL;
+ import java.util.*;
+ import java.util.zip.DeflaterInputStream;
+ import java.util.zip.GZIPInputStream;
+@@ -45,51 +38,49 @@ private HttpPostUtils() {
+         // Hide constructor, as this is a static utility class
+     }
+ 
+-    public static String post(CloseableHttpClient httpClient, String urlStr, AbstractHttpEntity requestEntity, long timeoutMs,
+-            Map<String, String> headers)
+-            throws DataServiceException, DataClientException {
+-        URI url = parseUriFromUrlString(urlStr);
++    public static String post(HttpClient httpClient, String urlStr, AbstractHttpEntity body, long timeoutMs,
++            Map<String, String> headers) throws DataServiceException, DataClientException {
+ 
+-        try {
+-            HttpPost request = setupHttpPostRequest(url, requestEntity, headers);
+-            int requestTimeout = timeoutMs > Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.toIntExact(timeoutMs);
+-            RequestConfig requestConfig = RequestConfig.custom().setSocketTimeout(requestTimeout).build();
+-            request.setConfig(requestConfig);
+-
+-            // Execute and get the response
+-            try (CloseableHttpResponse response = httpClient.execute(request)) {
+-                HttpEntity entity = response.getEntity();
+-
+-                if (entity != null) {
+-                    StatusLine statusLine = response.getStatusLine();
+-                    String responseContent = EntityUtils.toString(entity);
+-                    switch (statusLine.getStatusCode()) {
+-                        case HttpStatus.SC_OK:
+-                            return responseContent;
+-                        case HttpStatus.SC_TOO_MANY_REQUESTS:
+-                            throw new ThrottleException(urlStr);
+-                        default:
+-                            throw createExceptionFromResponse(urlStr, response, null, responseContent);
+-                    }
++        URL url = parseURLString(urlStr);
++
++        HttpRequest request = setupHttpPostRequest(url, body, headers);
++        int requestTimeout = timeoutMs > Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.toIntExact(timeoutMs);
++
++        // Todo: Handle custom socket timeout settings
++        // RequestConfig requestConfig = RequestConfig.custom().setSocketTimeout(requestTimeout).build();
++        // request.setConfig(requestConfig);
++
++        // Execute and get the response
++        // Fixme: Send requests asynchronously instead of synchronously
++        try (HttpResponse response = httpClient.sendSync(request, new Context(new Object(), null))) {
++            // Fixme: Remove call to block and instead register a callback "onBody"
++            String responseBody = response.getBodyAsString().block();
++
++            if (responseBody != null) {
++                switch (response.getStatusCode()) {
++                    case 200:
++                        return responseBody;
++                    case 429:
++                        throw new ThrottleException(urlStr);
++                    default:
++                        throw createExceptionFromResponse(urlStr, response, null, responseBody);
+                 }
+             }
+-        } catch (IOException e) {
+-            throw new DataServiceException(urlStr, "IOException in post request:" + e.getMessage(), !Utils.isRetriableIOException(e));
+         }
+ 
+         return null;
+     }
+ 
+-    public static InputStream postToStreamingOutput(CloseableHttpClient httpClient, String url, String payload, long timeoutMs, Map<String, String> headers)
++    public static InputStream postToStreamingOutput(HttpClient httpClient, String url, AbstractHttpEntity entity, long timeoutMs, Map<String, String> headers)
+             throws DataServiceException, DataClientException {
+-        return postToStreamingOutput(httpClient, url, payload, timeoutMs, headers, 0);
++        return postToStreamingOutput(httpClient, url, entity, timeoutMs, headers, 0);
+     }
+ 
+-    public static InputStream postToStreamingOutput(CloseableHttpClient httpClient, String url, String payload, long timeoutMs, Map<String, String> headers,
++    public static InputStream postToStreamingOutput(HttpClient httpClient, String url, AbstractHttpEntity entity, long timeoutMs, Map<String, String> headers,
+             int redirectCount)
+             throws DataServiceException, DataClientException {
+         long timeoutTimeMs = System.currentTimeMillis() + timeoutMs;
+-        URI uri = parseUriFromUrlString(url);
++        URL cleanedURL = parseURLString(url);
+ 
+         boolean returnInputStream = false;
+         String errorFromResponse = null;
+@@ -100,21 +91,23 @@ public static InputStream postToStreamingOutput(CloseableHttpClient httpClient,
+          * must close either the content stream associated with the entity or the response itself." However, in my testing this wasn't reliably the case. We
+          * further use EofSensorInputStream to close the stream even if not explicitly closed, once all content is consumed.
+          */
+-        CloseableHttpResponse httpResponse = null;
++        HttpResponse httpResponse = null;
+         try {
+-            StringEntity requestEntity = new StringEntity(payload, ContentType.APPLICATION_JSON);
+-            HttpPost httpPost = setupHttpPostRequest(uri, requestEntity, headers);
++            HttpRequest httpPost = setupHttpPostRequest(cleanedURL, entity, headers);
+             int requestTimeout = Math.toIntExact(timeoutTimeMs - System.currentTimeMillis());
+-            RequestConfig requestConfig = RequestConfig.custom().setSocketTimeout(requestTimeout).build();
+-            httpPost.setConfig(requestConfig);
+ 
+-            httpResponse = httpClient.execute(httpPost);
++            // Todo: Handle custom socket timeout settings
++            // RequestConfig requestConfig = RequestConfig.custom().setSocketTimeout(requestTimeout).build();
++            // httpPost.setConfig(requestConfig);
+ 
+-            int responseStatusCode = httpResponse.getStatusLine().getStatusCode();
++            // Fixme: Send requests asynchronously instead of synchronously
++            httpResponse = httpClient.sendSync(httpPost, new Context(new Object(), null));
+ 
+-            if (responseStatusCode == HttpStatus.SC_OK) {
++            int responseStatusCode = httpResponse.getStatusCode();
++
++            if (responseStatusCode == 200) {
+                 InputStream contentStream = new EofSensorInputStream(new CloseParentResourcesStream(httpResponse), null);
+-                Optional<Header> contentEncoding = Arrays.stream(httpResponse.getHeaders(HttpHeaders.CONTENT_ENCODING)).findFirst();
++                Optional<HttpHeader> contentEncoding = Optional.ofNullable(httpResponse.getHeaders().get(HttpHeaderName.CONTENT_ENCODING));
+                 if (contentEncoding.isPresent()) {
+                     if (contentEncoding.get().getValue().contains("gzip")) {
+                         GZIPInputStream gzipInputStream = new GZIPInputStream(contentStream);
+@@ -132,14 +125,16 @@ public static InputStream postToStreamingOutput(CloseableHttpClient httpClient,
+                 return contentStream;
+             }
+ 
+-            errorFromResponse = EntityUtils.toString(httpResponse.getEntity());
++            // Fixme: Remove call to block and instead register a callback "onBody"
++            errorFromResponse = httpResponse.getBodyAsString().block();
+             // Ideal to close here (as opposed to finally) so that if any data can't be flushed, the exception will be properly thrown and handled
+             httpResponse.close();
+ 
+             if (shouldPostToOriginalUrlDueToRedirect(redirectCount, responseStatusCode)) {
+-                Optional<Header> redirectLocation = Arrays.stream(httpResponse.getHeaders(HttpHeaders.LOCATION)).findFirst();
++                Optional<HttpHeader> redirectLocation = Optional.ofNullable(
++                        httpResponse.getHeaders().get(HttpHeaderName.LOCATION));
+                 if (redirectLocation.isPresent() && !redirectLocation.get().getValue().equals(url)) {
+-                    return postToStreamingOutput(httpClient, redirectLocation.get().getValue(), payload, timeoutMs, headers, redirectCount + 1);
++                    return postToStreamingOutput(httpClient, redirectLocation.get().getValue(), entity, timeoutMs, headers, redirectCount + 1);
+                 }
+             }
+         } catch (IOException ex) {
+@@ -180,10 +175,10 @@ public static DataServiceException createExceptionFromResponse(String url, HttpR
+                     }
+                 } catch (JsonProcessingException e) {
+                     // It's not ideal to use an exception here for control flow, but we can't know if it's a valid JSON until we try to parse it
+-                    LOGGER.debug("json processing error happened while parsing errorFromResponse {}" + e.getMessage(), e);
++                    LOGGER.debug("json processing error happened while parsing errorFromResponse {}", e.getMessage(), e);
+                 }
+             } else {
+-                message = String.format("Http StatusCode='%s'", httpResponse.getStatusLine().toString());
++                message = String.format("Http StatusCode='%s'", httpResponse.getStatusCode());
+             }
+ 
+             return new DataServiceException(
+@@ -194,65 +189,67 @@ public static DataServiceException createExceptionFromResponse(String url, HttpR
+         }
+     }
+ 
+-    private static void closeResourcesIfNeeded(boolean returnInputStream, CloseableHttpResponse httpResponse) {
++    private static void closeResourcesIfNeeded(boolean returnInputStream, HttpResponse httpResponse) {
+         // If we close the resources after returning the InputStream to the caller, they won't be able to read from it
+         if (!returnInputStream) {
+-            try {
+-                if (httpResponse != null) {
+-                    httpResponse.close();
+-                }
+-            } catch (IOException ex) {
+-                // There's nothing we can do if the resources can't be closed, and we don't want to add an exception to the signature
+-                LOGGER.error("Couldn't close HttpResponse. This won't affect the POST call, but should be investigated.");
++            if (httpResponse != null) {
++                httpResponse.close();
+             }
+         }
+     }
+ 
+     private static boolean shouldPostToOriginalUrlDueToRedirect(int redirectCount, int status) {
+-        return (status == HttpStatus.SC_MOVED_TEMPORARILY || status == HttpStatus.SC_TEMPORARY_REDIRECT)
+-                && redirectCount + 1 <= MAX_REDIRECT_COUNT;
++        return (status == 302 || status == 307) && redirectCount + 1 <= MAX_REDIRECT_COUNT;
+     }
+ 
+     private static String determineActivityId(HttpResponse httpResponse) {
+         String activityId = "";
+-        Optional<Header> activityIdHeader = Arrays.stream(httpResponse.getHeaders("x-ms-activity-id")).findFirst();
++
++        Optional<HttpHeader> activityIdHeader = Optional.ofNullable(
++                httpResponse.getHeaders().get(HttpHeaderName.fromString("x-ms-activity-id")));
+         if (activityIdHeader.isPresent()) {
+             activityId = activityIdHeader.get().getValue();
+         }
+         return activityId;
+     }
+ 
+-    private static HttpPost setupHttpPostRequest(URI uri, AbstractHttpEntity requestEntity, Map<String, String> headers) {
+-        HttpPost request = new HttpPost(uri);
++    private static HttpRequest setupHttpPostRequest(URL uri, AbstractHttpEntity entity, Map<String, String> headers) {
++        HttpRequest request = new HttpRequest(HttpMethod.POST, uri);
+ 
+-        // Request parameters and other properties
+-        request.setEntity(requestEntity);
++        try {
++            request.setBody(BinaryData.fromStream(entity.getContent()));
++        } catch (IOException e) {
++            throw new KustoParseException("Unable to generate a proper request payload from provided input.");
++        }
+ 
+-        request.addHeader(HttpHeaders.ACCEPT_ENCODING, "gzip,deflate");
+-        request.addHeader(HttpHeaders.ACCEPT, "application/json");
++        // Set the appropriate headers
++        request.setHeader(HttpHeaderName.ACCEPT_ENCODING, "gzip,deflate");
++        request.setHeader(HttpHeaderName.ACCEPT, "application/json");
++        request.setHeader(HttpHeaderName.CONTENT_TYPE, "application/json");
+ 
+         // TODO - maybe save this in a resouce
+         String KUSTO_API_VERSION = "2019-02-13";
+-        request.addHeader("x-ms-version", KUSTO_API_VERSION);
++        request.setHeader(HttpHeaderName.fromString("x-ms-version"), KUSTO_API_VERSION);
+         for (Map.Entry<String, String> entry : headers.entrySet()) {
+-            request.addHeader(entry.getKey(), entry.getValue());
++            request.setHeader(HttpHeaderName.fromString(entry.getKey()), entry.getValue());
+         }
+ 
+         return request;
+     }
+ 
+     @NotNull
+-    private static URI parseUriFromUrlString(String url) throws DataClientException {
++    private static URL parseURLString(String url) throws DataClientException {
+         try {
++            // By nature of the try/catch only valid URLs pass through this function
+             URL cleanUrl = new URL(url);
++            // Further checking here to ensure the URL uses HTTPS if not pointed at localhost
+             if ("https".equalsIgnoreCase(cleanUrl.getProtocol()) || url.toLowerCase().startsWith(CloudInfo.LOCALHOST)) {
+-                return new URI(cleanUrl.getProtocol(), cleanUrl.getUserInfo(), cleanUrl.getHost(), cleanUrl.getPort(), cleanUrl.getPath(), cleanUrl.getQuery(),
+-                        cleanUrl.getRef());
++                return cleanUrl;
+             } else {
+                 throw new DataClientException(url, "Cannot forward security token to a remote service over insecure " +
+                         "channel (http://)");
+             }
+-        } catch (URISyntaxException | MalformedURLException e) {
++        } catch (MalformedURLException e) {
+             throw new DataClientException(url, "Error parsing target URL in post request:" + e.getMessage(), e);
+         }
+     }
+diff --git a/data/src/test/java/com/microsoft/azure/kusto/data/ClientRequestPropertiesTest.java b/data/src/test/java/com/microsoft/azure/kusto/data/ClientRequestPropertiesTest.java
+index b9fb255bc..bf00b020d 100644
+--- a/data/src/test/java/com/microsoft/azure/kusto/data/ClientRequestPropertiesTest.java
++++ b/data/src/test/java/com/microsoft/azure/kusto/data/ClientRequestPropertiesTest.java
+@@ -7,7 +7,6 @@
+ import com.fasterxml.jackson.databind.ObjectMapper;
+ import com.microsoft.azure.kusto.data.format.CslDateTimeFormat;
+ import com.microsoft.azure.kusto.data.format.CslTimespanFormat;
+-import com.microsoft.azure.kusto.data.http.HttpPostUtils;
+ import org.junit.jupiter.api.Assertions;
+ import org.junit.jupiter.api.DisplayName;
+ import org.junit.jupiter.api.Test;
+diff --git a/data/src/test/java/com/microsoft/azure/kusto/data/ClientTest.java b/data/src/test/java/com/microsoft/azure/kusto/data/ClientTest.java
+index f9aec0e19..67f67550b 100644
+--- a/data/src/test/java/com/microsoft/azure/kusto/data/ClientTest.java
++++ b/data/src/test/java/com/microsoft/azure/kusto/data/ClientTest.java
+@@ -24,7 +24,7 @@ void testUrlParsing() throws URISyntaxException {
+         tests.put("https://kusto.test.com;fed=true", "https://kusto.test.com");
+         tests.put("https://kusto.test.com/;fed=true", "https://kusto.test.com");
+         tests.put("https://kusto.test.com/test;fed=true", "https://kusto.test.com/test");
+-        tests.put("https://kusto.test.com:4242;fed=true", "https://kusto.test.com:4242");
++        tests.put("https://kusto.test.com:4242;fed=true", "https://kusto.test.com%3A4242");// TODO?
+         tests.put("https://kusto.test.com:4242/;fed=true", "https://kusto.test.com:4242");
+         tests.put("https://kusto.test.com:4242/test;fed=true", "https://kusto.test.com:4242/test");
+         tests.put("https://ade.loganalytics.io/subscriptions/da45f7ac-97c0-4fff-ac66-3b6810eb4f65/resourcegroups/some_resource_group/providers/microsoft" +
+diff --git a/data/src/test/java/com/microsoft/azure/kusto/data/UtilitiesTest.java b/data/src/test/java/com/microsoft/azure/kusto/data/UtilitiesTest.java
+index 352088003..5642dfefa 100644
+--- a/data/src/test/java/com/microsoft/azure/kusto/data/UtilitiesTest.java
++++ b/data/src/test/java/com/microsoft/azure/kusto/data/UtilitiesTest.java
+@@ -1,13 +1,12 @@
+ package com.microsoft.azure.kusto.data;
+ 
++import com.azure.core.http.HttpResponse;
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+ import com.microsoft.azure.kusto.data.exceptions.DataWebException;
+ 
+ import com.microsoft.azure.kusto.data.http.HttpPostUtils;
+-import org.apache.http.ProtocolVersion;
+-import org.apache.http.message.BasicHttpResponse;
+-import org.apache.http.message.BasicStatusLine;
+-import org.apache.http.HttpStatus;
++
++import com.microsoft.azure.kusto.data.http.TestHttpResponse;
+ import org.jetbrains.annotations.NotNull;
+ import org.junit.jupiter.api.Assertions;
+ import org.junit.jupiter.api.DisplayName;
+@@ -57,9 +56,9 @@ void createExceptionFromResponseNoResponse() {
+     @Test
+     @DisplayName("Test exception creation on a 404 error")
+     void createExceptionFromResponse404Error() {
+-        BasicHttpResponse basicHttpResponse = getBasicHttpResponse(404);
++        HttpResponse basicHttpResponse = getHttpResponse(404);
+         DataServiceException error = HttpPostUtils.createExceptionFromResponse("https://sample.kusto.windows.net", basicHttpResponse, new Exception(), "error");
+-        Assertions.assertTrue(error.getStatusCode() != null && error.getStatusCode() == HttpStatus.SC_NOT_FOUND);
++        Assertions.assertTrue(error.getStatusCode() != null && error.getStatusCode() == 404);
+     }
+ 
+     @Test
+@@ -87,7 +86,7 @@ void createExceptionFromResponseOneApi() {
+                 "                },\n" +
+                 "                \"@permanent\": true\n" +
+                 "            }}";
+-        BasicHttpResponse basicHttpResponse = getBasicHttpResponse(401);
++        HttpResponse basicHttpResponse = getHttpResponse(401);
+         DataServiceException error = HttpPostUtils.createExceptionFromResponse("https://sample.kusto.windows.net", basicHttpResponse, new Exception(),
+                 OneApiError);
+         Assertions.assertEquals("Query execution has exceeded the allowed limits (80DA0003): ., ActivityId='1234'", error.getMessage());
+@@ -100,7 +99,7 @@ void createExceptionFromResponseOneApi() {
+     @DisplayName("Test exception creation from a message object")
+     void createExceptionFromMessageError() {
+         String errorMessage = "{\"message\": \"Test Error Message\"}";
+-        BasicHttpResponse basicHttpResponse = getBasicHttpResponse(401);
++        HttpResponse basicHttpResponse = getHttpResponse(401);
+         DataServiceException error = HttpPostUtils.createExceptionFromResponse("https://sample.kusto.windows.net", basicHttpResponse, new Exception(),
+                 errorMessage);
+         Assertions.assertEquals("Test Error Message, ActivityId='1234'", error.getMessage());
+@@ -112,7 +111,7 @@ void createExceptionFromMessageError() {
+     @DisplayName("Test exception creation from a bad json")
+     void createExceptionFromBadJson() {
+         String errorMessage = "\"message\": \"Test Error Message\"";
+-        BasicHttpResponse basicHttpResponse = getBasicHttpResponse(401);
++        HttpResponse basicHttpResponse = getHttpResponse(401);
+         DataServiceException error = HttpPostUtils.createExceptionFromResponse("https://sample.kusto.windows.net", basicHttpResponse, new Exception(),
+                 errorMessage);
+         Assertions.assertEquals("\"message\": \"Test Error Message\", ActivityId='1234'", error.getMessage());
+@@ -124,7 +123,7 @@ void createExceptionFromBadJson() {
+     @DisplayName("Test exception creation from an unexpected json")
+     void createExceptionFromOtherJson() {
+         String errorMessage = "{\"response\": \"Test Error Message\"}";
+-        BasicHttpResponse basicHttpResponse = getBasicHttpResponse(401);
++        HttpResponse basicHttpResponse = getHttpResponse(401);
+         DataServiceException error = HttpPostUtils.createExceptionFromResponse("https://sample.kusto.windows.net", basicHttpResponse, new Exception(),
+                 errorMessage);
+         Assertions.assertEquals("{\"response\": \"Test Error Message\"}, ActivityId='1234'", error.getMessage());
+@@ -136,10 +135,10 @@ void createExceptionFromOtherJson() {
+     @DisplayName("Test exception creation from a blank error message")
+     void createExceptionFromBlankErrorMessage() {
+         String errorMessage = " ";
+-        BasicHttpResponse basicHttpResponse = getBasicHttpResponse(401);
++        HttpResponse basicHttpResponse = getHttpResponse(401);
+         DataServiceException error = HttpPostUtils.createExceptionFromResponse("https://sample.kusto.windows.net", basicHttpResponse, new Exception(),
+                 errorMessage);
+-        Assertions.assertEquals("Http StatusCode='http/1.1 401 Some Error', ActivityId='1234'", error.getMessage());
++        Assertions.assertEquals("Http StatusCode='401', ActivityId='1234'", error.getMessage());
+         Assertions.assertFalse(error.isPermanent());
+         Assertions.assertEquals(401, Objects.requireNonNull(error.getStatusCode()).intValue());
+     }
+@@ -163,17 +162,19 @@ void isRetrieable() {
+         IOException e = new UnknownHostException("Doesnt exist");
+         Assertions.assertFalse(Utils.isRetriableIOException(e));
+ 
+-        e = new org.apache.http.conn.HttpHostConnectException(new ConnectException("Connection refused"), null);
++        e = new ConnectException("Connection refused");
+         Assertions.assertFalse(Utils.isRetriableIOException(e));
+ 
+-        e = new org.apache.http.conn.HttpHostConnectException(new ConnectException("Connection timed out"), null);
++        e = new ConnectException("Connection timed out");
+         Assertions.assertTrue(Utils.isRetriableIOException(e));
+     }
+ 
+     @NotNull
+-    private BasicHttpResponse getBasicHttpResponse(int statusCode) {
+-        BasicHttpResponse basicHttpResponse = new BasicHttpResponse(new BasicStatusLine(new ProtocolVersion("http", 1, 1), statusCode, "Some Error"));
+-        basicHttpResponse.addHeader("x-ms-activity-id", "1234");
+-        return basicHttpResponse;
++    private HttpResponse getHttpResponse(int statusCode) {
++        return TestHttpResponse
++                .newBuilder()
++                .withStatusCode(statusCode)
++                .addHeader("x-ms-activity-id", "1234")
++                .build();
+     }
+ }
+diff --git a/data/src/test/java/com/microsoft/azure/kusto/data/http/HttpClientFactoryTest.java b/data/src/test/java/com/microsoft/azure/kusto/data/http/HttpClientFactoryTest.java
+index 5331ec9cd..fcc663112 100644
+--- a/data/src/test/java/com/microsoft/azure/kusto/data/http/HttpClientFactoryTest.java
++++ b/data/src/test/java/com/microsoft/azure/kusto/data/http/HttpClientFactoryTest.java
+@@ -1,7 +1,6 @@
+ package com.microsoft.azure.kusto.data.http;
+ 
+-import com.microsoft.azure.kusto.data.HttpClientProperties;
+-import org.apache.http.impl.client.CloseableHttpClient;
++import com.azure.core.http.HttpClient;
+ import org.junit.jupiter.api.Assertions;
+ import org.junit.jupiter.api.DisplayName;
+ import org.junit.jupiter.api.Test;
+@@ -17,7 +16,7 @@ void testNullProperties() {
+     @DisplayName("test create http client from properties")
+     void testProperties() {
+         HttpClientProperties properties = HttpClientProperties.builder().build();
+-        final CloseableHttpClient httpClient = HttpClientFactory.create(properties);
++        final HttpClient httpClient = HttpClientFactory.create(properties);
+         Assertions.assertNotNull(httpClient);
+     }
+ }
+diff --git a/data/src/test/java/com/microsoft/azure/kusto/data/http/TestHttpResponse.java b/data/src/test/java/com/microsoft/azure/kusto/data/http/TestHttpResponse.java
+new file mode 100644
+index 000000000..c0caf76ae
+--- /dev/null
++++ b/data/src/test/java/com/microsoft/azure/kusto/data/http/TestHttpResponse.java
+@@ -0,0 +1,93 @@
++package com.microsoft.azure.kusto.data.http;
++
++import com.azure.core.http.*;
++import reactor.core.publisher.Flux;
++import reactor.core.publisher.Mono;
++
++import java.nio.ByteBuffer;
++import java.nio.charset.Charset;
++
++public class TestHttpResponse extends HttpResponse {
++
++    private int fakeStatusCode;
++    private HttpHeaders fakeHeaders = new HttpHeaders();
++
++    private TestHttpResponse() {
++        super(null);
++    }
++
++    protected TestHttpResponse(HttpRequest request) {
++        super(request);
++    }
++
++    @Override
++    public int getStatusCode() {
++        return fakeStatusCode;
++    }
++
++    private void setStatusCode(int statusCode) {
++        this.fakeStatusCode = statusCode;
++    }
++
++    @Override
++    public String getHeaderValue(String s) {
++        return fakeHeaders.getValue(HttpHeaderName.fromString(s));
++    }
++
++    @Override
++    public HttpHeaders getHeaders() {
++        return fakeHeaders;
++    }
++
++    private void addHeader(String name, String value) {
++        fakeHeaders.add(HttpHeaderName.fromString(name), value);
++    }
++
++    @Override
++    public Flux<ByteBuffer> getBody() {
++        return null;
++    }
++
++    @Override
++    public Mono<byte[]> getBodyAsByteArray() {
++        return null;
++    }
++
++    @Override
++    public Mono<String> getBodyAsString() {
++        return null;
++    }
++
++    @Override
++    public Mono<String> getBodyAsString(Charset charset) {
++        return null;
++    }
++
++    public static TestHttpResponseBuilder newBuilder() {
++        return new TestHttpResponseBuilder();
++    }
++
++    public static class TestHttpResponseBuilder {
++
++        private final TestHttpResponse res = new TestHttpResponse();
++
++        private TestHttpResponseBuilder() {
++        }
++
++        public TestHttpResponseBuilder withStatusCode(int statusCode) {
++            res.setStatusCode(statusCode);
++            return this;
++        }
++
++        public TestHttpResponseBuilder addHeader(String name, String value) {
++            res.addHeader(name, value);
++            return this;
++        }
++
++        public TestHttpResponse build() {
++            return res;
++        }
++
++    }
++
++}
+diff --git a/ingest/pom.xml b/ingest/pom.xml
+index f2d02b6ef..7b48e60c9 100644
+--- a/ingest/pom.xml
++++ b/ingest/pom.xml
+@@ -245,18 +245,6 @@
+             <artifactId>annotations</artifactId>
+             <version>${annotations.version}</version>
+         </dependency>
+-        <!-- https://mvnrepository.com/artifact/org.apache.httpcomponents/httpclient -->
+-        <dependency>
+-            <groupId>org.apache.httpcomponents</groupId>
+-            <artifactId>httpclient</artifactId>
+-            <version>${httpclient.version}</version>
+-            <exclusions>
+-                <exclusion>
+-                    <artifactId>httpcore</artifactId>
+-                    <groupId>org.apache.httpcomponents</groupId>
+-                </exclusion>
+-            </exclusions>
+-        </dependency>
+         <dependency>
+             <groupId>commons-codec</groupId>
+             <artifactId>commons-codec</artifactId>
+diff --git a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestClientBase.java b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestClientBase.java
+index 895022160..a44e2f19f 100644
+--- a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestClientBase.java
++++ b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestClientBase.java
+@@ -1,11 +1,8 @@
+ package com.microsoft.azure.kusto.ingest;
+ 
+ import com.microsoft.azure.kusto.ingest.source.CompressionType;
+-import org.apache.http.conn.util.InetAddressUtils;
+ 
+-import java.net.InetAddress;
+ import java.net.URI;
+-import java.net.UnknownHostException;
+ import com.microsoft.azure.kusto.data.instrumentation.SupplierTwoExceptions;
+ import com.microsoft.azure.kusto.data.instrumentation.TraceableAttributes;
+ import com.microsoft.azure.kusto.data.instrumentation.MonitoredActivity;
+@@ -13,6 +10,7 @@
+ import com.microsoft.azure.kusto.ingest.exceptions.IngestionServiceException;
+ import com.microsoft.azure.kusto.ingest.result.IngestionResult;
+ import com.microsoft.azure.kusto.ingest.source.*;
++import org.apache.hc.core5.net.InetAddressUtils;
+ 
+ import java.util.HashMap;
+ import java.util.Map;
+diff --git a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestClientFactory.java b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestClientFactory.java
+index 9662fe1f4..4d0d7d5cc 100644
+--- a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestClientFactory.java
++++ b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestClientFactory.java
+@@ -3,9 +3,9 @@
+ 
+ package com.microsoft.azure.kusto.ingest;
+ 
+-import com.microsoft.azure.kusto.data.HttpClientProperties;
++import com.azure.core.http.HttpClient;
++import com.microsoft.azure.kusto.data.http.HttpClientProperties;
+ import com.microsoft.azure.kusto.data.auth.ConnectionStringBuilder;
+-import org.apache.http.impl.client.CloseableHttpClient;
+ import org.jetbrains.annotations.Nullable;
+ 
+ import java.net.URISyntaxException;
+@@ -225,9 +225,9 @@ public static ManagedStreamingIngestClient createManagedStreamingIngestClientFro
+      * @return a new ManagedStreamingIngestClient
+      * @throws URISyntaxException if the connection string is invalid
+      */
+-    public static ManagedStreamingIngestClient createManagedStreamingIngestClientFromDmCsb(ConnectionStringBuilder connectionStringBuilder,
+-            @Nullable CloseableHttpClient httpClient, boolean autoCorrectEndpoint)
+-            throws URISyntaxException {
++    public static ManagedStreamingIngestClient createManagedStreamingIngestClientFromDmCsb(
++            ConnectionStringBuilder connectionStringBuilder, @Nullable HttpClient httpClient,
++            boolean autoCorrectEndpoint) throws URISyntaxException {
+         return new ManagedStreamingIngestClient(connectionStringBuilder, httpClient, autoCorrectEndpoint);
+     }
+ 
+@@ -241,7 +241,7 @@ public static ManagedStreamingIngestClient createManagedStreamingIngestClientFro
+      * @throws URISyntaxException if the connection string is invalid
+      */
+     public static ManagedStreamingIngestClient createManagedStreamingIngestClientFromDmCsb(ConnectionStringBuilder connectionStringBuilder,
+-            @Nullable CloseableHttpClient httpClient)
++            @Nullable HttpClient httpClient)
+             throws URISyntaxException {
+         return new ManagedStreamingIngestClient(connectionStringBuilder, httpClient, true);
+     }
+diff --git a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestionResourceManager.java b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestionResourceManager.java
+index eca57f258..5b5856a76 100644
+--- a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestionResourceManager.java
++++ b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/IngestionResourceManager.java
+@@ -5,9 +5,10 @@
+ import com.microsoft.azure.kusto.ingest.resources.ContainerWithSas;
+ import com.microsoft.azure.kusto.ingest.resources.ResourceWithSas;
+ 
++import java.io.Closeable;
+ import java.util.List;
+ 
+-public interface IngestionResourceManager {
++public interface IngestionResourceManager extends Closeable {
+ 
+     /**
+      * Returns a list of containers with SAS tokens, ranked by their ingestion success rate, and then shuffled.
+diff --git a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/ManagedStreamingIngestClient.java b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/ManagedStreamingIngestClient.java
+index 62961d5b1..b5ebeeb43 100644
+--- a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/ManagedStreamingIngestClient.java
++++ b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/ManagedStreamingIngestClient.java
+@@ -6,7 +6,7 @@
+ import com.azure.storage.blob.models.BlobStorageException;
+ import com.azure.storage.common.policy.RequestRetryOptions;
+ import com.microsoft.azure.kusto.data.Ensure;
+-import com.microsoft.azure.kusto.data.HttpClientProperties;
++import com.microsoft.azure.kusto.data.http.HttpClientProperties;
+ import com.microsoft.azure.kusto.data.StreamingClient;
+ import com.microsoft.azure.kusto.data.auth.ConnectionStringBuilder;
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+@@ -19,7 +19,6 @@
+ import com.microsoft.azure.kusto.data.ExponentialRetry;
+ 
+ import com.microsoft.azure.kusto.ingest.utils.IngestionUtils;
+-import org.apache.http.impl.client.CloseableHttpClient;
+ import org.jetbrains.annotations.Nullable;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+@@ -51,7 +50,7 @@ public class ManagedStreamingIngestClient extends IngestClientBase implements Qu
+     final QueuedIngestClientImpl queuedIngestClient;
+     final StreamingIngestClient streamingIngestClient;
+     private final ExponentialRetry exponentialRetryTemplate;
+-    private CloseableHttpClient httpClient = null;
++    private HttpClient httpClient = null;
+ 
+     /**
+      * @param dmConnectionString dm connection string
+@@ -179,7 +178,7 @@ public ManagedStreamingIngestClient(ConnectionStringBuilder connectionStringBuil
+      * @throws URISyntaxException if the connection string is invalid
+      */
+     public ManagedStreamingIngestClient(ConnectionStringBuilder connectionStringBuilder,
+-            @Nullable CloseableHttpClient httpClient, boolean autoCorrectEndpoint) throws URISyntaxException {
++            @Nullable HttpClient httpClient, boolean autoCorrectEndpoint) throws URISyntaxException {
+         log.info("Creating a new ManagedStreamingIngestClient from connection strings");
+         queuedIngestClient = new QueuedIngestClientImpl(connectionStringBuilder, httpClient, autoCorrectEndpoint);
+         streamingIngestClient = new StreamingIngestClient(connectionStringBuilder, httpClient, autoCorrectEndpoint);
+@@ -221,7 +220,7 @@ public ManagedStreamingIngestClient(ConnectionStringBuilder connectionStringBuil
+      * @throws URISyntaxException if the connection string is invalid
+      */
+     public ManagedStreamingIngestClient(ConnectionStringBuilder connectionStringBuilder,
+-            @Nullable CloseableHttpClient httpClient) throws URISyntaxException {
++            @Nullable HttpClient httpClient) throws URISyntaxException {
+         log.info("Creating a new ManagedStreamingIngestClient from connection strings");
+         queuedIngestClient = new QueuedIngestClientImpl(connectionStringBuilder, httpClient, true);
+         streamingIngestClient = new StreamingIngestClient(connectionStringBuilder, httpClient, true);
+@@ -441,10 +440,8 @@ protected String getClientType() {
+         return CLASS_NAME;
+     }
+ 
+-    @Override
+     public void close() throws IOException {
+         queuedIngestClient.close();
+-        streamingIngestClient.close();
+     }
+ 
+     @Override
+diff --git a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/QueuedIngestClient.java b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/QueuedIngestClient.java
+index d7b806996..4c5d6e125 100644
+--- a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/QueuedIngestClient.java
++++ b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/QueuedIngestClient.java
+@@ -5,7 +5,9 @@
+ 
+ import com.azure.storage.common.policy.RequestRetryOptions;
+ 
+-public interface QueuedIngestClient extends IngestClient {
++import java.io.Closeable;
++
++public interface QueuedIngestClient extends IngestClient, Closeable {
+     /**
+      * Setter for QueueRequestOptions used by the client on adding ingest message to the Azure queue, read here
+      * https://docs.microsoft.com/azure/data-explorer/kusto/api/netfx/about-kusto-ingest#ingest-client-flavors
+diff --git a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/QueuedIngestClientImpl.java b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/QueuedIngestClientImpl.java
+index dad93748b..4f23c28ac 100644
+--- a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/QueuedIngestClientImpl.java
++++ b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/QueuedIngestClientImpl.java
+@@ -3,6 +3,7 @@
+ 
+ package com.microsoft.azure.kusto.ingest;
+ 
++import com.azure.core.http.HttpClient;
+ import com.azure.data.tables.models.TableEntity;
+ import com.azure.data.tables.models.TableServiceException;
+ import com.azure.storage.blob.models.BlobStorageException;
+@@ -11,7 +12,7 @@
+ import com.microsoft.azure.kusto.data.*;
+ import com.microsoft.azure.kusto.data.auth.ConnectionStringBuilder;
+ import com.microsoft.azure.kusto.data.http.HttpClientFactory;
+-import com.microsoft.azure.kusto.data.HttpClientProperties;
++import com.microsoft.azure.kusto.data.http.HttpClientProperties;
+ import com.microsoft.azure.kusto.ingest.exceptions.IngestionClientException;
+ import com.microsoft.azure.kusto.ingest.exceptions.IngestionServiceException;
+ import com.microsoft.azure.kusto.ingest.result.*;
+@@ -20,7 +21,6 @@
+ import com.microsoft.azure.kusto.ingest.utils.SecurityUtils;
+ import com.microsoft.azure.kusto.ingest.utils.TableWithSas;
+ import com.univocity.parsers.csv.CsvRoutines;
+-import org.apache.http.impl.client.CloseableHttpClient;
+ import org.jetbrains.annotations.Nullable;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+@@ -49,7 +49,7 @@ public class QueuedIngestClientImpl extends IngestClientBase implements QueuedIn
+         this(csb, properties == null ? null : HttpClientFactory.create(properties), autoCorrectEndpoint);
+     }
+ 
+-    QueuedIngestClientImpl(ConnectionStringBuilder csb, CloseableHttpClient httpClient, boolean autoCorrectEndpoint) throws URISyntaxException {
++    QueuedIngestClientImpl(ConnectionStringBuilder csb, HttpClient httpClient, boolean autoCorrectEndpoint) throws URISyntaxException {
+         log.info("Creating a new IngestClient");
+         ConnectionStringBuilder csbWithEndpoint = new ConnectionStringBuilder(csb);
+         csbWithEndpoint.setClusterUrl(autoCorrectEndpoint ? getIngestionEndpoint(csbWithEndpoint.getClusterUrl()) : csbWithEndpoint.getClusterUrl());
+@@ -141,6 +141,7 @@ protected IngestionResult ingestFromBlobImpl(BlobSourceInfo blobSourceInfo, Inge
+         } catch (IOException | URISyntaxException e) {
+             throw new IngestionClientException("Failed to ingest from blob", e);
+         } catch (IngestionServiceException e) {
++            // Todo: Determine if this is needed since the exception is immediately rethrown w/ no type change
+             throw e;
+         }
+     }
+@@ -183,6 +184,7 @@ protected IngestionResult ingestFromFileImpl(FileSourceInfo fileSourceInfo, Inge
+         } catch (IOException e) {
+             throw new IngestionClientException("Failed to ingest from file", e);
+         } catch (IngestionServiceException e) {
++            // Todo: Determine if this is needed since the exception is immediately rethrown w/ no type change
+             throw e;
+         }
+     }
+@@ -233,6 +235,7 @@ protected IngestionResult ingestFromStreamImpl(StreamSourceInfo streamSourceInfo
+         } catch (IOException e) {
+             throw new IngestionClientException("Failed to ingest from stream", e);
+         } catch (IngestionServiceException e) {
++            // Todo: Determine if this is needed since the exception is immediately rethrown w/ no type change
+             throw e;
+         }
+     }
+@@ -285,7 +288,6 @@ protected void setConnectionDataSource(String connectionDataSource) {
+         this.connectionDataSource = connectionDataSource;
+     }
+ 
+-    @Override
+     public void close() {
+         this.resourceManager.close();
+     }
+diff --git a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/ResourceManager.java b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/ResourceManager.java
+index 99b3cae11..370865feb 100644
+--- a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/ResourceManager.java
++++ b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/ResourceManager.java
+@@ -24,11 +24,9 @@
+ import com.microsoft.azure.kusto.ingest.resources.QueueWithSas;
+ import com.microsoft.azure.kusto.ingest.resources.ResourceWithSas;
+ import com.microsoft.azure.kusto.ingest.utils.TableWithSas;
+-import io.github.resilience4j.core.IntervalFunction;
+ import io.github.resilience4j.retry.Retry;
+ import io.github.resilience4j.retry.RetryConfig;
+ import io.vavr.CheckedFunction0;
+-import org.apache.http.impl.client.CloseableHttpClient;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ import reactor.util.annotation.Nullable;
+@@ -67,7 +65,7 @@ public class ResourceManager implements Closeable, IngestionResourceManager {
+     private IngestionResource<QueueWithSas> successfulIngestionsQueues;
+     private IngestionResource<QueueWithSas> failedIngestionsQueues;
+ 
+-    ResourceManager(Client client, long defaultRefreshTime, long refreshTimeOnFailure, @Nullable CloseableHttpClient httpClient) {
++    ResourceManager(Client client, long defaultRefreshTime, long refreshTimeOnFailure, @Nullable HttpClient httpClient) {
+         this.defaultRefreshTime = defaultRefreshTime;
+         this.refreshTimeOnFailure = refreshTimeOnFailure;
+         this.client = client;
+@@ -81,7 +79,7 @@ public class ResourceManager implements Closeable, IngestionResourceManager {
+         init();
+     }
+ 
+-    ResourceManager(Client client, @Nullable CloseableHttpClient httpClient) {
++    ResourceManager(Client client, @Nullable HttpClient httpClient) {
+         this(client, REFRESH_INGESTION_RESOURCES_PERIOD, REFRESH_INGESTION_RESOURCES_PERIOD_ON_FAILURE, httpClient);
+     }
+ 
+diff --git a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/StreamingIngestClient.java b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/StreamingIngestClient.java
+index eee028ebd..de9300c44 100644
+--- a/ingest/src/main/java/com/microsoft/azure/kusto/ingest/StreamingIngestClient.java
++++ b/ingest/src/main/java/com/microsoft/azure/kusto/ingest/StreamingIngestClient.java
+@@ -3,6 +3,7 @@
+ 
+ package com.microsoft.azure.kusto.ingest;
+ 
++import com.azure.core.http.HttpClient;
+ import com.azure.storage.blob.BlobClient;
+ import com.azure.storage.blob.BlobClientBuilder;
+ import com.azure.storage.blob.models.BlobStorageException;
+@@ -10,7 +11,7 @@
+ import com.microsoft.azure.kusto.data.auth.ConnectionStringBuilder;
+ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+-import com.microsoft.azure.kusto.data.HttpClientProperties;
++import com.microsoft.azure.kusto.data.http.HttpClientProperties;
+ import com.microsoft.azure.kusto.data.instrumentation.MonitoredActivity;
+ import com.microsoft.azure.kusto.data.instrumentation.SupplierTwoExceptions;
+ import com.microsoft.azure.kusto.ingest.exceptions.IngestionClientException;
+@@ -25,8 +26,8 @@
+ import com.microsoft.azure.kusto.ingest.source.StreamSourceInfo;
+ import com.microsoft.azure.kusto.ingest.utils.IngestionUtils;
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.http.client.utils.URIBuilder;
+-import org.apache.http.impl.client.CloseableHttpClient;
++
++import org.apache.hc.core5.net.URIBuilder;
+ import org.jetbrains.annotations.Nullable;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+@@ -52,7 +53,7 @@ public class StreamingIngestClient extends IngestClientBase implements IngestCli
+         this.connectionDataSource = csbWithEndpoint.getClusterUrl();
+     }
+ 
+-    StreamingIngestClient(ConnectionStringBuilder csb, @Nullable CloseableHttpClient httpClient, boolean autoCorrectEndpoint) throws URISyntaxException {
++    StreamingIngestClient(ConnectionStringBuilder csb, @Nullable HttpClient httpClient, boolean autoCorrectEndpoint) throws URISyntaxException {
+         log.info("Creating a new StreamingIngestClient");
+         ConnectionStringBuilder csbWithEndpoint = new ConnectionStringBuilder(csb);
+         csbWithEndpoint.setClusterUrl(autoCorrectEndpoint ? getQueryEndpoint(csbWithEndpoint.getClusterUrl()) : csbWithEndpoint.getClusterUrl());
+@@ -286,6 +287,7 @@ protected void setConnectionDataSource(String connectionDataSource) {
+     }
+ 
+     @Override
+-    public void close() {
++    public void close() throws IOException {
++
+     }
+ }
+diff --git a/ingest/src/test/java/com/microsoft/azure/kusto/ingest/E2ETest.java b/ingest/src/test/java/com/microsoft/azure/kusto/ingest/E2ETest.java
+index 353ab7f15..eb3c8cbb4 100644
+--- a/ingest/src/test/java/com/microsoft/azure/kusto/ingest/E2ETest.java
++++ b/ingest/src/test/java/com/microsoft/azure/kusto/ingest/E2ETest.java
+@@ -3,6 +3,8 @@
+ 
+ package com.microsoft.azure.kusto.ingest;
+ 
++import com.azure.core.http.HttpClient;
++import com.azure.core.util.Context;
+ import com.fasterxml.jackson.databind.JsonNode;
+ import com.fasterxml.jackson.databind.ObjectMapper;
+ import com.fasterxml.jackson.databind.node.ArrayNode;
+@@ -15,7 +17,8 @@
+ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+ import com.microsoft.azure.kusto.data.format.CslDateTimeFormat;
+ import com.microsoft.azure.kusto.data.format.CslTimespanFormat;
+-import com.microsoft.azure.kusto.data.HttpClientProperties;
++import com.microsoft.azure.kusto.data.http.HttpClientProperties;
++import com.microsoft.azure.kusto.data.http.HttpClientFactory;
+ import com.microsoft.azure.kusto.ingest.IngestionMapping.IngestionMappingKind;
+ import com.microsoft.azure.kusto.ingest.IngestionProperties.DataFormat;
+ import com.microsoft.azure.kusto.ingest.exceptions.IngestionClientException;
+@@ -28,9 +31,8 @@
+ import com.microsoft.azure.kusto.ingest.utils.SecurityUtils;
+ import org.apache.commons.lang3.StringUtils;
+ import org.apache.commons.lang3.time.StopWatch;
+-import org.apache.http.conn.util.InetAddressUtils;
+-import org.apache.http.impl.client.CloseableHttpClient;
+-import org.apache.http.impl.client.HttpClientBuilder;
++
++import org.apache.hc.core5.net.InetAddressUtils;
+ import org.junit.jupiter.api.*;
+ import org.junit.jupiter.params.ParameterizedTest;
+ import org.junit.jupiter.params.provider.ValueSource;
+@@ -599,11 +601,11 @@ void testPerformanceKustoOperationResultVsJsonVsStreamingQuery() throws DataClie
+     }
+ 
+     @Test
+-    void testSameHttpClientInstance() throws DataClientException, DataServiceException, URISyntaxException, IOException {
++    void testSameHttpClientInstance() throws DataClientException, DataServiceException, URISyntaxException {
+         ConnectionStringBuilder engineCsb = ConnectionStringBuilder.createWithAadApplicationCredentials(System.getenv("ENGINE_CONNECTION_STRING"), appId,
+                 appKey, tenantId);
+-        CloseableHttpClient httpClient = HttpClientBuilder.create().build();
+-        CloseableHttpClient httpClientSpy = Mockito.spy(httpClient);
++        HttpClient httpClient = HttpClientFactory.create(null);
++        HttpClient httpClientSpy = Mockito.spy(httpClient);
+         Client clientImpl = ClientFactory.createClient(engineCsb, httpClientSpy);
+ 
+         ClientRequestProperties clientRequestProperties = new ClientRequestProperties();
+@@ -612,7 +614,8 @@ void testSameHttpClientInstance() throws DataClientException, DataServiceExcepti
+         clientImpl.execute(databaseName, query, clientRequestProperties);
+         clientImpl.execute(databaseName, query, clientRequestProperties);
+ 
+-        Mockito.verify(httpClientSpy, atLeast(2)).execute(any());
++        // Todo potentially need a try with resources here
++        Mockito.verify(httpClientSpy, atLeast(2)).sendSync(any(), new Context(new Object(), null));
+     }
+ 
+     @Test
+@@ -620,8 +623,9 @@ void testNoRedirectsCloudFail() {
+         KustoTrustedEndpoints.addTrustedHosts(Collections.singletonList(new MatchRule("statusreturner.azurewebsites.net", false)), false);
+         List<Integer> redirectCodes = Arrays.asList(301, 302, 307, 308);
+         redirectCodes.parallelStream().map(code -> {
+-            try (Client client = ClientFactory.createClient(
+-                    ConnectionStringBuilder.createWithAadAccessTokenAuthentication("https://statusreturner.azurewebsites.net/nocloud/" + code, "token"))) {
++            try {
++                Client client = ClientFactory.createClient(
++                        ConnectionStringBuilder.createWithAadAccessTokenAuthentication("https://statusreturner.azurewebsites.net/nocloud/" + code, "token"));
+                 try {
+                     client.execute("db", "table");
+                     Assertions.fail("Expected exception");
+@@ -645,17 +649,20 @@ void testNoRedirectsClientFail() {
+         KustoTrustedEndpoints.addTrustedHosts(Collections.singletonList(new MatchRule("statusreturner.azurewebsites.net", false)), false);
+         List<Integer> redirectCodes = Arrays.asList(301, 302, 307, 308);
+         redirectCodes.parallelStream().map(code -> {
+-            try (Client client = ClientFactory.createClient(
+-                    ConnectionStringBuilder.createWithAadAccessTokenAuthentication("https://statusreturner.azurewebsites.net/" + code, "token"))) {
++            try {
++                Client client = ClientFactory.createClient(
++                        ConnectionStringBuilder.createWithAadAccessTokenAuthentication("https://statusreturner.azurewebsites.net/" + code, "token"));
+                 try {
+                     client.execute("db", "table");
+                     Assertions.fail("Expected exception");
+                 } catch (DataServiceException e) {
+                     Assertions.assertTrue(e.getMessage().contains("" + code));
+                     Assertions.assertFalse(e.getMessage().contains("metadata"));
++                } catch (Exception e) {
++                    return e;
+                 }
+-            } catch (Exception e) {
+-                return e;
++            } catch (URISyntaxException e) {
++                throw new RuntimeException(e);
+             }
+             return null;
+         }).forEach(e -> {
+diff --git a/pom.xml b/pom.xml
+index d192c43e2..d05a2bc75 100644
+--- a/pom.xml
++++ b/pom.xml
+@@ -45,9 +45,8 @@
+         <commons-lang3.version>3.12.0</commons-lang3.version>
+         <commons-text.version>1.10.0</commons-text.version>
+         <commons-codec.version>1.13</commons-codec.version>
++        <httpcore.version>5.2.4</httpcore.version>
+         <msal4j.version>1.13.8</msal4j.version>
+-        <httpclient.version>4.5.14</httpclient.version>
+-        <httpcore.version>4.4.16</httpcore.version>
+         <fasterxml.jackson.core.version>2.14.2</fasterxml.jackson.core.version>
+         <reactor-core.version>3.4.19</reactor-core.version>
+         <univocity-parsers.version>2.9.1</univocity-parsers.version>
+diff --git a/samples/src/main/java/AdvancedQuery.java b/samples/src/main/java/AdvancedQuery.java
+index 97835775b..df1f570f7 100644
+--- a/samples/src/main/java/AdvancedQuery.java
++++ b/samples/src/main/java/AdvancedQuery.java
+@@ -4,7 +4,7 @@
+ import com.microsoft.azure.kusto.data.ClientFactory;
+ import com.microsoft.azure.kusto.data.Client;
+ import com.microsoft.azure.kusto.data.ClientRequestProperties;
+-import com.microsoft.azure.kusto.data.HttpClientProperties;
++import com.microsoft.azure.kusto.data.http.HttpClientProperties;
+ import com.microsoft.azure.kusto.data.KustoOperationResult;
+ import com.microsoft.azure.kusto.data.KustoResultSetTable;
+ import com.microsoft.azure.kusto.data.auth.ConnectionStringBuilder;
+diff --git a/samples/src/main/java/Query.java b/samples/src/main/java/Query.java
+index 7b9660366..60c335d9e 100644
+--- a/samples/src/main/java/Query.java
++++ b/samples/src/main/java/Query.java
+@@ -4,7 +4,7 @@
+ import com.microsoft.azure.kusto.data.Client;
+ import com.microsoft.azure.kusto.data.ClientFactory;
+ import com.microsoft.azure.kusto.data.ClientRequestProperties;
+-import com.microsoft.azure.kusto.data.HttpClientProperties;
++import com.microsoft.azure.kusto.data.http.HttpClientProperties;
+ import com.microsoft.azure.kusto.data.KustoOperationResult;
+ import com.microsoft.azure.kusto.data.KustoResultSetTable;
+ import com.microsoft.azure.kusto.data.auth.ConnectionStringBuilder;

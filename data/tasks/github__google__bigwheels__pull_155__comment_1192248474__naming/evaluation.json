@@ -1,0 +1,37 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**",
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h",
+    "**/*.c",
+    "**/*.cc",
+    "**/*.cpp",
+    "**/*.h",
+    "**/*.hpp",
+    "**/CMakeLists.txt",
+    "CMakeLists.txt"
+  ],
+  "test_files": [],
+  "allow_test_callsite_sync_files": [
+    "src/test/knob_test.cpp",
+    "src/test/CMakeLists.txt"
+  ],
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\nset -e; git submodule update --init --depth 1 --jobs 1 third_party/imgui third_party/glm third_party/glfw third_party/pcg32 third_party/gli; rm -rf build-oracle; mkdir build-oracle; flags='-std=c++20 -O0 -g --coverage -ffunction-sections -fdata-sections -Iinclude -Ithird_party/imgui -Ithird_party/glm -Ithird_party/glfw/include -Ithird_party/pcg32 -Ithird_party/gli'; g++-11 $flags -c src/ppx/knob.cpp -o build-oracle/knob.o; g++-11 $flags -c '/opt/oracle/harnesses/bigwheels_empty_knob_manager.cpp' -o build-oracle/oracle.o; g++-11 --coverage -Wl,--gc-sections build-oracle/knob.o build-oracle/oracle.o -pthread -o build-oracle/bigwheels-knob-oracle\n./build-oracle/bigwheels-knob-oracle",
+  "test_timeout_seconds": 900,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++/gcov 11.4 with exact ImGui, GLM, and GLFW submodules; repository is /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

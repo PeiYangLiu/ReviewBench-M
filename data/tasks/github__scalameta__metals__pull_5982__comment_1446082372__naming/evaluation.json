@@ -1,0 +1,33 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "mtags/src/main/scala-3/*.scala"
+  ],
+  "test_files": [
+    "**/*Spec.scala",
+    "**/*Suite.scala",
+    "**/*Test.java",
+    "**/*Test.kt",
+    "**/*Test.scala",
+    "**/*Tests.java",
+    "**/fixtures/**",
+    "**/src/androidTest/**",
+    "**/src/integrationTest/**",
+    "**/src/test/**",
+    "**/src/testFixtures/**",
+    "**/test/**",
+    "**/testdata/**",
+    "**/tests/**",
+    "test/**",
+    "tests/**",
+    "tests/cross/src/test/scala/tests/hover/HoverDefnSuite.scala",
+    "tests/cross/src/test/scala/tests/hover/HoverTermSuite.scala",
+    "tests/cross/src/test/scala/tests/pc/InsertInferredTypeSuite.scala"
+  ],
+  "test_command": "/opt/sbt/bin/sbt -batch '++3.3.1' 'cross/Test/testOnly *HoverTermSuite *HoverDefnSuite *InsertInferredTypeSuite'",
+  "test_timeout_seconds": 7200,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "JDK 17; sbt; fresh git aa28915308acd136e931989e047df8e60699fdf1 at /workspace. Oracle fixtures are grader-only at /opt/oracle.",
+  "apply_oracle_repairs": true
+}

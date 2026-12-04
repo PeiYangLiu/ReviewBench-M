@@ -1,0 +1,21 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "cmd/gitops/app/bootstrap/*.go",
+    "cmd/gitops/app/bootstrap/**/*.go"
+  ],
+  "test_files": [
+    "cmd/gitops/app/bootstrap/sessionoracle/session_oracle_test.go"
+  ],
+  "allow_test_callsite_sync_files": [
+    "cmd/gitops/app/bootstrap/commands/*_test.go",
+    "cmd/gitops/app/bootstrap/utils/*_test.go",
+    "pkg/bootstrap/**/*_test.go"
+  ],
+  "test_command": "bash /opt/oracle/run-restored.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Original task toolchains/dependencies restored into this self-contained image; original complete oracle inputs are grader-only.",
+  "apply_oracle_repairs": true
+}

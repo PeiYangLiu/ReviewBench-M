@@ -1,0 +1,14 @@
+{
+  "id": "github__alpenlabs__alpen__pull_568__comment_1899653893__modularity",
+  "repo": "alpenlabs/alpen",
+  "start_sha": "b690acaaa92561bed7a9a4a0981931b428d67af5",
+  "locality": {
+    "diff_hunk": "@@ -135,4 +152,46 @@ macro_rules! inst_ops {\n     }\n }\n \n+/// Same as `inst_ops` but calls the methods on context db. The function name must exist\n+/// in the database instance\n+macro_rules! inst_ops_auto {\n+    {\n+        ($db_method: ident, $base:ident, $ctx:ident $(<$($tparam:ident: $tpconstr:tt),+>)?) {\n+            $($iname:ident($($aname:ident: $aty:ty),*) => $ret:ty;)*\n+        }\n+    } => {\n+        inst_ops_common!{\n+            ($base, $ctx $(<$($tparam: $tpconstr),+>)?) {\n+                $( $iname($($aname: $aty),*) => $ret; )*\n+            }\n+        }\n+\n+        paste::paste! {\n+            impl $(<$($tparam: $tpconstr + Sync + Send + 'static),+>)? ShimTrait for Inner $(<$($tparam),+>)? {\n+                $(\n+                    fn [<$iname _blocking>] (&self, $($aname: $aty),*) -> DbResult<$ret> {\n+                        self.ctx.db.$db_method().$iname($($aname),*)\n+                    }\n+\n+                    fn [<$iname _chan>] (&self, pool: &threadpool::ThreadPool, $($aname: $aty),*) -> DbRecv<$ret> {\n+                        let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();\n+                        let ctx = self.ctx.clone();\n+\n+                        pool.execute(move || {\n+                            let res = ctx.db.$db_method().$iname($($aname),*);",
+    "line": 181,
+    "path": "crates/storage/src/exec.rs",
+    "start_line": 155
+  },
+  "category": "modularity",
+  "task_instruction": "This is overly coupled to the patterns that are downstream of the current structure of the `Database` trait and how it's been used in these `Context` types. This is a problem since we're planning on removing the `Database` trait soon in favor of the specific database traits. What would be *better* is to write a macro to instantiate the toplevel operation fns when they're just directly calling methods on a trait, where we could pass in an instance of `L2Database` directly, and then invoke that for each of the methods. This would make it line up more with the existing macro's usage.",
+  "inferred_language": "Rust"
+}

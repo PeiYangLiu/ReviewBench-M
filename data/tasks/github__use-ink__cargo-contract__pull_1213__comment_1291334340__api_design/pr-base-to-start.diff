@@ -1,0 +1,2162 @@
+diff --git a/crates/cargo-contract/src/main.rs b/crates/cargo-contract/src/main.rs
+index 42ff3c498..a35a83638 100644
+--- a/crates/cargo-contract/src/main.rs
++++ b/crates/cargo-contract/src/main.rs
+@@ -39,9 +39,11 @@ use std::{
+     path::PathBuf,
+     str::FromStr,
+ };
++use tokio::runtime::Runtime;
+ 
+ use anyhow::{
+     anyhow,
++    Context,
+     Error,
+     Result,
+ };
+@@ -51,6 +53,20 @@ use clap::{
+     Subcommand,
+ };
+ use colored::Colorize;
++use contract_build::name_value_println;
++use contract_extrinsics::{
++    display_contract_exec_result,
++    display_contract_exec_result_debug,
++    display_dry_run_result_warning,
++    prompt_confirm_tx,
++    CallDryRunResult,
++    Code,
++    CodeHashResult,
++    StorageDeposit,
++    TokenMetadata,
++    UploadDryRunResult,
++    MAX_KEY_COL_WIDTH,
++};
+ 
+ // These crates are only used when we run integration tests `--features
+ // integration-tests`. However since we can't have optional `dev-dependencies` we pretend
+@@ -181,30 +197,257 @@ fn exec(cmd: Command) -> Result<()> {
+             Ok(())
+         }
+         Command::Upload(upload) => {
+-            upload
+-                .run()
+-                .map_err(|err| map_extrinsic_err(err, upload.is_json()))
++            handle_upload(upload).map_err(|err| map_extrinsic_err(err, upload.is_json()))
+         }
+         Command::Instantiate(instantiate) => {
+-            instantiate
+-                .run()
++            handle_instantiate(instantiate)
+                 .map_err(|err| map_extrinsic_err(err, instantiate.is_json()))
+         }
+         Command::Call(call) => {
+-            call.run()
+-                .map_err(|err| map_extrinsic_err(err, call.is_json()))
++            handle_call(call).map_err(|err| map_extrinsic_err(err, call.is_json()))
+         }
+         Command::Encode(encode) => encode.run().map_err(format_err),
+         Command::Decode(decode) => decode.run().map_err(format_err),
+         Command::Remove(remove) => {
+-            remove
+-                .run()
+-                .map_err(|err| map_extrinsic_err(err, remove.is_json()))
++            handle_remove(remove).map_err(|err| map_extrinsic_err(err, remove.is_json()))
+         }
+         Command::Info(info) => info.run().map_err(format_err),
+     }
+ }
+ 
++fn handle_upload(upload_command: &UploadCommand) -> Result<(), ErrorVariant> {
++    Runtime::new()?.block_on(async {
++        let upload_exec = upload_command.preprocess().await?;
++        let code_hash = upload_exec.code().code_hash();
++
++        if !upload_exec.opts().execute() {
++            match upload_exec.upload_code_rpc().await? {
++                Ok(result) => {
++                    let upload_result = UploadDryRunResult {
++                        result: String::from("Success!"),
++                        code_hash: format!("{:?}", result.code_hash),
++                        deposit: result.deposit,
++                    };
++                    if upload_exec.output_json() {
++                        println!("{}", upload_result.to_json()?);
++                    } else {
++                        upload_result.print();
++                        display_dry_run_result_warning("upload");
++                    }
++                }
++                Err(err) => {
++                    let metadata = upload_exec.client().metadata();
++                    let err = ErrorVariant::from_dispatch_error(&err, &metadata)?;
++                    if upload_exec.output_json() {
++                        return Err(err)
++                    } else {
++                        name_value_println!("Result", err);
++                    }
++                }
++            }
++        } else {
++            let upload_result = upload_exec.upload_code().await?;
++            let display_events = upload_result.display_events;
++            let output = if upload_exec.output_json() {
++                display_events.to_json()?
++            } else {
++                let token_metadata = TokenMetadata::query(upload_exec.client()).await?;
++                display_events
++                    .display_events(upload_exec.opts().verbosity()?, &token_metadata)?
++            };
++            println!("{output}");
++            if let Some(code_stored) = upload_result.code_stored {
++                let upload_result = CodeHashResult {
++                    code_hash: format!("{:?}", code_stored.code_hash),
++                };
++                if upload_exec.output_json() {
++                    println!("{}", upload_result.to_json()?);
++                } else {
++                    upload_result.print();
++                }
++            } else {
++                let code_hash = hex::encode(code_hash);
++                return Err(anyhow::anyhow!(
++                "This contract has already been uploaded with code hash: 0x{code_hash}"
++            )
++                .into())
++            }
++        }
++        Ok(())
++    })
++}
++
++fn handle_instantiate(
++    instantiate_command: &InstantiateCommand,
++) -> Result<(), ErrorVariant> {
++    Runtime::new()?.block_on(async {
++        let instantiate_exec = instantiate_command.preprocess().await?;
++
++        if !instantiate_exec.opts().execute() {
++            let result = instantiate_exec.instantiate_dry_run().await?;
++            match instantiate_exec.do_not_execute().await {
++                Ok(dry_run_result) => {
++                    if instantiate_exec.output_json() {
++                        println!("{}", dry_run_result.to_json()?);
++                    } else {
++                        dry_run_result.print();
++                        display_contract_exec_result_debug::<_, DEFAULT_KEY_COL_WIDTH>(
++                            &result,
++                        )?;
++                        display_dry_run_result_warning("instantiate");
++                    }
++                    Ok(())
++                }
++                Err(object) => {
++                    if instantiate_exec.output_json() {
++                        return Err(object)
++                    } else {
++                        name_value_println!("Result", object, MAX_KEY_COL_WIDTH);
++                        display_contract_exec_result::<_, MAX_KEY_COL_WIDTH>(&result)?;
++                    }
++                    Err(object)
++                }
++            }
++        } else {
++            tracing::debug!("instantiate data {:?}", instantiate_exec.args().data());
++            let gas_limit = instantiate_exec
++                .pre_submit_dry_run_gas_estimate(true)
++                .await?;
++            if !instantiate_exec.opts().skip_confirm() {
++                prompt_confirm_tx(|| {
++                    instantiate_exec.print_default_instantiate_preview(gas_limit);
++                    if let Code::Existing(code_hash) =
++                        instantiate_exec.args().code().clone()
++                    {
++                        name_value_println!(
++                            "Code hash",
++                            format!("{code_hash:?}"),
++                            DEFAULT_KEY_COL_WIDTH
++                        );
++                    }
++                })?;
++            }
++            let instantiate_result = instantiate_exec.instantiate(gas_limit).await?;
++            instantiate_exec.display_result(instantiate_result).await?;
++            Ok(())
++        }
++    })
++}
++
++fn handle_call(call_command: &CallCommand) -> Result<(), ErrorVariant> {
++    Runtime::new()?.block_on(async {
++        let call_exec = call_command.preprocess().await?;
++        if !call_exec.opts().execute() {
++            let result = call_exec.call_dry_run().await?;
++            match result.result {
++                Ok(ref ret_val) => {
++                    let value = call_exec
++                        .transcoder()
++                        .decode_message_return(
++                            call_exec.message(),
++                            &mut &ret_val.data[..],
++                        )
++                        .context(format!(
++                            "Failed to decode return value {:?}",
++                            &ret_val
++                        ))?;
++                    let dry_run_result = CallDryRunResult {
++                        reverted: ret_val.did_revert(),
++                        data: value,
++                        gas_consumed: result.gas_consumed,
++                        gas_required: result.gas_required,
++                        storage_deposit: StorageDeposit::from(&result.storage_deposit),
++                    };
++                    if call_exec.output_json() {
++                        println!("{}", dry_run_result.to_json()?);
++                    } else {
++                        dry_run_result.print();
++                        display_contract_exec_result_debug::<_, DEFAULT_KEY_COL_WIDTH>(
++                            &result,
++                        )?;
++                        display_dry_run_result_warning("message");
++                    };
++                }
++                Err(ref err) => {
++                    let metadata = call_exec.client().metadata();
++                    let object = ErrorVariant::from_dispatch_error(err, &metadata)?;
++                    if call_exec.output_json() {
++                        return Err(object)
++                    } else {
++                        name_value_println!("Result", object, MAX_KEY_COL_WIDTH);
++                        display_contract_exec_result::<_, MAX_KEY_COL_WIDTH>(&result)?;
++                    }
++                }
++            }
++        } else {
++            let gas_limit = call_exec.pre_submit_dry_run_gas_estimate(true).await?;
++
++            if !call_exec.opts().skip_confirm() {
++                prompt_confirm_tx(|| {
++                    name_value_println!(
++                        "Message",
++                        call_exec.message(),
++                        DEFAULT_KEY_COL_WIDTH
++                    );
++                    name_value_println!(
++                        "Args",
++                        call_exec.args().join(" "),
++                        DEFAULT_KEY_COL_WIDTH
++                    );
++                    name_value_println!(
++                        "Gas limit",
++                        gas_limit.to_string(),
++                        DEFAULT_KEY_COL_WIDTH
++                    );
++                })?;
++            }
++            let token_metadata = TokenMetadata::query(call_exec.client()).await?;
++            let display_events = call_exec.call(gas_limit).await?;
++            let output = if call_exec.output_json() {
++                display_events.to_json()?
++            } else {
++                display_events
++                    .display_events(call_exec.opts().verbosity()?, &token_metadata)?
++            };
++            println!("{output}");
++        }
++        Ok(())
++    })
++}
++
++fn handle_remove(remove_command: &RemoveCommand) -> Result<(), ErrorVariant> {
++    Runtime::new()?.block_on(async {
++        let remove_exec = remove_command.preprocess().await?;
++        let remove_result = remove_exec.remove_code().await?;
++        let display_events = remove_result.display_events;
++        let output = if remove_exec.output_json() {
++            display_events.to_json()?
++        } else {
++            let token_metadata = TokenMetadata::query(remove_exec.client()).await?;
++            display_events
++                .display_events(remove_exec.opts().verbosity()?, &token_metadata)?
++        };
++        println!("{output}");
++        if let Some(code_removed) = remove_result.code_removed {
++            let remove_result = code_removed.code_hash;
++
++            if remove_exec.output_json() {
++                println!("{}", &remove_result);
++            } else {
++                name_value_println!("Code hash", format!("{remove_result:?}"));
++            }
++            Result::<(), ErrorVariant>::Ok(())
++        } else {
++            let error_code_hash = hex::encode(remove_exec.final_code_hash());
++            Err(anyhow::anyhow!(
++                "Error removing the code for the supplied code hash: {}",
++                error_code_hash
++            )
++            .into())
++        }
++    })
++}
++
+ fn map_extrinsic_err(err: ErrorVariant, is_json: bool) -> Error {
+     if is_json {
+         anyhow!(
+diff --git a/crates/extrinsics/src/call.rs b/crates/extrinsics/src/call.rs
+index 689098b2f..5d6e12928 100644
+--- a/crates/extrinsics/src/call.rs
++++ b/crates/extrinsics/src/call.rs
+@@ -17,13 +17,12 @@
+ use super::{
+     account_id,
+     display_contract_exec_result,
+-    display_contract_exec_result_debug,
+-    display_dry_run_result_warning,
+     events::DisplayEvents,
+-    prompt_confirm_tx,
+     runtime_api::api,
++    state,
+     state_call,
+     submit_extrinsic,
++    AccountId32,
+     Balance,
+     BalanceVariant,
+     Client,
+@@ -31,32 +30,30 @@ use super::{
+     DefaultConfig,
+     ErrorVariant,
+     ExtrinsicOpts,
++    Missing,
+     StorageDeposit,
+     TokenMetadata,
+     DEFAULT_KEY_COL_WIDTH,
+     MAX_KEY_COL_WIDTH,
+ };
+ 
+-use contract_build::name_value_println;
+-
+ use anyhow::{
+     anyhow,
+-    Context,
+     Result,
+ };
+-
++use contract_build::name_value_println;
+ use contract_transcode::Value;
+ use pallet_contracts_primitives::ContractExecResult;
+ use scale::Encode;
+ use sp_weights::Weight;
+-use tokio::runtime::Runtime;
++use subxt_signer::sr25519::Keypair;
+ 
++use core::marker::PhantomData;
+ use std::fmt::Debug;
+ use subxt::{
+     Config,
+     OnlineClient,
+ };
+-use subxt_signer::sr25519::Keypair;
+ 
+ #[derive(Debug, clap::Args)]
+ #[clap(name = "call", about = "Call a contract")]
+@@ -90,12 +87,123 @@ pub struct CallCommand {
+     output_json: bool,
+ }
+ 
++/// A builder for the call command.
++pub struct CallCommandBuilder<Message, ExtrinsicOptions> {
++    opts: CallCommand,
++    marker: PhantomData<fn() -> (Message, ExtrinsicOptions)>,
++}
++
++impl<E> CallCommandBuilder<Missing<state::Message>, E> {
++    /// Sets the name of the contract message to call.
++    pub fn message<T: Into<String>>(
++        self,
++        message: T,
++    ) -> CallCommandBuilder<state::Message, E> {
++        CallCommandBuilder {
++            opts: CallCommand {
++                message: message.into(),
++                ..self.opts
++            },
++            marker: PhantomData,
++        }
++    }
++}
++
++impl<M> CallCommandBuilder<M, Missing<state::ExtrinsicOptions>> {
++    /// Sets the extrinsic operation.
++    pub fn extrinsic_opts(
++        self,
++        extrinsic_opts: ExtrinsicOpts,
++    ) -> CallCommandBuilder<M, state::ExtrinsicOptions> {
++        CallCommandBuilder {
++            opts: CallCommand {
++                extrinsic_opts,
++                ..self.opts
++            },
++            marker: PhantomData,
++        }
++    }
++}
++
++impl<M, E> CallCommandBuilder<M, E> {
++    /// Sets the the address of the the contract to call.
++    pub fn contract(self, contract: <DefaultConfig as Config>::AccountId) -> Self {
++        let mut this = self;
++        this.opts.contract = contract;
++        this
++    }
++
++    /// Sets the arguments of the contract message to call.
++    pub fn args(self, args: Vec<String>) -> Self {
++        let mut this = self;
++        this.opts.args = args;
++        this
++    }
++
++    /// Sets the maximum amount of gas to be used for this command.
++    pub fn gas_limit(self, gas_limit: u64) -> Self {
++        let mut this = self;
++        this.opts.gas_limit = Some(gas_limit);
++        this
++    }
++
++    /// Sets the maximum proof size for this call.
++    pub fn proof_size(self, proof_size: u64) -> Self {
++        let mut this = self;
++        this.opts.proof_size = Some(proof_size);
++        this
++    }
++
++    /// Sets the value to be transferred as part of the call.
++    pub fn value(self, value: BalanceVariant) -> Self {
++        let mut this = self;
++        this.opts.value = value;
++        this
++    }
++
++    /// Sets whether to export the call output in JSON format.
++    pub fn output_json(self, output_json: bool) -> Self {
++        let mut this = self;
++        this.opts.output_json = output_json;
++        this
++    }
++}
++
++impl CallCommandBuilder<state::Message, state::ExtrinsicOptions> {
++    /// Finishes construction of the call command.
++    pub async fn done(self) -> CallExec {
++        let call_command = self.opts;
++        call_command.preprocess().await.unwrap()
++    }
++}
++
++#[allow(clippy::new_ret_no_self)]
+ impl CallCommand {
++    /// Returns a clean builder for [`CallCommand`].
++    pub fn new(
++    ) -> CallCommandBuilder<Missing<state::Message>, Missing<state::ExtrinsicOptions>>
++    {
++        CallCommandBuilder {
++            opts: Self {
++                contract: AccountId32([0; 32]),
++                message: String::new(),
++                args: Vec::new(),
++                extrinsic_opts: ExtrinsicOpts::default(),
++                gas_limit: None,
++                proof_size: None,
++                value: "0".parse().unwrap(),
++                output_json: false,
++            },
++            marker: PhantomData,
++        }
++    }
++
+     pub fn is_json(&self) -> bool {
+         self.output_json
+     }
+ 
+-    pub fn run(&self) -> Result<(), ErrorVariant> {
++    /// Helper method for preprocessing contract artifacts.
++    pub async fn preprocess(&self) -> Result<CallExec> {
+         let artifacts = self.extrinsic_opts.contract_artifacts()?;
+         let transcoder = artifacts.contract_transcoder()?;
+ 
+@@ -104,151 +212,90 @@ impl CallCommand {
+ 
+         let signer = self.extrinsic_opts.signer()?;
+ 
+-        Runtime::new()?
+-            .block_on(async {
+-                let url = self.extrinsic_opts.url_to_string();
+-                let client = OnlineClient::from_url(url.clone()).await?;
+-
+-                if !self.extrinsic_opts.execute {
+-                    let result = self
+-                        .call_dry_run(call_data.clone(), &client, &signer)
+-                        .await?;
+-                    match result.result {
+-                        Ok(ref ret_val) => {
+-                            let value = transcoder
+-                                .decode_message_return(
+-                                    &self.message,
+-                                    &mut &ret_val.data[..],
+-                                )
+-                                .context(format!(
+-                                    "Failed to decode return value {:?}",
+-                                    &ret_val
+-                                ))?;
+-                            let dry_run_result = CallDryRunResult {
+-                                reverted: ret_val.did_revert(),
+-                                data: value,
+-                                gas_consumed: result.gas_consumed,
+-                                gas_required: result.gas_required,
+-                                storage_deposit: StorageDeposit::from(
+-                                    &result.storage_deposit,
+-                                ),
+-                            };
+-                            if self.output_json {
+-                                println!("{}", dry_run_result.to_json()?);
+-                            } else {
+-                                dry_run_result.print();
+-                                display_contract_exec_result_debug::<
+-                                    _,
+-                                    DEFAULT_KEY_COL_WIDTH,
+-                                >(&result)?;
+-                                display_dry_run_result_warning("message");
+-                            };
+-                        }
+-                        Err(ref err) => {
+-                            let metadata = client.metadata();
+-                            let object =
+-                                ErrorVariant::from_dispatch_error(err, &metadata)?;
+-                            if self.output_json {
+-                                return Err(object)
+-                            } else {
+-                                name_value_println!("Result", object, MAX_KEY_COL_WIDTH);
+-                                display_contract_exec_result::<_, MAX_KEY_COL_WIDTH>(
+-                                    &result,
+-                                )?;
+-                            }
+-                        }
+-                    }
+-                } else {
+-                    self.call(&client, call_data, &signer, &transcoder).await?;
+-                }
+-                Ok(())
+-            })
++        let url = self.extrinsic_opts.url_to_string();
++        let client = OnlineClient::from_url(url.clone()).await?;
++        Ok(CallExec {
++            contract: self.contract.clone(),
++            message: self.message.clone(),
++            args: self.args.clone(),
++            opts: self.extrinsic_opts.clone(),
++            gas_limit: self.gas_limit,
++            proof_size: self.proof_size,
++            value: self.value.clone(),
++            output_json: self.output_json,
++            client,
++            transcoder,
++            call_data,
++            signer,
++        })
+     }
++}
+ 
+-    async fn call_dry_run(
+-        &self,
+-        input_data: Vec<u8>,
+-        client: &Client,
+-        signer: &Keypair,
+-    ) -> Result<ContractExecResult<Balance, ()>> {
+-        let url = self.extrinsic_opts.url_to_string();
+-        let token_metadata = TokenMetadata::query(client).await?;
++pub struct CallExec {
++    contract: <DefaultConfig as Config>::AccountId,
++    message: String,
++    args: Vec<String>,
++    opts: ExtrinsicOpts,
++    gas_limit: Option<u64>,
++    proof_size: Option<u64>,
++    value: BalanceVariant,
++    output_json: bool,
++    client: Client,
++    transcoder: ContractMessageTranscoder,
++    call_data: Vec<u8>,
++    signer: Keypair,
++}
++
++impl CallExec {
++    pub async fn call_dry_run(&self) -> Result<ContractExecResult<Balance, ()>> {
++        let url = self.opts.url_to_string();
++        let token_metadata = TokenMetadata::query(&self.client).await?;
+         let storage_deposit_limit = self
+-            .extrinsic_opts
++            .opts
+             .storage_deposit_limit
+             .as_ref()
+             .map(|bv| bv.denominate_balance(&token_metadata))
+             .transpose()?;
+         let call_request = CallRequest {
+-            origin: account_id(signer),
++            origin: account_id(&self.signer),
+             dest: self.contract.clone(),
+             value: self.value.denominate_balance(&token_metadata)?,
+             gas_limit: None,
+             storage_deposit_limit,
+-            input_data,
++            input_data: self.call_data.clone(),
+         };
+         state_call(&url, "ContractsApi_call", call_request).await
+     }
+ 
+-    async fn call(
+-        &self,
+-        client: &Client,
+-        data: Vec<u8>,
+-        signer: &Keypair,
+-        transcoder: &ContractMessageTranscoder,
+-    ) -> Result<(), ErrorVariant> {
++    pub async fn call(&self, gas_limit: Weight) -> Result<DisplayEvents, ErrorVariant> {
+         tracing::debug!("calling contract {:?}", self.contract);
+-
+-        let gas_limit = self
+-            .pre_submit_dry_run_gas_estimate(client, data.clone(), signer)
+-            .await?;
+-
+-        if !self.extrinsic_opts.skip_confirm {
+-            prompt_confirm_tx(|| {
+-                name_value_println!("Message", self.message, DEFAULT_KEY_COL_WIDTH);
+-                name_value_println!("Args", self.args.join(" "), DEFAULT_KEY_COL_WIDTH);
+-                name_value_println!(
+-                    "Gas limit",
+-                    gas_limit.to_string(),
+-                    DEFAULT_KEY_COL_WIDTH
+-                );
+-            })?;
+-        }
+-
+-        let token_metadata = TokenMetadata::query(client).await?;
++        let token_metadata = TokenMetadata::query(&self.client).await?;
+ 
+         let call = api::tx().contracts().call(
+             self.contract.clone().into(),
+             self.value.denominate_balance(&token_metadata)?,
+             gas_limit.into(),
+-            self.extrinsic_opts.storage_deposit_limit(&token_metadata)?,
+-            data,
++            self.opts.storage_deposit_limit(&token_metadata)?,
++            self.call_data.clone(),
+         );
+ 
+-        let result = submit_extrinsic(client, &call, signer).await?;
++        let result = submit_extrinsic(&self.client, &call, &self.signer).await?;
+ 
+-        let display_events =
+-            DisplayEvents::from_events(&result, Some(transcoder), &client.metadata())?;
++        let display_events = DisplayEvents::from_events(
++            &result,
++            Some(&self.transcoder),
++            &self.client.metadata(),
++        )?;
+ 
+-        let output = if self.output_json {
+-            display_events.to_json()?
+-        } else {
+-            display_events
+-                .display_events(self.extrinsic_opts.verbosity()?, &token_metadata)?
+-        };
+-        println!("{output}");
+-
+-        Ok(())
++        Ok(display_events)
+     }
+ 
+     /// Dry run the call before tx submission. Returns the gas required estimate.
+-    async fn pre_submit_dry_run_gas_estimate(
++    pub async fn pre_submit_dry_run_gas_estimate(
+         &self,
+-        client: &Client,
+-        data: Vec<u8>,
+-        signer: &Keypair,
++        print_to_terminal: bool,
+     ) -> Result<Weight> {
+-        if self.extrinsic_opts.skip_dry_run {
++        if self.opts.skip_dry_run {
+             return match (self.gas_limit, self.proof_size) {
+                 (Some(ref_time), Some(proof_size)) => Ok(Weight::from_parts(ref_time, proof_size)),
+                 _ => {
+@@ -258,13 +305,13 @@ impl CallCommand {
+                 }
+             };
+         }
+-        if !self.output_json {
++        if !self.output_json && print_to_terminal {
+             super::print_dry_running_status(&self.message);
+         }
+-        let call_result = self.call_dry_run(data, client, signer).await?;
++        let call_result = self.call_dry_run().await?;
+         match call_result.result {
+             Ok(_) => {
+-                if !self.output_json {
++                if !self.output_json && print_to_terminal {
+                     super::print_gas_required_success(call_result.gas_required);
+                 }
+                 // use user specified values where provided, otherwise use the estimates
+@@ -277,17 +324,70 @@ impl CallCommand {
+                 Ok(Weight::from_parts(ref_time, proof_size))
+             }
+             Err(ref err) => {
+-                let object = ErrorVariant::from_dispatch_error(err, &client.metadata())?;
++                let object =
++                    ErrorVariant::from_dispatch_error(err, &self.client.metadata())?;
+                 if self.output_json {
+                     Err(anyhow!("{}", serde_json::to_string_pretty(&object)?))
+                 } else {
+-                    name_value_println!("Result", object, MAX_KEY_COL_WIDTH);
+-                    display_contract_exec_result::<_, MAX_KEY_COL_WIDTH>(&call_result)?;
++                    if print_to_terminal {
++                        name_value_println!("Result", object, MAX_KEY_COL_WIDTH);
++                        display_contract_exec_result::<_, MAX_KEY_COL_WIDTH>(
++                            &call_result,
++                        )?;
++                    }
+                     Err(anyhow!("Pre-submission dry-run failed. Use --skip-dry-run to skip this step."))
+                 }
+             }
+         }
+     }
++
++    pub fn contract(&self) -> &<DefaultConfig as Config>::AccountId {
++        &self.contract
++    }
++
++    pub fn message(&self) -> &str {
++        &self.message
++    }
++
++    pub fn args(&self) -> &Vec<String> {
++        &self.args
++    }
++
++    pub fn opts(&self) -> &ExtrinsicOpts {
++        &self.opts
++    }
++
++    pub fn gas_limit(&self) -> Option<u64> {
++        self.gas_limit
++    }
++
++    pub fn proof_size(&self) -> Option<u64> {
++        self.proof_size
++    }
++
++    pub fn value(&self) -> &BalanceVariant {
++        &self.value
++    }
++
++    pub fn output_json(&self) -> bool {
++        self.output_json
++    }
++
++    pub fn client(&self) -> &Client {
++        &self.client
++    }
++
++    pub fn transcoder(&self) -> &ContractMessageTranscoder {
++        &self.transcoder
++    }
++
++    pub fn call_data(&self) -> &Vec<u8> {
++        &self.call_data
++    }
++
++    pub fn signer(&self) -> &Keypair {
++        &self.signer
++    }
+ }
+ 
+ /// A struct that encodes RPC parameters required for a call to a smart contract.
+diff --git a/crates/extrinsics/src/instantiate.rs b/crates/extrinsics/src/instantiate.rs
+index f2f22aa29..c2c614486 100644
+--- a/crates/extrinsics/src/instantiate.rs
++++ b/crates/extrinsics/src/instantiate.rs
+@@ -17,11 +17,9 @@
+ use super::{
+     account_id,
+     display_contract_exec_result,
+-    display_contract_exec_result_debug,
+-    display_dry_run_result_warning,
+     events::DisplayEvents,
+-    prompt_confirm_tx,
+     runtime_api::api,
++    state,
+     state_call,
+     submit_extrinsic,
+     Balance,
+@@ -32,6 +30,7 @@ use super::{
+     DefaultConfig,
+     ErrorVariant,
+     ExtrinsicOpts,
++    Missing,
+     StorageDeposit,
+     TokenMetadata,
+     DEFAULT_KEY_COL_WIDTH,
+@@ -48,9 +47,11 @@ use contract_build::{
+     Verbosity,
+ };
+ use contract_transcode::Value;
++use subxt_signer::sr25519::Keypair;
+ 
+ use pallet_contracts_primitives::ContractInstantiateResult;
+ 
++use core::marker::PhantomData;
+ use scale::Encode;
+ use sp_core::Bytes;
+ use sp_weights::Weight;
+@@ -59,8 +60,6 @@ use subxt::{
+     Config,
+     OnlineClient,
+ };
+-use subxt_signer::sr25519::Keypair;
+-use tokio::runtime::Runtime;
+ 
+ #[derive(Debug, clap::Args)]
+ pub struct InstantiateCommand {
+@@ -99,16 +98,112 @@ fn parse_hex_bytes(input: &str) -> Result<Bytes> {
+     Ok(bytes.into())
+ }
+ 
++/// A builder for the instantiate command.
++pub struct InstantiateCommandBuilder<ExtrinsicOptions> {
++    opts: InstantiateCommand,
++    marker: PhantomData<fn() -> ExtrinsicOptions>,
++}
++
++impl InstantiateCommandBuilder<Missing<state::ExtrinsicOptions>> {
++    /// Sets the extrinsic operation.
++    pub fn extrinsic_opts(
++        self,
++        extrinsic_opts: ExtrinsicOpts,
++    ) -> InstantiateCommandBuilder<state::ExtrinsicOptions> {
++        InstantiateCommandBuilder {
++            opts: InstantiateCommand {
++                extrinsic_opts,
++                ..self.opts
++            },
++            marker: PhantomData,
++        }
++    }
++}
++
++impl<E> InstantiateCommandBuilder<E> {
++    /// Sets the name of the contract constructor to call.
++    pub fn constructor<T: Into<String>>(self, constructor: T) -> Self {
++        let mut this = self;
++        this.opts.constructor = constructor.into();
++        this
++    }
++
++    /// Sets the constructor arguments.
++    pub fn args(self, args: Vec<String>) -> Self {
++        let mut this = self;
++        this.opts.args = args;
++        this
++    }
++
++    /// Sets the initial balance to transfer to the instantiated contract.
++    pub fn value(self, value: BalanceVariant) -> Self {
++        let mut this = self;
++        this.opts.value = value;
++        this
++    }
++
++    /// Sets the maximum amount of gas to be used for this command.
++    pub fn gas_limit(self, gas_limit: u64) -> Self {
++        let mut this = self;
++        this.opts.gas_limit = Some(gas_limit);
++        this
++    }
++
++    /// Sets the maximum proof size for this instantiation.
++    pub fn proof_size(self, proof_size: u64) -> Self {
++        let mut this = self;
++        this.opts.proof_size = Some(proof_size);
++        this
++    }
++
++    /// Sets the salt used in the address derivation of the new contract.
++    pub fn salt(self, salt: Bytes) -> Self {
++        let mut this = self;
++        this.opts.salt = Some(salt);
++        this
++    }
++
++    /// Sets whether to export the call output in JSON format.
++    pub fn output_json(self, output_json: bool) -> Self {
++        let mut this = self;
++        this.opts.output_json = output_json;
++        this
++    }
++}
++
++impl InstantiateCommandBuilder<state::ExtrinsicOptions> {
++    /// Finishes construction of the instantiate command.
++    pub async fn done(self) -> InstantiateExec {
++        let instantiate_command = self.opts;
++        instantiate_command.preprocess().await.unwrap()
++    }
++}
++
++#[allow(clippy::new_ret_no_self)]
+ impl InstantiateCommand {
++    /// Returns a clean builder for [`InstantiateCommand`].
++    pub fn new() -> InstantiateCommandBuilder<Missing<state::ExtrinsicOptions>> {
++        InstantiateCommandBuilder {
++            opts: Self {
++                constructor: String::from("new"),
++                args: Vec::new(),
++                extrinsic_opts: ExtrinsicOpts::default(),
++                value: "0".parse().unwrap(),
++                gas_limit: None,
++                proof_size: None,
++                salt: None,
++                output_json: false,
++            },
++            marker: PhantomData,
++        }
++    }
++
+     pub fn is_json(&self) -> bool {
+         self.output_json
+     }
+-    /// Instantiate a contract stored at the supplied code hash.
+-    /// Returns the account id of the instantiated contract if successful.
+-    ///
+-    /// Creates an extrinsic with the `Contracts::instantiate` Call, submits via RPC, then
+-    /// waits for the `ContractsEvent::Instantiated` event.
+-    pub fn run(&self) -> Result<(), ErrorVariant> {
++
++    /// Helper method for preprocessing contract artifacts.
++    pub async fn preprocess(&self) -> Result<InstantiateExec> {
+         let artifacts = self.extrinsic_opts.contract_artifacts()?;
+         let transcoder = artifacts.contract_transcoder()?;
+         let data = transcoder.encode(&self.constructor, &self.args)?;
+@@ -123,45 +218,41 @@ impl InstantiateCommand {
+         };
+         let salt = self.salt.clone().map(|s| s.0).unwrap_or_default();
+ 
+-        Runtime::new()?.block_on(async {
+-            let client = OnlineClient::from_url(url.clone()).await?;
+-
+-            let token_metadata = TokenMetadata::query(&client).await?;
+-
+-            let args = InstantiateArgs {
+-                constructor: self.constructor.clone(),
+-                raw_args: self.args.clone(),
+-                value: self.value.denominate_balance(&token_metadata)?,
+-                gas_limit: self.gas_limit,
+-                proof_size: self.proof_size,
+-                storage_deposit_limit: self
+-                    .extrinsic_opts
+-                    .storage_deposit_limit
+-                    .as_ref()
+-                    .map(|bv| bv.denominate_balance(&token_metadata))
+-                    .transpose()?,
+-                code,
+-                data,
+-                salt,
+-            };
+-
+-            let exec = Exec {
+-                args,
+-                opts: self.extrinsic_opts.clone(),
+-                url,
+-                client,
+-                verbosity,
+-                signer,
+-                transcoder,
+-                output_json: self.output_json,
+-            };
++        let client = OnlineClient::from_url(url.clone()).await?;
++
++        let token_metadata = TokenMetadata::query(&client).await?;
++
++        let args = InstantiateArgs {
++            constructor: self.constructor.clone(),
++            raw_args: self.args.clone(),
++            value: self.value.denominate_balance(&token_metadata)?,
++            gas_limit: self.gas_limit,
++            proof_size: self.proof_size,
++            storage_deposit_limit: self
++                .extrinsic_opts
++                .storage_deposit_limit
++                .as_ref()
++                .map(|bv| bv.denominate_balance(&token_metadata))
++                .transpose()?,
++            code,
++            data,
++            salt,
++        };
+ 
+-            exec.exec(self.extrinsic_opts.execute).await
++        Ok(InstantiateExec {
++            args,
++            opts: self.extrinsic_opts.clone(),
++            url,
++            client,
++            verbosity,
++            signer,
++            transcoder,
++            output_json: self.output_json,
+         })
+     }
+ }
+ 
+-struct InstantiateArgs {
++pub struct InstantiateArgs {
+     constructor: String,
+     raw_args: Vec<String>,
+     value: Balance,
+@@ -174,12 +265,20 @@ struct InstantiateArgs {
+ }
+ 
+ impl InstantiateArgs {
+-    fn storage_deposit_limit_compact(&self) -> Option<scale::Compact<Balance>> {
++    pub fn storage_deposit_limit_compact(&self) -> Option<scale::Compact<Balance>> {
+         self.storage_deposit_limit.map(Into::into)
+     }
++
++    pub fn code(&self) -> &Code {
++        &self.code
++    }
++
++    pub fn data(&self) -> &[u8] {
++        &self.data
++    }
+ }
+ 
+-pub struct Exec {
++pub struct InstantiateExec {
+     opts: ExtrinsicOpts,
+     args: InstantiateArgs,
+     verbosity: Verbosity,
+@@ -190,75 +289,41 @@ pub struct Exec {
+     output_json: bool,
+ }
+ 
+-impl Exec {
+-    async fn exec(&self, execute: bool) -> Result<(), ErrorVariant> {
++impl InstantiateExec {
++    pub async fn do_not_execute(&self) -> Result<InstantiateDryRunResult, ErrorVariant> {
+         tracing::debug!("instantiate data {:?}", self.args.data);
+-        if !execute {
+-            let result = self.instantiate_dry_run().await?;
+-            match result.result {
+-                Ok(ref ret_val) => {
+-                    let value = self
+-                        .transcoder
+-                        .decode_constructor_return(
+-                            &self.args.constructor,
+-                            &mut &ret_val.result.data[..],
+-                        )
+-                        .context(format!(
+-                            "Failed to decode return value {:?}",
+-                            &ret_val
+-                        ))?;
+-                    let dry_run_result = InstantiateDryRunResult {
+-                        result: value,
+-                        contract: ret_val.account_id.to_string(),
+-                        reverted: ret_val.result.did_revert(),
+-                        gas_consumed: result.gas_consumed,
+-                        gas_required: result.gas_required,
+-                        storage_deposit: StorageDeposit::from(&result.storage_deposit),
+-                    };
+-                    if self.output_json {
+-                        println!("{}", dry_run_result.to_json()?);
+-                    } else {
+-                        dry_run_result.print();
+-                        display_contract_exec_result_debug::<_, DEFAULT_KEY_COL_WIDTH>(
+-                            &result,
+-                        )?;
+-                        display_dry_run_result_warning("instantiate");
+-                    }
+-                }
+-                Err(ref err) => {
+-                    let metadata = self.client.metadata();
+-                    let object = ErrorVariant::from_dispatch_error(err, &metadata)?;
+-                    if self.output_json {
+-                        return Err(object)
+-                    } else {
+-                        name_value_println!("Result", object, MAX_KEY_COL_WIDTH);
+-                        display_contract_exec_result::<_, MAX_KEY_COL_WIDTH>(&result)?;
+-                    }
+-                }
++        let result = self.instantiate_dry_run().await?;
++        match result.result {
++            Ok(ref ret_val) => {
++                let value = self
++                    .transcoder
++                    .decode_constructor_return(
++                        &self.args.constructor,
++                        &mut &ret_val.result.data[..],
++                    )
++                    .context(format!("Failed to decode return value {:?}", &ret_val))?;
++                let dry_run_result = InstantiateDryRunResult {
++                    result: value,
++                    contract: ret_val.account_id.to_string(),
++                    reverted: ret_val.result.did_revert(),
++                    gas_consumed: result.gas_consumed,
++                    gas_required: result.gas_required,
++                    storage_deposit: StorageDeposit::from(&result.storage_deposit),
++                };
++                Ok(dry_run_result)
+             }
+-        } else {
+-            let gas_limit = self.pre_submit_dry_run_gas_estimate().await?;
+-            match self.args.code.clone() {
+-                Code::Upload(code) => {
+-                    self.instantiate_with_code(code, gas_limit).await?;
+-                }
+-                Code::Existing(code_hash) => {
+-                    self.instantiate(code_hash, gas_limit).await?;
+-                }
++            Err(ref err) => {
++                let metadata = self.client.metadata();
++                Err(ErrorVariant::from_dispatch_error(err, &metadata)?)
+             }
+         }
+-        Ok(())
+     }
+ 
+     async fn instantiate_with_code(
+         &self,
+         code: Vec<u8>,
+         gas_limit: Weight,
+-    ) -> Result<(), ErrorVariant> {
+-        if !self.opts.skip_confirm {
+-            prompt_confirm_tx(|| self.print_default_instantiate_preview(gas_limit))?;
+-        }
+-
++    ) -> Result<InstantiateExecResult, ErrorVariant> {
+         let call = api::tx().contracts().instantiate_with_code(
+             self.args.value,
+             gas_limit.into(),
+@@ -281,26 +346,19 @@ impl Exec {
+             .ok_or_else(|| anyhow!("Failed to find Instantiated event"))?;
+ 
+         let token_metadata = TokenMetadata::query(&self.client).await?;
+-        self.display_result(&result, code_hash, instantiated.contract, &token_metadata)
+-            .await
++        Ok(InstantiateExecResult {
++            result,
++            code_hash,
++            contract_address: instantiated.contract,
++            token_metadata,
++        })
+     }
+ 
+-    async fn instantiate(
++    async fn instantiate_with_code_hash(
+         &self,
+         code_hash: CodeHash,
+         gas_limit: Weight,
+-    ) -> Result<(), ErrorVariant> {
+-        if !self.opts.skip_confirm {
+-            prompt_confirm_tx(|| {
+-                self.print_default_instantiate_preview(gas_limit);
+-                name_value_println!(
+-                    "Code hash",
+-                    format!("{code_hash:?}"),
+-                    DEFAULT_KEY_COL_WIDTH
+-                );
+-            })?;
+-        }
+-
++    ) -> Result<InstantiateExecResult, ErrorVariant> {
+         let call = api::tx().contracts().instantiate(
+             self.args.value,
+             gas_limit.into(),
+@@ -317,34 +375,54 @@ impl Exec {
+             .ok_or_else(|| anyhow!("Failed to find Instantiated event"))?;
+ 
+         let token_metadata = TokenMetadata::query(&self.client).await?;
+-        self.display_result(&result, None, instantiated.contract, &token_metadata)
+-            .await
++        Ok(InstantiateExecResult {
++            result,
++            code_hash: None,
++            contract_address: instantiated.contract,
++            token_metadata,
++        })
+     }
+ 
+-    async fn display_result(
++    pub async fn instantiate(
+         &self,
+-        result: &ExtrinsicEvents<DefaultConfig>,
+-        code_hash: Option<CodeHash>,
+-        contract_address: subxt::utils::AccountId32,
+-        token_metadata: &TokenMetadata,
++        gas_limit: Weight,
++    ) -> Result<InstantiateExecResult, ErrorVariant> {
++        match self.args.code.clone() {
++            Code::Upload(code) => self.instantiate_with_code(code, gas_limit).await,
++            Code::Existing(code_hash) => {
++                self.instantiate_with_code_hash(code_hash, gas_limit).await
++            }
++        }
++    }
++
++    pub async fn display_result(
++        &self,
++        instantiate_exec_result: InstantiateExecResult,
+     ) -> Result<(), ErrorVariant> {
+         let events = DisplayEvents::from_events(
+-            result,
++            &instantiate_exec_result.result,
+             Some(&self.transcoder),
+             &self.client.metadata(),
+         )?;
+-        let contract_address = contract_address.to_string();
+-
++        let contract_address = instantiate_exec_result.contract_address.to_string();
+         if self.output_json {
+             let display_instantiate_result = InstantiateResult {
+-                code_hash: code_hash.map(|ch| format!("{ch:?}")),
++                code_hash: instantiate_exec_result
++                    .code_hash
++                    .map(|ch| format!("{ch:?}")),
+                 contract: Some(contract_address),
+                 events,
+             };
+             println!("{}", display_instantiate_result.to_json()?)
+         } else {
+-            println!("{}", events.display_events(self.verbosity, token_metadata)?);
+-            if let Some(code_hash) = code_hash {
++            println!(
++                "{}",
++                events.display_events(
++                    self.verbosity,
++                    &instantiate_exec_result.token_metadata
++                )?
++            );
++            if let Some(code_hash) = instantiate_exec_result.code_hash {
+                 name_value_println!("Code hash", format!("{code_hash:?}"));
+             }
+             name_value_println!("Contract", contract_address);
+@@ -352,13 +430,13 @@ impl Exec {
+         Ok(())
+     }
+ 
+-    fn print_default_instantiate_preview(&self, gas_limit: Weight) {
++    pub fn print_default_instantiate_preview(&self, gas_limit: Weight) {
+         name_value_println!("Constructor", self.args.constructor, DEFAULT_KEY_COL_WIDTH);
+         name_value_println!("Args", self.args.raw_args.join(" "), DEFAULT_KEY_COL_WIDTH);
+         name_value_println!("Gas limit", gas_limit.to_string(), DEFAULT_KEY_COL_WIDTH);
+     }
+ 
+-    async fn instantiate_dry_run(
++    pub async fn instantiate_dry_run(
+         &self,
+     ) -> Result<
+         ContractInstantiateResult<<DefaultConfig as Config>::AccountId, Balance, ()>,
+@@ -377,7 +455,10 @@ impl Exec {
+     }
+ 
+     /// Dry run the instantiation before tx submission. Returns the gas required estimate.
+-    async fn pre_submit_dry_run_gas_estimate(&self) -> Result<Weight> {
++    pub async fn pre_submit_dry_run_gas_estimate(
++        &self,
++        print_to_terminal: bool,
++    ) -> Result<Weight> {
+         if self.opts.skip_dry_run {
+             return match (self.args.gas_limit, self.args.proof_size) {
+                 (Some(ref_time), Some(proof_size)) => Ok(Weight::from_parts(ref_time, proof_size)),
+@@ -388,13 +469,13 @@ impl Exec {
+                 }
+             };
+         }
+-        if !self.output_json {
++        if !self.output_json && print_to_terminal {
+             super::print_dry_running_status(&self.args.constructor);
+         }
+         let instantiate_result = self.instantiate_dry_run().await?;
+         match instantiate_result.result {
+             Ok(_) => {
+-                if !self.output_json {
++                if !self.output_json && print_to_terminal {
+                     super::print_gas_required_success(instantiate_result.gas_required);
+                 }
+                 // use user specified values where provided, otherwise use the estimates
+@@ -414,15 +495,56 @@ impl Exec {
+                 if self.output_json {
+                     Err(anyhow!("{}", serde_json::to_string_pretty(&object)?))
+                 } else {
+-                    name_value_println!("Result", object, MAX_KEY_COL_WIDTH);
+-                    display_contract_exec_result::<_, MAX_KEY_COL_WIDTH>(
+-                        &instantiate_result,
+-                    )?;
++                    if print_to_terminal {
++                        name_value_println!("Result", object, MAX_KEY_COL_WIDTH);
++                        display_contract_exec_result::<_, MAX_KEY_COL_WIDTH>(
++                            &instantiate_result,
++                        )?;
++                    }
+                     Err(anyhow!("Pre-submission dry-run failed. Use --skip-dry-run to skip this step."))
+                 }
+             }
+         }
+     }
++
++    pub fn opts(&self) -> &ExtrinsicOpts {
++        &self.opts
++    }
++
++    pub fn args(&self) -> &InstantiateArgs {
++        &self.args
++    }
++
++    pub fn verbosity(&self) -> Verbosity {
++        self.verbosity
++    }
++
++    pub fn url(&self) -> &String {
++        &self.url
++    }
++
++    pub fn client(&self) -> &Client {
++        &self.client
++    }
++
++    pub fn signer(&self) -> &Keypair {
++        &self.signer
++    }
++
++    pub fn transcoder(&self) -> &ContractMessageTranscoder {
++        &self.transcoder
++    }
++
++    pub fn output_json(&self) -> bool {
++        self.output_json
++    }
++}
++
++pub struct InstantiateExecResult {
++    pub result: ExtrinsicEvents<DefaultConfig>,
++    pub code_hash: Option<CodeHash>,
++    pub contract_address: subxt::utils::AccountId32,
++    pub token_metadata: TokenMetadata,
+ }
+ 
+ /// Result of a successful contract instantiation for displaying.
+@@ -430,12 +552,12 @@ impl Exec {
+ pub struct InstantiateResult {
+     /// Instantiated contract hash
+     #[serde(skip_serializing_if = "Option::is_none")]
+-    contract: Option<String>,
++    pub contract: Option<String>,
+     /// Instantiated code hash
+     #[serde(skip_serializing_if = "Option::is_none")]
+-    code_hash: Option<String>,
++    pub code_hash: Option<String>,
+     /// The events emitted from the instantiate extrinsic invocation.
+-    events: DisplayEvents,
++    pub events: DisplayEvents,
+ }
+ 
+ impl InstantiateResult {
+@@ -495,7 +617,7 @@ struct InstantiateRequest {
+ 
+ /// Reference to an existing code hash or a new Wasm module.
+ #[derive(Clone, Encode)]
+-enum Code {
++pub enum Code {
+     /// A Wasm module as raw bytes.
+     Upload(Vec<u8>),
+     /// The code hash of an on-chain Wasm blob.
+diff --git a/crates/extrinsics/src/lib.rs b/crates/extrinsics/src/lib.rs
+index 01df9aa54..6a3185f94 100644
+--- a/crates/extrinsics/src/lib.rs
++++ b/crates/extrinsics/src/lib.rs
+@@ -36,6 +36,7 @@ use anyhow::{
+     Result,
+ };
+ use colored::Colorize;
++use core::marker::PhantomData;
+ use jsonrpsee::{
+     core::client::ClientT,
+     rpc_params,
+@@ -48,6 +49,7 @@ use std::{
+     },
+     path::PathBuf,
+ };
++use url::Url;
+ 
+ use crate::runtime_api::api::{self,};
+ use contract_build::{
+@@ -85,17 +87,35 @@ pub use balance::{
+     BalanceVariant,
+     TokenMetadata,
+ };
+-pub use call::CallCommand;
++pub use call::{
++    CallCommand,
++    CallDryRunResult,
++    CallRequest,
++};
+ use contract_metadata::ContractMetadata;
+ pub use contract_transcode::ContractMessageTranscoder;
+ pub use error::{
+     ErrorVariant,
+     GenericError,
+ };
+-pub use instantiate::InstantiateCommand;
++pub use instantiate::{
++    Code,
++    InstantiateArgs,
++    InstantiateCommand,
++    InstantiateDryRunResult,
++    InstantiateExec,
++    InstantiateExecResult,
++    InstantiateResult,
++};
+ pub use remove::RemoveCommand;
+ pub use subxt::PolkadotConfig as DefaultConfig;
+-pub use upload::UploadCommand;
++pub use upload::{
++    CodeHashResult,
++    CodeUploadRequest,
++    UploadCommand,
++    UploadDryRunResult,
++    UploadResult,
++};
+ 
+ pub type Client = OnlineClient<DefaultConfig>;
+ pub type Balance = u128;
+@@ -143,7 +163,127 @@ pub struct ExtrinsicOpts {
+     skip_confirm: bool,
+ }
+ 
++/// Type state for the extrinsics' commands to tell that some mandatory state has not yet
++/// been set yet or to fail upon setting the same state multiple times.
++pub struct Missing<S>(PhantomData<fn() -> S>);
++
++mod state {
++    //! Type states that tell what state of the commands has not
++    //! yet been set properly for a valid construction.
++
++    /// Type state for the Secret key URI.
++    pub struct Suri;
++    /// Type state for extrinsic options.
++    pub struct ExtrinsicOptions;
++    /// Type state for the name of the contract message to call.
++    pub struct Message;
++}
++
++/// A builder for extrinsic options.
++pub struct ExtrinsicOptsBuilder<Suri> {
++    opts: ExtrinsicOpts,
++    marker: PhantomData<fn() -> Suri>,
++}
++
++impl ExtrinsicOptsBuilder<Missing<state::Suri>> {
++    /// Sets the secret key URI for the account deploying the contract.
++    pub fn suri<T: Into<String>>(self, suri: T) -> ExtrinsicOptsBuilder<state::Suri> {
++        ExtrinsicOptsBuilder {
++            opts: ExtrinsicOpts {
++                suri: suri.into(),
++                ..self.opts
++            },
++            marker: PhantomData,
++        }
++    }
++}
++
++impl<S> ExtrinsicOptsBuilder<S> {
++    /// Sets the path to the contract build artifact file.
++    pub fn file<T: Into<PathBuf>>(self, file: T) -> Self {
++        let mut this = self;
++        this.opts.file = Some(file.into());
++        this
++    }
++
++    /// Sets the path to the Cargo.toml of the contract.
++    pub fn manifest_path<T: Into<PathBuf>>(self, manifest_path: T) -> Self {
++        let mut this = self;
++        this.opts.manifest_path = Some(manifest_path.into());
++        this
++    }
++
++    /// Sets the websockets url of a substrate node.
++    pub fn url<T: Into<Url>>(self, url: T) -> Self {
++        let mut this = self;
++        this.opts.url = url.into();
++        this
++    }
++
++    /// Sets the verbosity level.
++    pub fn verbosity(self, verbosity: VerbosityFlags) -> Self {
++        let mut this = self;
++        this.opts.verbosity = verbosity;
++        this
++    }
++
++    /// Sets whether to submit the extrinsic for on-chain execution.
++    pub fn execute(self, execute: bool) -> Self {
++        let mut this = self;
++        this.opts.execute = execute;
++        this
++    }
++
++    /// Sets the maximum amount of balance that can be charged from the caller to pay for
++    /// storage.
++    pub fn storage_deposit_limit(self, storage_deposit_limit: BalanceVariant) -> Self {
++        let mut this = self;
++        this.opts.storage_deposit_limit = Some(storage_deposit_limit);
++        this
++    }
++
++    /// Sets whether to dry-run the transaction before submitting it.
++    pub fn skip_dry_run(self, skip_dry_run: bool) -> Self {
++        let mut this = self;
++        this.opts.skip_dry_run = skip_dry_run;
++        this
++    }
++
++    /// Sets whether to skip the confirmation prompt.
++    pub fn skip_confirm(self, skip_confirm: bool) -> Self {
++        let mut this = self;
++        this.opts.skip_confirm = skip_confirm;
++        this
++    }
++}
++
++impl ExtrinsicOptsBuilder<state::Suri> {
++    /// Finishes construction of the extrinsic options.
++    pub fn done(self) -> ExtrinsicOpts {
++        self.opts
++    }
++}
++
++#[allow(clippy::new_ret_no_self)]
+ impl ExtrinsicOpts {
++    /// Returns a clean builder for [`ExtrinsicOpts`].
++    pub fn new() -> ExtrinsicOptsBuilder<Missing<state::Suri>> {
++        ExtrinsicOptsBuilder {
++            opts: Self {
++                file: None,
++                manifest_path: None,
++                url: url::Url::parse("ws://localhost:9944").unwrap(),
++                suri: String::new(),
++                verbosity: VerbosityFlags::default(),
++                execute: false,
++                storage_deposit_limit: None,
++                skip_dry_run: false,
++                skip_confirm: false,
++            },
++            marker: PhantomData,
++        }
++    }
++
+     /// Load contract artifacts.
+     pub fn contract_artifacts(&self) -> Result<ContractArtifacts> {
+         ContractArtifacts::from_manifest_or_file(
+@@ -188,6 +328,20 @@ impl ExtrinsicOpts {
+             .transpose()?
+             .map(Into::into))
+     }
++
++    pub fn execute(&self) -> bool {
++        self.execute
++    }
++
++    pub fn skip_confirm(&self) -> bool {
++        self.skip_confirm
++    }
++}
++
++impl Default for ExtrinsicOpts {
++    fn default() -> Self {
++        ExtrinsicOpts::new().suri("Alice".to_string()).done()
++    }
+ }
+ 
+ /// Contract artifacts for use with extrinsic commands.
+@@ -420,7 +574,7 @@ async fn state_call<A: Encode, R: Decode>(url: &str, func: &str, args: A) -> Res
+ }
+ 
+ /// Prompt the user to confirm transaction submission.
+-fn prompt_confirm_tx<F: FnOnce()>(show_details: F) -> Result<()> {
++pub fn prompt_confirm_tx<F: FnOnce()>(show_details: F) -> Result<()> {
+     println!(
+         "{} (skip with --skip-confirm or -y)",
+         "Confirm transaction details:".bright_white().bold()
+diff --git a/crates/extrinsics/src/remove.rs b/crates/extrinsics/src/remove.rs
+index d721eadba..711ba5380 100644
+--- a/crates/extrinsics/src/remove.rs
++++ b/crates/extrinsics/src/remove.rs
+@@ -16,30 +16,28 @@
+ 
+ use super::{
+     events::DisplayEvents,
+-    name_value_println,
+     parse_code_hash,
+     runtime_api::api::{
+         self,
+         contracts::events::CodeRemoved,
+     },
++    state,
+     submit_extrinsic,
+     Client,
+-    CodeHash,
+     ContractMessageTranscoder,
+     DefaultConfig,
+     ErrorVariant,
+     ExtrinsicOpts,
+-    TokenMetadata,
++    Missing,
+ };
+ use anyhow::Result;
++use core::marker::PhantomData;
+ use std::fmt::Debug;
+ use subxt::{
+     Config,
+     OnlineClient,
+ };
+ use subxt_signer::sr25519::Keypair;
+-use tokio::runtime::Runtime;
+-
+ #[derive(Debug, clap::Args)]
+ #[clap(name = "remove", about = "Remove a contract's code")]
+ pub struct RemoveCommand {
+@@ -53,12 +51,72 @@ pub struct RemoveCommand {
+     output_json: bool,
+ }
+ 
++/// A builder for the remove command.
++pub struct RemoveCommandBuilder<ExtrinsicOptions> {
++    opts: RemoveCommand,
++    marker: PhantomData<fn() -> ExtrinsicOptions>,
++}
++
++impl RemoveCommandBuilder<Missing<state::ExtrinsicOptions>> {
++    /// Sets the extrinsic operation.
++    pub fn extrinsic_opts(
++        self,
++        extrinsic_opts: ExtrinsicOpts,
++    ) -> RemoveCommandBuilder<state::ExtrinsicOptions> {
++        RemoveCommandBuilder {
++            opts: RemoveCommand {
++                extrinsic_opts,
++                ..self.opts
++            },
++            marker: PhantomData,
++        }
++    }
++}
++
++impl<E> RemoveCommandBuilder<E> {
++    /// Sets the hash of the smart contract code already uploaded to the chain.
++    pub fn code_hash(self, code_hash: <DefaultConfig as Config>::Hash) -> Self {
++        let mut this = self;
++        this.opts.code_hash = Some(code_hash);
++        this
++    }
++
++    /// Sets whether to export the call output in JSON format.
++    pub fn output_json(self, output_json: bool) -> Self {
++        let mut this = self;
++        this.opts.output_json = output_json;
++        this
++    }
++}
++
++impl RemoveCommandBuilder<state::ExtrinsicOptions> {
++    /// Finishes construction of the remove command.
++    pub async fn done(self) -> RemoveExec {
++        let remove_command = self.opts;
++        remove_command.preprocess().await.unwrap()
++    }
++}
++
++#[allow(clippy::new_ret_no_self)]
+ impl RemoveCommand {
++    /// Returns a clean builder for [`RemoveCommand`].
++    pub fn new() -> RemoveCommandBuilder<Missing<state::ExtrinsicOptions>> {
++        RemoveCommandBuilder {
++            opts: Self {
++                code_hash: None,
++                extrinsic_opts: ExtrinsicOpts::default(),
++                output_json: false,
++            },
++            marker: PhantomData,
++        }
++    }
++
+     pub fn is_json(&self) -> bool {
+         self.output_json
+     }
+ 
+-    pub fn run(&self) -> Result<(), ErrorVariant> {
++    /// Helper method for preprocessing contract artifacts.
++    pub async fn preprocess(&self) -> Result<RemoveExec> {
+         let artifacts = self.extrinsic_opts.contract_artifacts()?;
+         let transcoder = artifacts.contract_transcoder()?;
+         let signer = self.extrinsic_opts.signer()?;
+@@ -66,77 +124,85 @@ impl RemoveCommand {
+         let artifacts_path = artifacts.artifact_path().to_path_buf();
+ 
+         let final_code_hash = match (self.code_hash.as_ref(), artifacts.code.as_ref()) {
+-            (Some(code_h), _) => {
+-                Ok(code_h.0)
+-            }
+-            (None, Some(_)) => {
+-                artifacts.code_hash()
+-            }
+-            (None, None) => {
+-                Err(anyhow::anyhow!(
+-                    "No code_hash was provided or contract code was not found from artifact \
+-                     file {}. Please provide a code hash with --code-hash argument or specify the \
+-                     path for artifacts files with --manifest-path",
+-                    artifacts_path.display()
+-                ))
+-            }
++            (Some(code_h), _) => Ok(code_h.0),
++            (None, Some(_)) => artifacts.code_hash(),
++            (None, None) => Err(anyhow::anyhow!(
++                "No code_hash was provided or contract code was not found from artifact \
++                file {}. Please provide a code hash with --code-hash argument or specify the \
++                path for artifacts files with --manifest-path",
++                artifacts_path.display()
++            )),
+         }?;
++        let url = self.extrinsic_opts.url_to_string();
++        let client = OnlineClient::from_url(url.clone()).await?;
+ 
+-        Runtime::new()?.block_on(async {
+-            let url = self.extrinsic_opts.url_to_string();
+-            let client = OnlineClient::from_url(url.clone()).await?;
+-            if let Some(code_removed) = self
+-                .remove_code(
+-                    &client,
+-                    sp_core::H256(final_code_hash),
+-                    &signer,
+-                    &transcoder,
+-                )
+-                .await?
+-            {
+-                let remove_result = code_removed.code_hash;
+-
+-                if self.output_json {
+-                    println!("{}", &remove_result);
+-                } else {
+-                    name_value_println!("Code hash", format!("{remove_result:?}"));
+-                }
+-                Result::<(), ErrorVariant>::Ok(())
+-            } else {
+-                let error_code_hash = hex::encode(final_code_hash);
+-                Err(anyhow::anyhow!(
+-                    "Error removing the code for the supplied code hash: {}",
+-                    error_code_hash
+-                )
+-                .into())
+-            }
++        Ok(RemoveExec {
++            final_code_hash,
++            opts: self.extrinsic_opts.clone(),
++            output_json: self.output_json,
++            client,
++            transcoder,
++            signer,
+         })
+     }
++}
++
++pub struct RemoveExec {
++    final_code_hash: [u8; 32],
++    opts: ExtrinsicOpts,
++    output_json: bool,
++    client: Client,
++    transcoder: ContractMessageTranscoder,
++    signer: Keypair,
++}
+ 
+-    async fn remove_code(
+-        &self,
+-        client: &Client,
+-        code_hash: CodeHash,
+-        signer: &Keypair,
+-        transcoder: &ContractMessageTranscoder,
+-    ) -> Result<Option<CodeRemoved>, ErrorVariant> {
++impl RemoveExec {
++    pub async fn remove_code(&self) -> Result<RemoveResult, ErrorVariant> {
++        let code_hash = sp_core::H256(self.final_code_hash);
+         let call = api::tx()
+             .contracts()
+             .remove_code(sp_core::H256(code_hash.0));
+ 
+-        let result = submit_extrinsic(client, &call, signer).await?;
+-        let display_events =
+-            DisplayEvents::from_events(&result, Some(transcoder), &client.metadata())?;
+-
+-        let output = if self.output_json {
+-            display_events.to_json()?
+-        } else {
+-            let token_metadata = TokenMetadata::query(client).await?;
+-            display_events
+-                .display_events(self.extrinsic_opts.verbosity()?, &token_metadata)?
+-        };
+-        println!("{output}");
++        let result = submit_extrinsic(&self.client, &call, &self.signer).await?;
++        let display_events = DisplayEvents::from_events(
++            &result,
++            Some(&self.transcoder),
++            &self.client.metadata(),
++        )?;
++
+         let code_removed = result.find_first::<CodeRemoved>()?;
+-        Ok(code_removed)
++        Ok(RemoveResult {
++            code_removed,
++            display_events,
++        })
++    }
++
++    pub fn final_code_hash(&self) -> [u8; 32] {
++        self.final_code_hash
++    }
++
++    pub fn opts(&self) -> &ExtrinsicOpts {
++        &self.opts
+     }
++
++    pub fn output_json(&self) -> bool {
++        self.output_json
++    }
++
++    pub fn client(&self) -> &Client {
++        &self.client
++    }
++
++    pub fn transcoder(&self) -> &ContractMessageTranscoder {
++        &self.transcoder
++    }
++
++    pub fn signer(&self) -> &Keypair {
++        &self.signer
++    }
++}
++
++pub struct RemoveResult {
++    pub code_removed: Option<CodeRemoved>,
++    pub display_events: DisplayEvents,
+ }
+diff --git a/crates/extrinsics/src/upload.rs b/crates/extrinsics/src/upload.rs
+index 2d1e81fbe..74462c3ef 100644
+--- a/crates/extrinsics/src/upload.rs
++++ b/crates/extrinsics/src/upload.rs
+@@ -16,13 +16,14 @@
+ 
+ use super::{
+     account_id,
+-    display_dry_run_result_warning,
+     events::DisplayEvents,
+     name_value_println,
+     runtime_api::api::{
+         self,
++        contracts::events::CodeStored,
+         runtime_types::pallet_contracts::wasm::Determinism,
+     },
++    state,
+     state_call,
+     submit_extrinsic,
+     Balance,
+@@ -31,10 +32,12 @@ use super::{
+     DefaultConfig,
+     ErrorVariant,
+     ExtrinsicOpts,
++    Missing,
+     TokenMetadata,
+     WasmCode,
+ };
+ use anyhow::Result;
++use core::marker::PhantomData;
+ use pallet_contracts_primitives::CodeUploadResult;
+ use scale::Encode;
+ use std::fmt::Debug;
+@@ -43,7 +46,6 @@ use subxt::{
+     OnlineClient,
+ };
+ use subxt_signer::sr25519::Keypair;
+-use tokio::runtime::Runtime;
+ 
+ #[derive(Debug, clap::Args)]
+ #[clap(name = "upload", about = "Upload a contract's code")]
+@@ -55,12 +57,64 @@ pub struct UploadCommand {
+     output_json: bool,
+ }
+ 
++/// A builder for the upload command.
++pub struct UploadCommandBuilder<ExtrinsicOptions> {
++    opts: UploadCommand,
++    marker: PhantomData<fn() -> ExtrinsicOptions>,
++}
++
++impl UploadCommandBuilder<Missing<state::ExtrinsicOptions>> {
++    /// Sets the extrinsic operation.
++    pub fn extrinsic_opts(
++        self,
++        extrinsic_opts: ExtrinsicOpts,
++    ) -> UploadCommandBuilder<state::ExtrinsicOptions> {
++        UploadCommandBuilder {
++            opts: UploadCommand {
++                extrinsic_opts,
++                ..self.opts
++            },
++            marker: PhantomData,
++        }
++    }
++}
++
++impl<E> UploadCommandBuilder<E> {
++    /// Sets whether to export the call output in JSON format.
++    pub fn output_json(self, output_json: bool) -> Self {
++        let mut this = self;
++        this.opts.output_json = output_json;
++        this
++    }
++}
++
++impl UploadCommandBuilder<state::ExtrinsicOptions> {
++    /// Finishes construction of the upload command.
++    pub async fn done(self) -> UploadExec {
++        let upload_command = self.opts;
++        upload_command.preprocess().await.unwrap()
++    }
++}
++
++#[allow(clippy::new_ret_no_self)]
+ impl UploadCommand {
++    /// Returns a clean builder for [`UploadCommand`].
++    pub fn new() -> UploadCommandBuilder<Missing<state::ExtrinsicOptions>> {
++        UploadCommandBuilder {
++            opts: Self {
++                extrinsic_opts: ExtrinsicOpts::default(),
++                output_json: false,
++            },
++            marker: PhantomData,
++        }
++    }
++
+     pub fn is_json(&self) -> bool {
+         self.output_json
+     }
+ 
+-    pub fn run(&self) -> Result<(), ErrorVariant> {
++    /// Helper method for preprocessing contract artifacts.
++    pub async fn preprocess(&self) -> Result<UploadExec> {
+         let artifacts = self.extrinsic_opts.contract_artifacts()?;
+         let signer = self.extrinsic_opts.signer()?;
+ 
+@@ -71,112 +125,83 @@ impl UploadCommand {
+                 artifacts_path.display()
+             )
+         })?;
+-        let code_hash = code.code_hash();
+-
+-        Runtime::new()?
+-            .block_on(async {
+-                let url = self.extrinsic_opts.url_to_string();
+-                let client = OnlineClient::from_url(url.clone()).await?;
+-
+-                if !self.extrinsic_opts.execute {
+-                    match self.upload_code_rpc(code, &client, &signer).await? {
+-                        Ok(result) => {
+-                            let upload_result = UploadDryRunResult {
+-                                result: String::from("Success!"),
+-                                code_hash: format!("{:?}", result.code_hash),
+-                                deposit: result.deposit,
+-                            };
+-                            if self.output_json {
+-                                println!("{}", upload_result.to_json()?);
+-                            } else {
+-                                upload_result.print();
+-                                display_dry_run_result_warning("upload");
+-                            }
+-                        }
+-                        Err(err) => {
+-                            let metadata = client.metadata();
+-                            let err = ErrorVariant::from_dispatch_error(&err, &metadata)?;
+-                            if self.output_json {
+-                                return Err(err)
+-                            } else {
+-                                name_value_println!("Result", err);
+-                            }
+-                        }
+-                    }
+-                } else if let Some(code_stored) =
+-                    self.upload_code(&client, code, &signer).await?
+-                {
+-                    let upload_result = UploadResult {
+-                        code_hash: format!("{:?}", code_stored.code_hash),
+-                    };
+-                    if self.output_json {
+-                        println!("{}", upload_result.to_json()?);
+-                    } else {
+-                        upload_result.print();
+-                    }
+-                } else {
+-                    let code_hash = hex::encode(code_hash);
+-                    return Err(anyhow::anyhow!(
+-                        "This contract has already been uploaded with code hash: 0x{code_hash}"
+-                    )
+-                    .into())
+-                }
+-                Ok(())
++        let url = self.extrinsic_opts.url_to_string();
++        let client = OnlineClient::from_url(url.clone()).await?;
++        Ok(UploadExec {
++            opts: self.extrinsic_opts.clone(),
++            output_json: self.output_json,
++            client,
++            code,
++            signer,
+         })
+     }
++}
+ 
+-    async fn upload_code_rpc(
+-        &self,
+-        code: WasmCode,
+-        client: &Client,
+-        signer: &Keypair,
+-    ) -> Result<CodeUploadResult<CodeHash, Balance>> {
+-        let url = self.extrinsic_opts.url_to_string();
+-        let token_metadata = TokenMetadata::query(client).await?;
++pub struct UploadExec {
++    opts: ExtrinsicOpts,
++    output_json: bool,
++    client: Client,
++    code: WasmCode,
++    signer: Keypair,
++}
++
++impl UploadExec {
++    pub async fn upload_code_rpc(&self) -> Result<CodeUploadResult<CodeHash, Balance>> {
++        let url = self.opts.url_to_string();
++        let token_metadata = TokenMetadata::query(&self.client).await?;
+         let storage_deposit_limit = self
+-            .extrinsic_opts
++            .opts
+             .storage_deposit_limit
+             .as_ref()
+             .map(|bv| bv.denominate_balance(&token_metadata))
+             .transpose()?;
+         let call_request = CodeUploadRequest {
+-            origin: account_id(signer),
+-            code: code.0,
++            origin: account_id(&self.signer),
++            code: self.code.0.clone(),
+             storage_deposit_limit,
+             determinism: Determinism::Enforced,
+         };
+         state_call(&url, "ContractsApi_upload_code", call_request).await
+     }
+ 
+-    async fn upload_code(
+-        &self,
+-        client: &Client,
+-        code: WasmCode,
+-        signer: &Keypair,
+-    ) -> Result<Option<api::contracts::events::CodeStored>, ErrorVariant> {
+-        let token_metadata = TokenMetadata::query(client).await?;
+-        let storage_deposit_limit =
+-            self.extrinsic_opts.storage_deposit_limit(&token_metadata)?;
++    pub async fn upload_code(&self) -> Result<UploadResult, ErrorVariant> {
++        let token_metadata = TokenMetadata::query(&self.client).await?;
++        let storage_deposit_limit = self.opts.storage_deposit_limit(&token_metadata)?;
+         let call = crate::runtime_api::api::tx().contracts().upload_code(
+-            code.0,
++            self.code.0.clone(),
+             storage_deposit_limit,
+             Determinism::Enforced,
+         );
+ 
+-        let result = submit_extrinsic(client, &call, signer).await?;
++        let result = submit_extrinsic(&self.client, &call, &self.signer).await?;
+         let display_events =
+-            DisplayEvents::from_events(&result, None, &client.metadata())?;
+-
+-        let output = if self.output_json {
+-            display_events.to_json()?
+-        } else {
+-            let token_metadata = TokenMetadata::query(client).await?;
+-            display_events
+-                .display_events(self.extrinsic_opts.verbosity()?, &token_metadata)?
+-        };
+-        println!("{output}");
++            DisplayEvents::from_events(&result, None, &self.client.metadata())?;
++
+         let code_stored = result.find_first::<api::contracts::events::CodeStored>()?;
+-        Ok(code_stored)
++        Ok(UploadResult {
++            code_stored,
++            display_events,
++        })
++    }
++
++    pub fn opts(&self) -> &ExtrinsicOpts {
++        &self.opts
++    }
++
++    pub fn output_json(&self) -> bool {
++        self.output_json
++    }
++
++    pub fn client(&self) -> &Client {
++        &self.client
++    }
++
++    pub fn code(&self) -> &WasmCode {
++        &self.code
++    }
++
++    pub fn signer(&self) -> &Keypair {
++        &self.signer
+     }
+ }
+ 
+@@ -190,18 +215,23 @@ pub struct CodeUploadRequest {
+ }
+ 
+ #[derive(serde::Serialize)]
++pub struct CodeHashResult {
++    pub code_hash: String,
++}
++
+ pub struct UploadResult {
+-    code_hash: String,
++    pub code_stored: Option<CodeStored>,
++    pub display_events: DisplayEvents,
+ }
+ 
+ #[derive(serde::Serialize)]
+ pub struct UploadDryRunResult {
+-    result: String,
+-    code_hash: String,
+-    deposit: Balance,
++    pub result: String,
++    pub code_hash: String,
++    pub deposit: Balance,
+ }
+ 
+-impl UploadResult {
++impl CodeHashResult {
+     pub fn to_json(&self) -> Result<String> {
+         Ok(serde_json::to_string_pretty(self)?)
+     }

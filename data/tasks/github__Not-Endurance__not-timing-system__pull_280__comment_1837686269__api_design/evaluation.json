@@ -1,0 +1,14 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "*.cs",
+    "**/*.cs"
+  ],
+  "test_files": [],
+  "test_command": "set -e\nln -s /workspace /opt/repo\ncd /opt\nrm -rf oracle/bin oracle/obj && dotnet restore oracle/Oracle.csproj --nologo -v minimal && dotnet build oracle/Oracle.csproj --no-restore --nologo -v minimal\ndotnet run --project oracle/Oracle.csproj --no-restore --no-build --nologo",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": ".NET SDK 8.0 is installed. Production checkout: /workspace.",
+  "apply_oracle_repairs": true
+}

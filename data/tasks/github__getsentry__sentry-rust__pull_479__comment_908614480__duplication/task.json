@@ -1,0 +1,14 @@
+{
+  "id": "github__getsentry__sentry-rust__pull_479__comment_908614480__duplication",
+  "repo": "getsentry/sentry-rust",
+  "start_sha": "d29e807d617c07742ab7096d71225921e08f7371",
+  "locality": {
+    "diff_hunk": "@@ -1,6 +1,22 @@\n use std::sync::Arc;\n use std::sync::Mutex;\n \n+#[cfg(all(feature = \"profiling\", not(target_os = \"windows\")))]",
+    "line": 4,
+    "path": "sentry-core/src/performance.rs",
+    "start_line": 4
+  },
+  "category": "duplication",
+  "task_instruction": "It might be good to move all the code into a new `profiling` module, which is defined/used/called from this one, then you can avoid all these duplicated `cfg` directives.",
+  "inferred_language": "Rust"
+}

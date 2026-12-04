@@ -1,0 +1,26 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "lib/**/*.php",
+    "lib/*.php"
+  ],
+  "test_files": [
+    "test/**",
+    "tests/**",
+    "spec/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/spec/**",
+    "oracle/**",
+    "oracle_*",
+    "**/*Test.php",
+    "**/*_spec.rb",
+    "oracle_filesystem_behavior.php"
+  ],
+  "test_command": "cd /workspace && cp -a /opt/oracle/fixtures/. /workspace/; rm -f /tmp/oracle-coverage.json; export HOME=/workspace XDEBUG_MODE=coverage ORACLE_TARGET=/workspace/lib/Data/Filesystem.php ORACLE_COVERAGE_JSON=/tmp/oracle-coverage.json; bash -lc 'php -d auto_prepend_file=/opt/oracle/tools/php_coverage_prepend.php oracle_filesystem_behavior.php'",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "php:7.4-cli-bullseye, Xdebug; fresh fetch exact start_sha; evaluator=/usr/local/bin/python. PHP 7.4 needs a fresh Python 3.11 bullseye evaluator stage (same mini-swe-agent 2.4.6) for glibc compatibility; Docker CLI from supplied runtime. Grader alone injects /opt/oracle; original oracle inner operations/assertions unchanged; no full suite beyond oracle selection is claimed.",
+  "apply_oracle_repairs": true
+}

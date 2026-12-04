@@ -1,0 +1,36 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "linker/shared/src/main/scala/*.scala"
+  ],
+  "test_files": [
+    "**/*Spec.scala",
+    "**/*Suite.scala",
+    "**/*Test.java",
+    "**/*Test.kt",
+    "**/*Test.scala",
+    "**/*Tests.java",
+    "**/fixtures/**",
+    "**/src/androidTest/**",
+    "**/src/integrationTest/**",
+    "**/src/test/**",
+    "**/src/testFixtures/**",
+    "**/test/**",
+    "**/testdata/**",
+    "**/tests/**",
+    "test-suite/js/src/test/scala/org/scalajs/testsuite/compiler/RuntimeTypeTestsJSTest.scala",
+    "test-suite/js/src/test/scala/org/scalajs/testsuite/javalib/lang/ThrowableJSTest.scala",
+    "test-suite/js/src/test/scala/org/scalajs/testsuite/jsinterop/ExportsTest.scala",
+    "test-suite/js/src/test/scala/org/scalajs/testsuite/jsinterop/MiscInteropTest.scala",
+    "test-suite/js/src/test/scala/org/scalajs/testsuite/library/LinkingInfoTest.scala",
+    "test-suite/js/src/test/scala/org/scalajs/testsuite/library/StackTraceTest.scala",
+    "test/**",
+    "tests/**"
+  ],
+  "test_command": "rm -rf test-suite/js/.2.13/target/scala-2.13/scalajs-test-suite-test-fastopt* && /opt/sbt/bin/sbt -batch 'set Global / enableWasmEverywhere := true' 'testSuite2_13/Test/testOnly *ExportsTest *StackTraceTest *LinkingInfoTest *MiscInteropTest *ThrowableJSTest *RuntimeTypeTestsJSTest'",
+  "test_timeout_seconds": 7200,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "JDK 17; sbt; fresh git f91f381da545d9bfbd43d1b95cdd5e472d97ecc6 at /workspace. Oracle fixtures are grader-only at /opt/oracle.",
+  "apply_oracle_repairs": true
+}

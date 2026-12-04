@@ -1,0 +1,27 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "source/**",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "configure_command": "bash '/opt/oracle/harnesses/configure_endless_sky_mission_action.sh'",
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\ncmake --build build-oracle --target IntegrationTests -j24\nctest --test-dir build-oracle -R '^Test-Framework - Mission Injection$' --output-on-failure",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Ubuntu 22.04, GCC/G++/gcov 11.4, CMake/Ninja, ccache, system SDL2/OpenGL/OpenAL/image/audio libraries, Xvfb; repository is /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

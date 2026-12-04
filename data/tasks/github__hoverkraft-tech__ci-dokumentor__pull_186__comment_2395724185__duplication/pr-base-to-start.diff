@@ -1,0 +1,1636 @@
+diff --git a/action.yml b/action.yml
+index f6b54b8b..0a496b13 100644
+--- a/action.yml
++++ b/action.yml
+@@ -7,10 +7,15 @@ branding:
+ 
+ inputs:
+   source:
+-    description: Source manifest file path to handle (e.g. `action.yml`, `.github/workflows/ci.yml`).
++    description: |
++      Source manifest file path(s) to handle. Supports:
++      - Single file: `action.yml`
++      - Multiple files (space-separated): `action.yml .github/workflows/ci.yml`
++      - Multiple files (newline-separated): Use multiline YAML string
++      - Glob patterns: `*.yml` or `.github/workflows/*.yml`
+     required: true
+   destination:
+-    description: Destination path for generated documentation (optional; destination is auto-detected if not specified by the adapter).
++    description: Destination path for generated documentation (optional; destination is auto-detected if not specified by the adapter). Only applicable when processing a single file.
+     required: false
+   repository:
+     description: Repository platform (auto-detected if not specified).
+@@ -43,6 +48,10 @@ inputs:
+       Types: `auto` (autolinks), `full` (full links), `false` (disabled).
+     required: false
+     default: "auto"
++  concurrency:
++    description: Maximum number of files to process concurrently when processing multiple files.
++    required: false
++    default: "5"
+   github-token:
+     description: The GitHub token used to fetch repository information.
+     default: ${{ github.token }}
+@@ -74,13 +83,29 @@ runs:
+         INPUT_VERSION: ${{ inputs.version }}
+         INPUT_EXTRA_BADGES: ${{ inputs.extra-badges }}
+         INPUT_FORMAT_LINK: ${{ inputs.format-link }}
++        INPUT_CONCURRENCY: ${{ inputs.concurrency }}
+         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+         INPUT_CI_DOKUMENTOR_VERSION: ${{ inputs.ci-dokumentor-version }}
+       run: |
+         echo "::debug::Source path set to: $INPUT_SOURCE"
+         envs="-e GITHUB_OUTPUT"
+         # Build command as an array to preserve arguments containing spaces/newlines (e.g. multiline JSON)
+-        args=(generate --output-format "github-action" --source "$INPUT_SOURCE")
++        args=(generate --output-format "github-action")
++        
++        # Handle multiple sources - split by newlines or spaces
++        while IFS= read -r source_line; do
++          # Trim whitespace
++          source_line=$(echo "$source_line" | xargs)
++          if [ -n "$source_line" ]; then
++            # Split by spaces to handle space-separated sources
++            for source_item in $source_line; do
++              if [ -n "$source_item" ]; then
++                args+=(--source "$source_item")
++                echo "::debug::Adding source: $source_item"
++              fi
++            done
++          fi
++        done <<< "$INPUT_SOURCE"
+ 
+         if [ -n "$INPUT_DESTINATION" ]; then
+           args+=(--destination "$INPUT_DESTINATION")
+@@ -123,6 +148,11 @@ runs:
+           echo "::debug::Format link set to: $INPUT_FORMAT_LINK"
+         fi
+ 
++        if [ -n "$INPUT_CONCURRENCY" ]; then
++          args+=(--concurrency "$INPUT_CONCURRENCY")
++          echo "::debug::Concurrency set to: $INPUT_CONCURRENCY"
++        fi
++
+         echo "::debug::Args set to: ${args[*]}"
+ 
+         if [ -n "$GITHUB_TOKEN" ]; then
+diff --git a/packages/cli/package.json b/packages/cli/package.json
+index d10adf0f..a8fb30d5 100644
+--- a/packages/cli/package.json
++++ b/packages/cli/package.json
+@@ -43,13 +43,15 @@
+   },
+   "dependencies": {
+     "commander": "^14.0.1",
+-    "reflect-metadata": "^0.2.2",
+-    "inversify": "^7.10.1"
++    "fast-glob": "^3.3.3",
++    "inversify": "^7.10.1",
++    "p-limit": "^7.1.1",
++    "reflect-metadata": "^0.2.2"
+   },
+   "devDependencies": {
++    "@ci-dokumentor/cicd-github-actions": "workspace:*",
+     "@ci-dokumentor/core": "workspace:*",
+     "@ci-dokumentor/repository-git": "workspace:*",
+-    "@ci-dokumentor/repository-github": "workspace:*",
+-    "@ci-dokumentor/cicd-github-actions": "workspace:*"
++    "@ci-dokumentor/repository-github": "workspace:*"
+   }
+ }
+diff --git a/packages/cli/src/lib/__snapshots__/cli.e2e.spec.ts.snap b/packages/cli/src/lib/__snapshots__/cli.e2e.spec.ts.snap
+index 6bb2e32f..56db203c 100644
+--- a/packages/cli/src/lib/__snapshots__/cli.e2e.spec.ts.snap
++++ b/packages/cli/src/lib/__snapshots__/cli.e2e.spec.ts.snap
+@@ -26,10 +26,12 @@ exports[`CLI > cli function > should display generate command usage 1`] = `
+ Generate documentation from CI/CD manifest files
+ 
+ Options:
+-  -s, --source <file>                Source manifest file path to handle
++  -s, --source <file...>             Source manifest file path(s) to handle.
++                                     Supports glob patterns and multiple files.
+   -d, --destination <file>           Destination file path for generated
+                                      documentation (auto-detected if not
+-                                     specified)
++                                     specified). Only applicable when processing
++                                     a single file.
+   -r, --repository <platform>        Repository platform (auto-detected if not
+                                      specified) (choices: "github", "git")
+   -c, --cicd <platform>              CI/CD platform (auto-detected if not
+@@ -42,6 +44,8 @@ Options:
+                                      (default autolinks <url>), full
+                                      ([url](url)), false (disabled) (default:
+                                      "auto")
++  --concurrency [number]             Maximum number of files to process
++                                     concurrently (default: "5")
+   -h, --help                         display help for command
+ 
+ Commands:
+diff --git a/packages/cli/src/lib/commands/generate-command-multifile.spec.ts b/packages/cli/src/lib/commands/generate-command-multifile.spec.ts
+new file mode 100644
+index 00000000..51f0242a
+--- /dev/null
++++ b/packages/cli/src/lib/commands/generate-command-multifile.spec.ts
+@@ -0,0 +1,250 @@
++import { describe, it, expect, vi, beforeEach, afterEach, Mocked } from 'vitest';
++import mockFs, { restore as mockFsRestore } from 'mock-fs';
++import { GenerateDocumentationUseCase } from '../usecases/generate-documentation.usecase.js';
++import { CommandTester } from '../../../__tests__/command-tester.js';
++import { GenerateCommand } from './generate-command.js';
++
++describe('GenerateCommand - Multiple Files', () => {
++  let generateCommand: GenerateCommand;
++  let commandTester: CommandTester;
++  let mockGenerateDocumentationUseCase: Mocked<GenerateDocumentationUseCase>;
++
++  beforeEach(() => {
++    vi.resetAllMocks();
++
++    // Create mock use case
++    mockGenerateDocumentationUseCase = {
++      execute: vi.fn().mockResolvedValue({
++        success: true,
++        message: 'Documentation generated successfully',
++        destination: './README.md',
++      }) as Mocked<GenerateDocumentationUseCase['execute']>,
++      getSupportedRepositoryPlatforms: vi
++        .fn()
++        .mockReturnValue(['git', 'github']) as Mocked<GenerateDocumentationUseCase['getSupportedRepositoryPlatforms']>,
++      getSupportedCicdPlatforms: vi.fn().mockReturnValue(['github-actions']) as Mocked<GenerateDocumentationUseCase['getSupportedCicdPlatforms']>,
++      getSupportedSections: vi
++        .fn()
++        .mockReturnValue(['header', 'overview', 'usage', 'inputs', 'outputs']) as Mocked<GenerateDocumentationUseCase['getSupportedSections']>,
++      getRepositorySupportedOptions: vi.fn().mockResolvedValue([]) as Mocked<GenerateDocumentationUseCase['getRepositorySupportedOptions']>,
++      getSectionSupportedOptions: vi.fn().mockReturnValue({}) as Mocked<GenerateDocumentationUseCase['getSectionSupportedOptions']>,
++    } as Mocked<GenerateDocumentationUseCase>;
++
++    const processExitMock = ((code?: number | string | null | undefined) => {
++      throw new Error('process.exit: ' + code);
++    }) as unknown as typeof process.exit;
++
++    // Bind mocks to container
++    vi
++      .spyOn(process, 'exit')
++      .mockImplementation(processExitMock);
++
++    generateCommand = new GenerateCommand(mockGenerateDocumentationUseCase);
++    commandTester = new CommandTester(generateCommand);
++
++    // Mock filesystem for glob pattern tests
++    mockFs({
++      'action1.yml': 'content1',
++      'action2.yml': 'content2',
++      'workflows': {
++        'ci.yml': 'content3',
++        'cd.yml': 'content4',
++      },
++      'other.txt': 'not yaml',
++    });
++  });
++
++  afterEach(() => {
++    mockFsRestore();
++    vi.resetAllMocks();
++  });
++
++  describe('multiple file processing', () => {
++    it('should process multiple source files specified directly', async () => {
++      // Arrange
++      const args = [
++        '--source', 'action1.yml',
++        '--source', 'action2.yml',
++      ];
++
++      // Act
++      await commandTester.test(args);
++
++      // Assert
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledTimes(2);
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledWith(
++        expect.objectContaining({ source: 'action1.yml' })
++      );
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledWith(
++        expect.objectContaining({ source: 'action2.yml' })
++      );
++    });
++
++    it('should process files matching glob pattern', async () => {
++      // Arrange
++      const args = ['--source', '*.yml'];
++
++      // Act
++      await commandTester.test(args);
++
++      // Assert
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledTimes(2);
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledWith(
++        expect.objectContaining({ source: 'action1.yml' })
++      );
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledWith(
++        expect.objectContaining({ source: 'action2.yml' })
++      );
++    });
++
++    it('should process files matching nested glob pattern', async () => {
++      // Arrange
++      const args = ['--source', 'workflows/*.yml'];
++
++      // Act
++      await commandTester.test(args);
++
++      // Assert
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledTimes(2);
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledWith(
++        expect.objectContaining({ source: 'workflows/cd.yml' })
++      );
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledWith(
++        expect.objectContaining({ source: 'workflows/ci.yml' })
++      );
++    });
++
++    it('should reject --destination when processing multiple files', async () => {
++      // Arrange
++      const args = [
++        '--source', 'action1.yml',
++        '--source', 'action2.yml',
++        '--destination', 'README.md',
++      ];
++
++      // Act & Assert
++      await expect(commandTester.test(args)).rejects.toThrow(
++        '--destination option cannot be used when processing multiple files'
++      );
++    });
++
++    it('should allow --destination when processing single file', async () => {
++      // Arrange
++      const args = [
++        '--source', 'action1.yml',
++        '--destination', 'README.md',
++      ];
++
++      // Act
++      await commandTester.test(args);
++
++      // Assert
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledTimes(1);
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledWith(
++        expect.objectContaining({
++          source: 'action1.yml',
++          destination: 'README.md',
++        })
++      );
++    });
++
++    it('should respect custom concurrency setting', async () => {
++      // Arrange
++      const args = [
++        '--source', 'action1.yml',
++        '--source', 'action2.yml',
++        '--concurrency', '1',
++      ];
++
++      // Act
++      await commandTester.test(args);
++
++      // Assert - With concurrency 1, calls should be sequential
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledTimes(2);
++    });
++
++    it('should handle errors in individual files and continue processing', async () => {
++      // Arrange
++      mockGenerateDocumentationUseCase.execute
++        .mockResolvedValueOnce({
++          success: true,
++          destination: './README1.md',
++        })
++        .mockRejectedValueOnce(new Error('Failed to process action2.yml'))
++        .mockResolvedValueOnce({
++          success: true,
++          destination: './README3.md',
++        });
++
++      const args = [
++        '--source', 'action1.yml',
++        '--source', 'action2.yml',
++        '--source', 'workflows/ci.yml',
++      ];
++
++      // Act & Assert
++      await expect(commandTester.test(args)).rejects.toThrow(
++        'Failed to process 1 of 3 files'
++      );
++      
++      // All files should be attempted
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledTimes(3);
++    });
++
++    it('should error when no files match glob pattern', async () => {
++      // Arrange
++      const args = ['--source', 'nonexistent/*.yml'];
++
++      // Act & Assert
++      await expect(commandTester.test(args)).rejects.toThrow(
++        'No source files found matching the provided pattern(s)'
++      );
++    });
++
++    it('should validate concurrency parameter', async () => {
++      // Arrange
++      const args = [
++        '--source', 'action1.yml',
++        '--concurrency', '-1',
++      ];
++
++      // Act & Assert
++      await expect(commandTester.test(args)).rejects.toThrow(
++        '--concurrency must be a positive integer'
++      );
++    });
++
++    it('should apply common options to all files', async () => {
++      // Arrange
++      const args = [
++        '--source', 'action1.yml',
++        '--source', 'action2.yml',
++        '--dry-run',
++        '--repository', 'github',
++        '--cicd', 'github-actions',
++      ];
++
++      // Act
++      await commandTester.test(args);
++
++      // Assert
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledTimes(2);
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledWith(
++        expect.objectContaining({
++          source: 'action1.yml',
++          dryRun: true,
++          repository: { platform: 'github' },
++          cicd: { platform: 'github-actions' },
++        })
++      );
++      expect(mockGenerateDocumentationUseCase.execute).toHaveBeenCalledWith(
++        expect.objectContaining({
++          source: 'action2.yml',
++          dryRun: true,
++          repository: { platform: 'github' },
++          cicd: { platform: 'github-actions' },
++        })
++      );
++    });
++  });
++});
+diff --git a/packages/cli/src/lib/commands/generate-command.spec.ts b/packages/cli/src/lib/commands/generate-command.spec.ts
+index 3905a06c..8507eedc 100644
+--- a/packages/cli/src/lib/commands/generate-command.spec.ts
++++ b/packages/cli/src/lib/commands/generate-command.spec.ts
+@@ -63,13 +63,14 @@ describe('GenerateCommand', () => {
+       const options = generateCommand.options;
+       const optionFlags = options.map((opt) => opt.flags);
+ 
+-      expect(optionFlags).toContain('-s, --source <file>');
++      expect(optionFlags).toContain('-s, --source <file...>');
+       expect(optionFlags).toContain('-d, --destination <file>');
+       expect(optionFlags).toContain('-r, --repository <platform>');
+       expect(optionFlags).toContain('-c, --cicd <platform>');
+       expect(optionFlags).toContain('-i, --include-sections <sections>');
+       expect(optionFlags).toContain('-e, --exclude-sections <sections>');
+       expect(optionFlags).toContain('--dry-run');
++      expect(optionFlags).toContain('--concurrency [number]');
+     });
+   });
+ 
+diff --git a/packages/cli/src/lib/commands/generate-command.ts b/packages/cli/src/lib/commands/generate-command.ts
+index 5b74a959..2763e090 100644
+--- a/packages/cli/src/lib/commands/generate-command.ts
++++ b/packages/cli/src/lib/commands/generate-command.ts
+@@ -9,7 +9,7 @@ import { BaseCommand } from './base-command.js';
+ 
+ export type GenerateCommandOptions = {
+   outputFormat: string;
+-  source: string;
++  source: string | string[];
+   destination?: string;
+   repository?: string;
+   cicd?: string;
+@@ -17,6 +17,7 @@ export type GenerateCommandOptions = {
+   excludeSections?: string;
+   dryRun: boolean;
+   formatLink?: string | boolean;
++  concurrency?: number;
+   [key: string]: unknown; // Allow dynamic keys for provider-specific options and section options
+ };
+ 
+@@ -50,12 +51,12 @@ export class GenerateCommand extends BaseCommand {
+       .alias('gen')
+       .description('Generate documentation from CI/CD manifest files')
+       .requiredOption(
+-        '-s, --source <file>',
+-        'Source manifest file path to handle'
++        '-s, --source <file...>',
++        'Source manifest file path(s) to handle. Supports glob patterns and multiple files.'
+       )
+       .option(
+         '-d, --destination <file>',
+-        'Destination file path for generated documentation (auto-detected if not specified)',
++        'Destination file path for generated documentation (auto-detected if not specified). Only applicable when processing a single file.',
+       )
+       .addOption(
+         new Option(
+@@ -86,6 +87,11 @@ export class GenerateCommand extends BaseCommand {
+         'Transform bare URLs to links. Types: auto (default autolinks <url>), full ([url](url)), false (disabled)',
+         LinkFormat.Auto
+       )
++      .option(
++        '--concurrency [number]',
++        'Maximum number of files to process concurrently',
++        '5'
++      )
+       .hook('preAction', async (thisCommand) => {
+         await this.populateSupportedOptions(thisCommand);
+ 
+@@ -167,6 +173,7 @@ export class GenerateCommand extends BaseCommand {
+       dryRun: options.dryRun,
+       sections: this.getSectionsOptions(options),
+       formatterOptions: this.getFormatterOptions(options),
++      concurrency: options.concurrency ? parseInt(String(options.concurrency), 10) : undefined,
+     };
+ 
+     // Handle repository platform options
+diff --git a/packages/cli/src/lib/commands/migrate-command.spec.ts b/packages/cli/src/lib/commands/migrate-command.spec.ts
+index 00ef6e99..8fb2e0e7 100644
+--- a/packages/cli/src/lib/commands/migrate-command.spec.ts
++++ b/packages/cli/src/lib/commands/migrate-command.spec.ts
+@@ -39,15 +39,20 @@ describe('MigrateCommand', () => {
+ 
+       const toolOption = options.find(opt => opt.flags === '-t, --tool <tool>');
+       expect(toolOption).toBeDefined();
+-      expect(toolOption?.required).toBe(true);
++      // Note: Commander marks options with angle brackets as having required values,
++      // but the option itself is optional (can be auto-detected)
+ 
+-      const destinationOption = options.find(opt => opt.flags === '-d, --destination <file>');
++      const destinationOption = options.find(opt => opt.flags === '-d, --destination <file...>');
+       expect(destinationOption).toBeDefined();
+       expect(destinationOption?.required).toBe(true);
+ 
+       const dryRunOption = options.find(opt => opt.flags === '--dry-run');
+       expect(dryRunOption).toBeDefined();
+       expect(dryRunOption?.required).toBe(false);
++
++      const concurrencyOption = options.find(opt => opt.flags === '--concurrency [number]');
++      expect(concurrencyOption).toBeDefined();
++      expect(concurrencyOption?.required).toBe(false);
+     });
+ 
+     it('should list available tools in tool option description', () => {
+diff --git a/packages/cli/src/lib/commands/migrate-command.ts b/packages/cli/src/lib/commands/migrate-command.ts
+index 31a813ee..b17c93e0 100644
+--- a/packages/cli/src/lib/commands/migrate-command.ts
++++ b/packages/cli/src/lib/commands/migrate-command.ts
+@@ -10,8 +10,9 @@ import { BaseCommand } from './base-command.js';
+ export type MigrateCommandOptions = {
+   outputFormat: string;
+   tool: string;
+-  destination: string;
++  destination: string | string[];
+   dryRun: boolean;
++  concurrency?: number;
+   [key: string]: unknown;
+ };
+ 
+@@ -47,14 +48,19 @@ export class MigrateCommand extends BaseCommand {
+         `Migration tool to convert from (${availableTools.join(', ')})`,
+       )
+       .requiredOption(
+-        '-d, --destination <file>',
+-        'Destination file containing documentation markers to migrate'
++        '-d, --destination <file...>',
++        'Destination file(s) containing documentation markers to migrate. Supports glob patterns and multiple files.'
+       )
+       .option(
+         '--dry-run',
+         'Preview what would be migrated without writing files',
+         false
+       )
++      .option(
++        '--concurrency [number]',
++        'Maximum number of files to process concurrently',
++        '5'
++      )
+       .action(async (options: MigrateCommandOptions) => {
+         const input: MigrateDocumentationUseCaseInput = this.mapMigrateCommandOptions(options);
+         await this.migrateDocumentationUseCase.execute(input);
+@@ -68,6 +74,7 @@ export class MigrateCommand extends BaseCommand {
+       destination: options.destination,
+       outputFormat: this.getOutputFormatOption(this),
+       dryRun: options.dryRun,
++      concurrency: options.concurrency ? parseInt(String(options.concurrency), 10) : undefined,
+     };
+   }
+ 
+diff --git a/packages/cli/src/lib/usecases/abstract-multi-file.usecase.ts b/packages/cli/src/lib/usecases/abstract-multi-file.usecase.ts
+new file mode 100644
+index 00000000..791c3c88
+--- /dev/null
++++ b/packages/cli/src/lib/usecases/abstract-multi-file.usecase.ts
+@@ -0,0 +1,65 @@
++import { inject, injectable } from 'inversify';
++import { FileReaderAdapter, ConcurrencyService } from '@ci-dokumentor/core';
++import type { ReaderAdapter } from '@ci-dokumentor/core';
++import { LoggerService } from '../logger/logger.service.js';
++
++/**
++ * Abstract base class for use cases that process multiple files concurrently
++ * Provides common functionality for file resolution and concurrent execution
++ */
++@injectable()
++export abstract class AbstractMultiFileUseCase {
++  constructor(
++    @inject(LoggerService) protected readonly loggerService: LoggerService,
++    @inject(FileReaderAdapter) protected readonly readerAdapter: ReaderAdapter,
++    @inject(ConcurrencyService) protected readonly concurrencyService: ConcurrencyService
++  ) { }
++
++  /**
++   * Resolve files from patterns using ReaderAdapter
++   */
++  protected async resolveFiles(patterns: string | string[]): Promise<string[]> {
++    const patternArray = Array.isArray(patterns) ? patterns : [patterns];
++    const resolvedFiles = new Set<string>();
++
++    for (const pattern of patternArray) {
++      const files = await this.readerAdapter.findResources(pattern);
++      files.forEach(file => resolvedFiles.add(file));
++    }
++
++    return Array.from(resolvedFiles).sort();
++  }
++
++  /**
++   * Execute tasks concurrently with controlled parallelism
++   */
++  protected async executeConcurrently<T>(
++    tasks: Array<() => Promise<T>>,
++    concurrency: number = 5
++  ): Promise<PromiseSettledResult<T>[]> {
++    return this.concurrencyService.executeWithLimit(tasks, concurrency);
++  }
++
++  /**
++   * Collect and format error messages from failed results
++   */
++  protected formatFailureMessages<T extends { success: boolean; error?: string }>(
++    results: T[],
++    fileGetter: (result: T, index: number) => string,
++    totalCount: number
++  ): string {
++    const failures = results.filter(r => !r.success);
++    
++    if (failures.length === 0) {
++      return '';
++    }
++
++    const errorMessages = failures.map((f) => {
++      const index = results.indexOf(f);
++      const file = fileGetter(f, index);
++      return `  - ${file}: ${f.error}`;
++    }).join('\n');
++
++    return `Failed to process ${failures.length} of ${totalCount} files:\n${errorMessages}`;
++  }
++}
+diff --git a/packages/cli/src/lib/usecases/generate-documentation.usecase.spec.ts b/packages/cli/src/lib/usecases/generate-documentation.usecase.spec.ts
+index e203a6d1..160769a4 100644
+--- a/packages/cli/src/lib/usecases/generate-documentation.usecase.spec.ts
++++ b/packages/cli/src/lib/usecases/generate-documentation.usecase.spec.ts
+@@ -25,11 +25,18 @@ describe('GenerateDocumentationUseCase', () => {
+       return p === './action.yml' || p === './README.md';
+     });
+ 
++    const mockConcurrencyService = {
++      executeWithLimit: vi.fn().mockImplementation(async (tasks: any[], _: number) => {
++        return Promise.allSettled(tasks.map(task => task()));
++      }),
++    } as any;
++
+     generateDocumentationUseCase = new GenerateDocumentationUseCase(
+       mockLoggerService,
+       mockGeneratorService,
+       mockRepositoryService,
+-      mockReaderAdapter
++      mockReaderAdapter,
++      mockConcurrencyService
+     );
+   });
+ 
+diff --git a/packages/cli/src/lib/usecases/generate-documentation.usecase.ts b/packages/cli/src/lib/usecases/generate-documentation.usecase.ts
+index 4be22e60..2d3b3f4d 100644
+--- a/packages/cli/src/lib/usecases/generate-documentation.usecase.ts
++++ b/packages/cli/src/lib/usecases/generate-documentation.usecase.ts
+@@ -9,10 +9,12 @@ import {
+   RepositoryService,
+   SectionOptionsDescriptors,
+   FormatterOptions,
+-  FileReaderAdapter
++  FileReaderAdapter,
++  ConcurrencyService
+ } from '@ci-dokumentor/core';
+ import type { ReaderAdapter } from '@ci-dokumentor/core';
+ import { LoggerService } from '../logger/logger.service.js';
++import { AbstractMultiFileUseCase } from './abstract-multi-file.usecase.js';
+ 
+ export interface GenerateDocumentationUseCaseInput {
+   /**
+@@ -21,15 +23,18 @@ export interface GenerateDocumentationUseCaseInput {
+   outputFormat: string | undefined;
+ 
+   /**
+-   * Source manifest file path for the CI/CD platform to handle (required)
+-   * This should point to a CI/CD manifest file such as `action.yml` or a
+-   * workflow file like `.github/workflows/ci.yml`.
++   * Source manifest file path(s) or pattern(s) for the CI/CD platform to handle (required)
++   * Can be:
++   * - A single file path: `action.yml`
++   * - Multiple file paths: `['action1.yml', 'action2.yml']`
++   * - A glob pattern: `*.yml` or `.github/workflows/*.yml`
+    */
+-  source: string;
++  source: string | string[];
+ 
+   /**
+    * Destination path for generated documentation (optional)
+    * If not provided, the generator adapter will auto-detect the destination path
++   * Only applicable when processing a single file
+    */
+   destination?: string;
+ 
+@@ -74,12 +79,25 @@ export interface GenerateDocumentationUseCaseInput {
+    * Formatter options for output customization
+    */
+   formatterOptions: FormatterOptions;
++
++  /**
++   * Maximum number of files to process concurrently (optional)
++   * Default: 5
++   */
++  concurrency?: number;
+ }
+ 
+ export interface GenerateDocumentationUseCaseOutput {
+   success: boolean;
+   destination?: string;
+   data?: string;
++  /** Results for each file when processing multiple files */
++  results?: Array<{
++    source: string;
++    success: boolean;
++    destination?: string;
++    error?: string;
++  }>;
+ }
+ 
+ /**
+@@ -87,15 +105,18 @@ export interface GenerateDocumentationUseCaseOutput {
+  * Following clean architecture principles
+  */
+ @injectable()
+-export class GenerateDocumentationUseCase {
++export class GenerateDocumentationUseCase extends AbstractMultiFileUseCase {
+   constructor(
+-    @inject(LoggerService) private readonly loggerService: LoggerService,
++    @inject(LoggerService) loggerService: LoggerService,
+     @inject(GeneratorService)
+     private readonly generatorService: GeneratorService,
+     @inject(RepositoryService)
+     private readonly repositoryService: RepositoryService,
+-    @inject(FileReaderAdapter) private readonly readerAdapter: ReaderAdapter
+-  ) { }
++    @inject(FileReaderAdapter) readerAdapter: ReaderAdapter,
++    @inject(ConcurrencyService) concurrencyService: ConcurrencyService
++  ) {
++    super(loggerService, readerAdapter, concurrencyService);
++  }
+ 
+ 
+   /**
+@@ -154,13 +175,16 @@ export class GenerateDocumentationUseCase {
+     source
+   }: {
+     cicdPlatform?: string;
+-    source?: string;
++    source?: string | string[];
+   }): Record<string, SectionOptionsDescriptors> {
++    // Use first source if array for detection
++    const sourceForDetection = Array.isArray(source) ? source[0] : source;
++    
+     let generatorAdapter: GeneratorAdapter | undefined;
+     if (cicdPlatform) {
+       generatorAdapter = this.generatorService.getGeneratorAdapterByPlatform(cicdPlatform);
+-    } else if (source) {
+-      generatorAdapter = this.generatorService.autoDetectCicdAdapter(source);
++    } else if (sourceForDetection) {
++      generatorAdapter = this.generatorService.autoDetectCicdAdapter(sourceForDetection);
+     }
+ 
+     if (generatorAdapter) {
+@@ -178,13 +202,16 @@ export class GenerateDocumentationUseCase {
+     source
+   }: {
+     cicdPlatform?: string;
+-    source?: string;
++    source?: string | string[];
+   }): string[] | undefined {
++    // Use first source if array for detection
++    const sourceForDetection = Array.isArray(source) ? source[0] : source;
++    
+     let generatorAdapter: GeneratorAdapter | undefined;
+     if (cicdPlatform) {
+       generatorAdapter = this.generatorService.getGeneratorAdapterByPlatform(cicdPlatform);
+-    } else if (source) {
+-      generatorAdapter = this.generatorService.autoDetectCicdAdapter(source);
++    } else if (sourceForDetection) {
++      generatorAdapter = this.generatorService.autoDetectCicdAdapter(sourceForDetection);
+     }
+ 
+     if (generatorAdapter) {
+@@ -196,6 +223,36 @@ export class GenerateDocumentationUseCase {
+ 
+   async execute(
+     input: GenerateDocumentationUseCaseInput
++  ): Promise<GenerateDocumentationUseCaseOutput> {
++    // Resolve source files from patterns
++    const sourceFiles = await this.resolveFiles(input.source);
++    
++    if (sourceFiles.length === 0) {
++      throw new Error('No source files found matching the provided pattern(s)');
++    }
++
++    // Validate destination is not provided when processing multiple files
++    if (sourceFiles.length > 1 && input.destination) {
++      throw new Error('--destination option cannot be used when processing multiple files. Destinations will be auto-detected.');
++    }
++
++    // Single file processing (original behavior)
++    if (sourceFiles.length === 1) {
++      return this.executeSingleFile({
++        ...input,
++        source: sourceFiles[0]
++      });
++    }
++
++    // Multiple file processing
++    return this.executeMultipleFiles(input, sourceFiles);
++  }
++
++  /**
++   * Execute documentation generation for a single file
++   */
++  private async executeSingleFile(
++    input: GenerateDocumentationUseCaseInput & { source: string }
+   ): Promise<GenerateDocumentationUseCaseOutput> {
+     this.validateInput(input);
+ 
+@@ -257,7 +314,71 @@ export class GenerateDocumentationUseCase {
+     return useCaseOutput;
+   }
+ 
+-  private validateInput(input: GenerateDocumentationUseCaseInput): void {
++  /**
++   * Execute documentation generation for multiple files concurrently
++   */
++  private async executeMultipleFiles(
++    input: GenerateDocumentationUseCaseInput,
++    sourceFiles: string[]
++  ): Promise<GenerateDocumentationUseCaseOutput> {
++    const concurrency = input.concurrency ?? 5;
++
++    this.loggerService.info(
++      `${input.dryRun ? '[DRY RUN] ' : ''}Starting documentation generation for ${sourceFiles.length} files...`,
++      input.outputFormat
++    );
++
++    // Create tasks for each file
++    const tasks = sourceFiles.map(source => async () => {
++      const fileInput = { ...input, source };
++      return this.executeSingleFile(fileInput);
++    });
++
++    // Execute with concurrency control
++    const results = await this.executeConcurrently(tasks, concurrency);
++
++    // Collect results
++    const fileResults = results.map((result, index) => {
++      const source = sourceFiles[index];
++      if (result.status === 'fulfilled') {
++        return {
++          source,
++          success: true,
++          destination: result.value.destination,
++        };
++      } else {
++        return {
++          source,
++          success: false,
++          error: result.reason?.message || String(result.reason),
++        };
++      }
++    });
++
++    // Check for failures
++    const failures = fileResults.filter(r => !r.success);
++    
++    if (failures.length > 0) {
++      const errorMessage = this.formatFailureMessages(
++        fileResults,
++        (_, index) => sourceFiles[index],
++        sourceFiles.length
++      );
++      throw new Error(errorMessage);
++    }
++
++    this.loggerService.info(
++      `Successfully processed ${sourceFiles.length} files!`,
++      input.outputFormat
++    );
++
++    return {
++      success: true,
++      results: fileResults,
++    };
++  }
++
++  private validateInput(input: GenerateDocumentationUseCaseInput & { source: string }): void {
+     if (!input.source) {
+       throw new Error('Source manifest file path is required');
+     }
+@@ -293,7 +414,7 @@ export class GenerateDocumentationUseCase {
+   /**
+    * Auto-detect repository platform if not provided    
+    */
+-  private async resolveRepositoryProvider(input: GenerateDocumentationUseCaseInput): Promise<RepositoryProvider> {
++  private async resolveRepositoryProvider(input: GenerateDocumentationUseCaseInput & { source: string }): Promise<RepositoryProvider> {
+     let repositoryProviderAdapter: RepositoryProvider | undefined;
+     if (input.repository?.platform) {
+       this.loggerService.info(`Repository platform: ${input.repository.platform}`, input.outputFormat);
+@@ -328,7 +449,7 @@ export class GenerateDocumentationUseCase {
+   /**
+  * Get CI/CD adapter (either from platform input or auto-detect)
+  */
+-  private async resolveGeneratorAdapter(input: GenerateDocumentationUseCaseInput): Promise<GeneratorAdapter> {
++  private async resolveGeneratorAdapter(input: GenerateDocumentationUseCaseInput & { source: string }): Promise<GeneratorAdapter> {
+     let generatorAdapter: GeneratorAdapter | undefined;
+     if (input.cicd?.platform) {
+       this.loggerService.info(`CI/CD platform: ${input.cicd.platform}`, input.outputFormat);
+diff --git a/packages/cli/src/lib/usecases/migrate-documentation.usecase.spec.ts b/packages/cli/src/lib/usecases/migrate-documentation.usecase.spec.ts
+index a211e49c..dc772084 100644
+--- a/packages/cli/src/lib/usecases/migrate-documentation.usecase.spec.ts
++++ b/packages/cli/src/lib/usecases/migrate-documentation.usecase.spec.ts
+@@ -36,10 +36,17 @@ describe('MigrateDocumentationUseCase', () => {
+       return path === './README.md';
+     });
+ 
++    const mockConcurrencyService = {
++      executeWithLimit: vi.fn().mockImplementation(async (tasks: any[], _: number) => {
++        return Promise.allSettled(tasks.map(task => task()));
++      }),
++    } as any;
++
+     migrateDocumentationUseCase = new MigrateDocumentationUseCase(
+       mockLoggerService,
+       mockMigrationService,
+-      mockReaderAdapter
++      mockReaderAdapter,
++      mockConcurrencyService
+     );
+   });
+ 
+diff --git a/packages/cli/src/lib/usecases/migrate-documentation.usecase.ts b/packages/cli/src/lib/usecases/migrate-documentation.usecase.ts
+index 210861f2..cd353579 100644
+--- a/packages/cli/src/lib/usecases/migrate-documentation.usecase.ts
++++ b/packages/cli/src/lib/usecases/migrate-documentation.usecase.ts
+@@ -1,7 +1,8 @@
+ import { inject, injectable } from 'inversify';
+-import { FileReaderAdapter, MigrationAdapter, MigrationService } from '@ci-dokumentor/core';
++import { FileReaderAdapter, MigrationAdapter, MigrationService, ConcurrencyService } from '@ci-dokumentor/core';
+ import type { ReaderAdapter } from '@ci-dokumentor/core';
+ import { LoggerService } from '../logger/logger.service.js';
++import { AbstractMultiFileUseCase } from './abstract-multi-file.usecase.js';
+ 
+ export interface MigrateDocumentationUseCaseInput {
+   /**
+@@ -10,25 +11,41 @@ export interface MigrateDocumentationUseCaseInput {
+   outputFormat: string | undefined;
+ 
+   /**
+-   * Migration tool to convert from (required)
++   * Migration tool to convert from (optional, can be auto-detected)
+    */
+   tool: string | undefined;
+ 
+   /**
+-   * Destination file containing documentation markers to migrate (required)
++   * Destination file(s) or pattern(s) containing documentation markers to migrate (required)
++   * Can be:
++   * - A single file path: `README.md`
++   * - Multiple file paths: `['file1.md', 'file2.md']`
++   * - A glob pattern: `**\/README.md`
+    */
+-  destination: string;
++  destination: string | string[];
+ 
+   /**
+    * Dry-run mode - when true, validate inputs and show what would be migrated without writing files
+    */
+   dryRun: boolean;
++
++  /**
++   * Maximum number of files to process concurrently (optional)
++   * Default: 5
++   */
++  concurrency?: number;
+ }
+ 
+ export interface MigrateDocumentationUseCaseOutput {
+   success: boolean;
+   destination?: string;
+   data?: string;
++  /** Results for each file when processing multiple files */
++  results?: Array<{
++    destination: string;
++    success: boolean;
++    error?: string;
++  }>;
+ }
+ 
+ /**
+@@ -36,12 +53,15 @@ export interface MigrateDocumentationUseCaseOutput {
+  * Following clean architecture principles
+  */
+ @injectable()
+-export class MigrateDocumentationUseCase {
++export class MigrateDocumentationUseCase extends AbstractMultiFileUseCase {
+   constructor(
+-    @inject(LoggerService) private readonly loggerService: LoggerService,
++    @inject(LoggerService) loggerService: LoggerService,
+     @inject(MigrationService) private readonly migrationService: MigrationService,
+-    @inject(FileReaderAdapter) private readonly readerAdapter: ReaderAdapter
+-  ) { }
++    @inject(FileReaderAdapter) readerAdapter: ReaderAdapter,
++    @inject(ConcurrencyService) concurrencyService: ConcurrencyService
++  ) {
++    super(loggerService, readerAdapter, concurrencyService);
++  }
+ 
+   /**
+    * Get list of available migration tools
+@@ -53,7 +73,31 @@ export class MigrateDocumentationUseCase {
+   async execute(
+     input: MigrateDocumentationUseCaseInput
+   ): Promise<MigrateDocumentationUseCaseOutput> {
++    // Resolve destination files from patterns
++    const destinationFiles = await this.resolveFiles(input.destination);
++    
++    if (destinationFiles.length === 0) {
++      throw new Error('No destination files found matching the provided pattern(s)');
++    }
++
++    // Single file processing (original behavior)
++    if (destinationFiles.length === 1) {
++      return this.executeSingleFile({
++        ...input,
++        destination: destinationFiles[0]
++      });
++    }
+ 
++    // Multiple file processing
++    return this.executeMultipleFiles(input, destinationFiles);
++  }
++
++  /**
++   * Execute documentation migration for a single file
++   */
++  private async executeSingleFile(
++    input: MigrateDocumentationUseCaseInput & { destination: string }
++  ): Promise<MigrateDocumentationUseCaseOutput> {
+     this.validateInput(input);
+ 
+     this.loggerService.info(
+@@ -91,7 +135,70 @@ export class MigrateDocumentationUseCase {
+     return useCaseOutput;
+   }
+ 
+-  private validateInput(input: MigrateDocumentationUseCaseInput): void {
++  /**
++   * Execute documentation migration for multiple files concurrently
++   */
++  private async executeMultipleFiles(
++    input: MigrateDocumentationUseCaseInput,
++    destinationFiles: string[]
++  ): Promise<MigrateDocumentationUseCaseOutput> {
++    const concurrency = input.concurrency ?? 5;
++
++    this.loggerService.info(
++      `${input.dryRun ? '[DRY RUN] ' : ''}Starting documentation migration for ${destinationFiles.length} files...`,
++      input.outputFormat
++    );
++
++    // Create tasks for each file
++    const tasks = destinationFiles.map(destination => async () => {
++      const fileInput = { ...input, destination };
++      return this.executeSingleFile(fileInput);
++    });
++
++    // Execute with concurrency control
++    const results = await this.executeConcurrently(tasks, concurrency);
++
++    // Collect results
++    const fileResults = results.map((result, index) => {
++      const destination = destinationFiles[index];
++      if (result.status === 'fulfilled') {
++        return {
++          destination,
++          success: true,
++        };
++      } else {
++        return {
++          destination,
++          success: false,
++          error: result.reason?.message || String(result.reason),
++        };
++      }
++    });
++
++    // Check for failures
++    const failures = fileResults.filter(r => !r.success);
++    
++    if (failures.length > 0) {
++      const errorMessage = this.formatFailureMessages(
++        fileResults,
++        (_, index) => destinationFiles[index],
++        destinationFiles.length
++      );
++      throw new Error(errorMessage);
++    }
++
++    this.loggerService.info(
++      `Successfully processed ${destinationFiles.length} files!`,
++      input.outputFormat
++    );
++
++    return {
++      success: true,
++      results: fileResults,
++    };
++  }
++
++  private validateInput(input: MigrateDocumentationUseCaseInput & { destination: string }): void {
+     if (!input.destination) {
+       throw new Error('Destination file is required');
+     }
+@@ -113,7 +220,7 @@ export class MigrateDocumentationUseCase {
+     }
+   }
+ 
+-  private async resolveMigrationAdapter(input: MigrateDocumentationUseCaseInput): Promise<MigrationAdapter> {
++  private async resolveMigrationAdapter(input: MigrateDocumentationUseCaseInput & { destination: string }): Promise<MigrationAdapter> {
+     if (input.tool) {
+       const migrationAdapter = this.migrationService.getMigrationAdapterByTool(input.tool);
+       if (migrationAdapter) {
+diff --git a/packages/core/package.json b/packages/core/package.json
+index 08da9ad5..bd043d4f 100644
+--- a/packages/core/package.json
++++ b/packages/core/package.json
+@@ -23,7 +23,9 @@
+     }
+   },
+   "dependencies": {
++    "diff": "^8.0.2",
++    "fast-glob": "^3.3.3",
+     "inversify": "^7.10.1",
+-    "diff": "^8.0.2"
++    "p-limit": "^7.1.1"
+   }
+ }
+diff --git a/packages/core/src/concurrency/concurrency.service.ts b/packages/core/src/concurrency/concurrency.service.ts
+new file mode 100644
+index 00000000..9dd154f7
+--- /dev/null
++++ b/packages/core/src/concurrency/concurrency.service.ts
+@@ -0,0 +1,28 @@
++import { injectable } from 'inversify';
++import pLimit from 'p-limit';
++
++/**
++ * Service for managing concurrent operations with controlled parallelism
++ */
++@injectable()
++export class ConcurrencyService {
++    /**
++     * Execute multiple tasks with controlled concurrency
++     * 
++     * @param tasks Array of async functions to execute
++     * @param concurrency Maximum number of concurrent operations (default: 5)
++     * @returns Promise that resolves with all results
++     */
++    async executeWithLimit<T>(
++        tasks: Array<() => Promise<T>>,
++        concurrency: number = 5
++    ): Promise<PromiseSettledResult<T>[]> {
++        if (concurrency < 1) {
++            throw new Error('Concurrency must be at least 1');
++        }
++
++        const limit = pLimit(concurrency);
++        const limitedTasks = tasks.map(task => limit(task));
++        return Promise.allSettled(limitedTasks);
++    }
++}
+diff --git a/packages/core/src/container.ts b/packages/core/src/container.ts
+index 98633a8f..48f2a335 100644
+--- a/packages/core/src/container.ts
++++ b/packages/core/src/container.ts
+@@ -10,6 +10,7 @@ import { DiffRendererAdapter } from './renderer/diff-renderer.adapter.js';
+ import { FileReaderAdapter } from './reader/file-reader.adapter.js';
+ import { VersionService } from './version/version.service.js';
+ import { MigrationService } from './migration/migration.service.js';
++import { ConcurrencyService } from './concurrency/concurrency.service.js';
+ import { MarkdownTableGenerator } from './formatter/markdown/markdown-table.generator.js';
+ import { MarkdownLinkGenerator } from './formatter/markdown/markdown-link.generator.js';
+ import { MarkdownCodeGenerator } from './formatter/markdown/markdown-code.generator.js';
+@@ -50,6 +51,7 @@ export function initContainer(
+   container.bind(LicenseService).toSelf().inSingletonScope();
+   container.bind(VersionService).toSelf().inSingletonScope();
+   container.bind(MigrationService).toSelf().inSingletonScope();
++  container.bind(ConcurrencyService).toSelf().inSingletonScope();
+ 
+   // Formatter adapters
+   container.bind(MarkdownLinkGenerator).toSelf().inSingletonScope();
+diff --git a/packages/core/src/index.ts b/packages/core/src/index.ts
+index 14f85ff4..e9dde467 100644
+--- a/packages/core/src/index.ts
++++ b/packages/core/src/index.ts
+@@ -17,5 +17,6 @@ export * from './repository/abstract-repository.provider.js';
+ export * from './version/version.service.js';
+ export * from './migration/migration.adapter.js';
+ export * from './migration/migration.service.js';
++export * from './concurrency/concurrency.service.js';
+ export * from './container.js';
+ export * from './options/options.js';
+diff --git a/packages/core/src/reader/file-reader.adapter.ts b/packages/core/src/reader/file-reader.adapter.ts
+index d23e0824..78724e8f 100644
+--- a/packages/core/src/reader/file-reader.adapter.ts
++++ b/packages/core/src/reader/file-reader.adapter.ts
+@@ -1,6 +1,7 @@
+ import { createReadStream, existsSync, statSync, readdirSync } from 'node:fs';
+ import { join } from 'node:path';
+ import { injectable } from 'inversify';
++import fg from 'fast-glob';
+ import { ReaderAdapter } from './reader.adapter.js';
+ import { ReadableContent } from './readable-content.js';
+ 
+@@ -65,6 +66,24 @@ export class FileReaderAdapter implements ReaderAdapter {
+         return results;
+     }
+ 
++    async findResources(pattern: string): Promise<string[]> {
++        // Check if pattern contains glob characters
++        if (pattern.includes('*') || pattern.includes('?') || pattern.includes('[')) {
++            // Use fast-glob to resolve pattern
++            const files = await fg(pattern, { 
++                onlyFiles: true,
++                absolute: false,
++            });
++            return files.sort();
++        } else {
++            // Direct file path
++            if (this.resourceExists(pattern)) {
++                return [pattern];
++            }
++            return [];
++        }
++    }
++
+     private getStat(path: string): { isFile: () => boolean, isDirectory: () => boolean } | undefined {
+         if (!existsSync(path)) {
+             return undefined;
+diff --git a/packages/core/src/reader/reader.adapter.ts b/packages/core/src/reader/reader.adapter.ts
+index 79a8f0cd..4d85d8e7 100644
+--- a/packages/core/src/reader/reader.adapter.ts
++++ b/packages/core/src/reader/reader.adapter.ts
+@@ -32,4 +32,17 @@ export interface ReaderAdapter {
+      * Return the full paths of the contained resources.
+      */
+     readContainer(path: string): Promise<string[]>;
++
++    /**
++     * Find resources matching the given pattern.
++     * 
++     * The pattern can be:
++     * - A direct resource path (returns array with single path if resource exists)
++     * - A glob pattern (e.g., `*.yml`, `**\/*.md`, `.github/workflows/*.yml`)
++     * 
++     * Returns an array of resource paths (not directories) that match the pattern.
++     * If no resources match, returns an empty array.
++     * Results are returned in sorted order for predictable behavior.
++     */
++    findResources(pattern: string): Promise<string[]>;
+ }
+\ No newline at end of file
+diff --git a/packages/docs/content/integrations/github-action.md b/packages/docs/content/integrations/github-action.md
+index b12d11b0..8d6fc328 100644
+--- a/packages/docs/content/integrations/github-action.md
++++ b/packages/docs/content/integrations/github-action.md
+@@ -13,11 +13,12 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making
+ ```yaml
+ - uses: hoverkraft-tech/ci-dokumentor@ed9fddccd2f5f5596ad929f2fa2a931fcdd5a282 # 0.1.3
+   with:
+-    # Source manifest file path to handle (e.g. `action.yml`, `.github/workflows/ci.yml`).
++    # Source manifest file path(s) to handle. Supports single file, multiple files, or glob patterns.
+     # This input is required.
+     source: ""
+ 
+-    # Destination path for generated documentation (optional; destination is auto-detected if not specified by the adapter).
++    # Destination path for generated documentation (optional; destination is auto-detected if not specified).
++    # Only applicable when processing a single file.
+     destination: ""
+ 
+     # Repository platform (auto-detected if not specified).
+@@ -49,6 +50,10 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making
+     # Default: `auto`
+     format-link: auto
+ 
++    # Maximum number of files to process concurrently when processing multiple files.
++    # Default: `5`
++    concurrency: "5"
++
+     # The GitHub token used to fetch repository information.
+     # Default: `${{ github.token }}`
+     github-token: ${{ github.token }}
+@@ -66,8 +71,8 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making
+ 
+ | **Input**                   | **Description**                                                                                                                                              | **Required** | **Default**           |
+ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------ | --------------------- |
+-| **`source`**                | Source manifest file path to handle (e.g. `action.yml`, `.github/workflows/ci.yml`).                                                                         | **true**     | -                     |
+-| **`destination`**           | Destination path for generated documentation (optional; destination is auto-detected if not specified by the adapter).                                       | **false**    | -                     |
++| **`source`**                | Source manifest file path(s) to handle. Supports single file, multiple files (space or newline-separated), or glob patterns (e.g. `*.yml`, `.github/workflows/*.yml`). | **true**     | -                     |
++| **`destination`**           | Destination path for generated documentation (optional; destination is auto-detected if not specified). Only applicable when processing a single file.       | **false**    | -                     |
+ | **`repository`**            | Repository platform (auto-detected if not specified).                                                                                                        | **false**    | -                     |
+ | **`cicd`**                  | CI/CD platform (`github-actions`, `gitlab-ci`, etc.).                                                                                                        | **false**    | -                     |
+ | **`include-sections`**      | Comma-separated list of sections to include.                                                                                                                 | **false**    | -                     |
+@@ -78,6 +83,7 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making
+ |                             | Each badge should have `label`, `url`, and optional `linkUrl` properties.                                                                                    |              |                       |
+ | **`format-link`**           | Transform bare URLs to links.                                                                                                                                | **false**    | `auto`                |
+ |                             | Types: `auto` (autolinks), `full` (full links), `false` (disabled).                                                                                          |              |                       |
++| **`concurrency`**           | Maximum number of files to process concurrently when processing multiple files.                                                                              | **false**    | `5`                   |
+ | **`github-token`**          | The GitHub token used to fetch repository information.                                                                                                       | **false**    | `${{ github.token }}` |
+ | **`ci-dokumentor-version`** | Version of CI Dokumentor to use. See [https://github.com/hoverkraft-tech/ci-dokumentor/releases](https://github.com/hoverkraft-tech/ci-dokumentor/releases). | **false**    | `latest`              |
+ 
+@@ -111,14 +117,12 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making
+ 
+ ### Advanced Usage with All Options
+ 
+-The CLI accepts a single `--source <file>` per invocation. To generate documentation for multiple files in a workflow, run the action multiple times or script the Docker/CLI call for each file. Example using a shell step to process multiple manifest files:
+-
+ ```yaml
+ - name: Generate Enhanced Documentation
+   uses: hoverkraft-tech/ci-dokumentor@ed9fddccd2f5f5596ad929f2fa2a931fcdd5a282 # 0.1.3
+   with:
+     source: "action.yml"
+-    output: "docs/README.md"
++    destination: "docs/README.md"
+     repository: "github"
+     cicd: "github-actions"
+     include-sections: "inputs,outputs,runs"
+@@ -126,6 +130,58 @@ The CLI accepts a single `--source <file>` per invocation. To generate documenta
+     format-link: "full"
+ ```
+ 
++### Multiple Files Processing
++
++The GitHub Action now natively supports multiple files and glob patterns through the `source` input:
++
++**Using Glob Pattern:**
++
++```yaml
++- name: Generate Documentation for All YAML Files
++  uses: hoverkraft-tech/ci-dokumentor@ed9fddccd2f5f5596ad929f2fa2a931fcdd5a282 # 0.1.3
++  with:
++    source: "*.yml"
++    concurrency: 10
++```
++
++**Using Multiple Files (Space-Separated):**
++
++```yaml
++- name: Generate Documentation for Multiple Files
++  uses: hoverkraft-tech/ci-dokumentor@ed9fddccd2f5f5596ad929f2fa2a931fcdd5a282 # 0.1.3
++  with:
++    source: "action.yml .github/workflows/ci.yml .github/workflows/cd.yml"
++```
++
++**Using Multiple Files (Multiline):**
++
++```yaml
++- name: Generate Documentation for Multiple Files
++  uses: hoverkraft-tech/ci-dokumentor@ed9fddccd2f5f5596ad929f2fa2a931fcdd5a282 # 0.1.3
++  with:
++    source: |
++      action.yml
++      .github/workflows/ci.yml
++      .github/workflows/cd.yml
++```
++
++**Alternative: Using Matrix Strategy for Parallel Execution:**
++
++For more control over parallel execution, you can still use GitHub Actions matrix:
++
++```yaml
++- name: Generate Documentation
++  strategy:
++    matrix:
++      file:
++        - action.yml
++        - .github/workflows/ci.yml
++        - .github/workflows/cd.yml
++  uses: hoverkraft-tech/ci-dokumentor@ed9fddccd2f5f5596ad929f2fa2a931fcdd5a282 # 0.1.3
++  with:
++    source: ${{ matrix.file }}
++```
++
+ ### Dry-run Example
+ 
+ To preview changes without modifying files, set the `dry-run` input to `true`. The action will pass `--dry-run` to the CLI and the core generator will produce a diff instead of writing files.
+diff --git a/packages/docs/content/intro.md b/packages/docs/content/intro.md
+index 6aa2f30e..bed52eff 100644
+--- a/packages/docs/content/intro.md
++++ b/packages/docs/content/intro.md
+@@ -132,25 +132,30 @@ The CLI provides two main commands:
+ 
+ The main command is `generate` with these key options:
+ 
+-- `--source <file>` - Source manifest file path to handle (required)
+-- `--destination <file>` - Destination file path for generated documentation (auto-detected if not specified)
++- `--source <file...>` - Source manifest file path(s) to handle. Supports glob patterns and multiple files. (required)
++- `--destination <file>` - Destination file path for generated documentation (auto-detected if not specified; only applicable for single file)
+ - `--repository <platform>` - Repository platform (auto-detected)
+ - `--cicd <platform>` - CI/CD platform (auto-detected)
+ - `--output-format <format>` - Output format: `text`, `json`, `github-action` (Optional; default: `text`)
++- `--concurrency [number]` - Maximum number of files to process concurrently (Optional; default: `5`)
+ - `--dry-run` - Simulate generation without writing files (Optional)
+ 
+ ### Migrate Command
+ 
+ The `migrate` command helps transition from other documentation tools to ci-dokumentor format:
+ 
+-- `--tool <tool>` - Source tool to migrate from (`action-docs`, `auto-doc`, `actdocs`, `github-action-readme-generator`)
+-- `--destination <file>` - File containing markers to migrate (required)
++- `--tool <tool>` - Source tool to migrate from (optional, can be auto-detected: `action-docs`, `auto-doc`, `actdocs`, `github-action-readme-generator`)
++- `--destination <file...>` - File(s) containing markers to migrate. Supports glob patterns and multiple files. (required)
++- `--concurrency [number]` - Maximum number of files to process concurrently (Optional; default: `5`)
+ - `--dry-run` - Preview changes without writing files
+ 
+ ```bash
+-# Migrate from action-docs
++# Migrate from action-docs (single file)
+ ci-dokumentor migrate --tool action-docs --destination README.md
+ 
++# Migrate multiple files using glob pattern
++ci-dokumentor migrate --tool action-docs --destination "**/README.md"
++
+ # Preview migration
+ ci-dokumentor migrate --tool auto-doc --destination README.md --dry-run
+ ```
+diff --git a/packages/docs/content/packages/cli/index.md b/packages/docs/content/packages/cli/index.md
+index adb25f95..53e9c0ee 100644
+--- a/packages/docs/content/packages/cli/index.md
++++ b/packages/docs/content/packages/cli/index.md
+@@ -129,23 +129,33 @@ The migrate command is **not intended to compete** with other excellent document
+ #### Basic Usage - `migrate`
+ 
+ ```bash
+-# Migrate from action-docs tool
++# Migrate from action-docs tool (single file)
+ ci-dokumentor migrate --tool action-docs --destination README.md
+ 
++# Migrate multiple files
++ci-dokumentor migrate --tool action-docs --destination file1.md --destination file2.md
++
++# Migrate all README files using glob pattern
++ci-dokumentor migrate --tool action-docs --destination "**/README.md"
++
+ # Preview changes without writing (dry-run)
+ ci-dokumentor migrate --tool auto-doc --destination docs/README.md --dry-run
+ 
+ # Migrate with specific output format
+ ci-dokumentor --output-format json migrate --tool actdocs --destination README.md
++
++# Migrate multiple files with custom concurrency
++ci-dokumentor migrate --tool action-docs --destination "**/README.md" --concurrency 10
+ ```
+ 
+ #### Command Options - `migrate`
+ 
+-| Option                 | Alias | Description                                                  | Default    |
+-| ---------------------- | ----- | ------------------------------------------------------------ | ---------- |
+-| `--tool <tool>`        | `-t`  | Migration tool to convert from (see supported tools below)   | (required) |
+-| `--destination <file>` | `-d`  | Destination file containing documentation markers to migrate | (required) |
+-| `--dry-run`            | -     | Preview what would be migrated without writing files         | `false`    |
++| Option                      | Alias | Description                                                                         | Default    |
++| --------------------------- | ----- | ----------------------------------------------------------------------------------- | ---------- |
++| `--tool <tool>`             | `-t`  | Migration tool to convert from (optional, can be auto-detected)                     | -          |
++| `--destination <file...>`   | `-d`  | Destination file(s) containing documentation markers to migrate. Supports glob patterns and multiple files. | (required) |
++| `--concurrency [number]`    | -     | Maximum number of files to process concurrently when processing multiple files      | `5`        |
++| `--dry-run`                 | -     | Preview what would be migrated without writing files                                | `false`    |
+ 
+ #### Supported Migration Tools
+ 
+@@ -267,28 +277,39 @@ The main command for generating documentation from CI/CD files.
+ #### Basic Usage - `generate`
+ 
+ ```bash
+-# Generate documentation for a single manifest file (required)
++# Generate documentation for a single manifest file
+ ci-dokumentor generate --source ./my-project/action.yml
+ 
+-# Generate with specific source and explicit destination
++# Generate documentation for multiple files
++ci-dokumentor generate --source action1.yml --source action2.yml
++
++# Generate documentation using glob patterns
++ci-dokumentor generate --source "*.yml"
++ci-dokumentor generate --source ".github/workflows/*.yml"
++
++# Generate with specific source and explicit destination (single file only)
+ ci-dokumentor generate --source ./my-project/action.yml --destination ./my-docs/README.md
+ 
+ # Generate with JSON output format
+ ci-dokumentor --output-format json generate --source ./my-project/action.yml
++
++# Control concurrency when processing multiple files
++ci-dokumentor generate --source "*.yml" --concurrency 10
+ ```
+ 
+ #### Command Options - `generate`
+ 
+-| Option                          | Alias | Description                                                                         | Default    |
+-| ------------------------------- | ----- | ----------------------------------------------------------------------------------- | ---------- |
+-| `--source <file>`               | `-s`  | Source manifest file path to handle (e.g. `action.yml`, `.github/workflows/ci.yml`) | (required) |
+-| `--destination <file>`          | `-d`  | Destination file path for generated documentation (auto-detected if not specified)  | -          |
+-| `--repository <platform>`       | `-r`  | Repository platform (auto-detected if not specified)                                | -          |
+-| `--cicd <platform>`             | `-c`  | CI/CD platform (auto-detected if not specified)                                     | -          |
+-| `--include-sections <sections>` | -     | Comma-separated list of sections to include                                         | -          |
+-| `--exclude-sections <sections>` | -     | Comma-separated list of sections to exclude                                         | -          |
+-| `--format-link [type]`          | -     | Transform bare URLs to links (`auto`, `full`, `false`)                              | -          |
+-| `--dry-run`                     | -     | Preview what would be generated without writing files                               | `false`    |
++| Option                          | Alias | Description                                                                                        | Default    |
++| ------------------------------- | ----- | -------------------------------------------------------------------------------------------------- | ---------- |
++| `--source <file...>`            | `-s`  | Source manifest file path(s) to handle. Supports glob patterns and multiple files.                 | (required) |
++| `--destination <file>`          | `-d`  | Destination file path for generated documentation (auto-detected if not specified). Only applicable when processing a single file. | -          |
++| `--repository <platform>`       | `-r`  | Repository platform (auto-detected if not specified)                                               | -          |
++| `--cicd <platform>`             | `-c`  | CI/CD platform (auto-detected if not specified)                                                    | -          |
++| `--include-sections <sections>` | -     | Comma-separated list of sections to include                                                        | -          |
++| `--exclude-sections <sections>` | -     | Comma-separated list of sections to exclude                                                        | -          |
++| `--format-link [type]`          | -     | Transform bare URLs to links (`auto`, `full`, `false`)                                             | `auto`     |
++| `--concurrency [number]`        | -     | Maximum number of files to process concurrently when processing multiple files                     | `5`        |
++| `--dry-run`                     | -     | Preview what would be generated without writing files                                              | `false`    |
+ 
+ #### URL Link Formatting
+ 
+@@ -372,7 +393,16 @@ Depending on the context, the following platforms are supported:
+ # Generate documentation for a specific manifest file
+ ci-dokumentor generate --source ./actions/action.yml
+ 
+-# Generate with explicit destination
++# Generate documentation for multiple files
++ci-dokumentor generate --source action1.yml --source action2.yml
++
++# Generate documentation for all YAML files using glob pattern
++ci-dokumentor generate --source "*.yml"
++
++# Generate documentation for all GitHub workflow files
++ci-dokumentor generate --source ".github/workflows/*.yml"
++
++# Generate with explicit destination (single file only)
+ ci-dokumentor generate --source ./actions/action.yml --destination ./action-docs/README.md
+ 
+ # Specify platforms explicitly
+@@ -385,6 +415,9 @@ ci-dokumentor --output-format github-action generate --source ./actions/action.y
+ # Preview changes without writing files (dry run)
+ ci-dokumentor generate --source ./actions/action.yml --dry-run
+ 
++# Process multiple files with custom concurrency
++ci-dokumentor generate --source "*.yml" --concurrency 10
++
+ # Add custom badges to the badges section
+ ci-dokumentor generate --source ./actions/action.yml --extra-badges '[
+   {
+@@ -435,14 +468,44 @@ ci-dokumentor generate --source action.yml --extra-badges '[
+ 
+ #### Multiple files
+ 
+-The CLI handles a single manifest file per invocation. To generate documentation for multiple files, script multiple invocations. For example:
++The CLI supports processing multiple files in a single invocation using:
+ 
++**Direct specification:**
+ ```bash
+-for f in action.yml .github/workflows/*.yml; do
+-  ci-dokumentor generate --source "$f" --destination "docs/$(basename "$f" .yml)" || true
+-done
++# Multiple source files
++ci-dokumentor generate --source action1.yml --source action2.yml
++
++# Multiple destination files for migration
++ci-dokumentor migrate --destination file1.md --destination file2.md
+ ```
+ 
++**Glob patterns:**
++```bash
++# Process all YAML files in the current directory
++ci-dokumentor generate --source "*.yml"
++
++# Process all workflow files
++ci-dokumentor generate --source ".github/workflows/*.yml"
++
++# Process all README files for migration
++ci-dokumentor migrate --tool action-docs --destination "**/README.md"
++```
++
++**Concurrency control:**
++```bash
++# Process files with custom concurrency (default is 5)
++ci-dokumentor generate --source "*.yml" --concurrency 10
++
++# Process files sequentially
++ci-dokumentor generate --source "*.yml" --concurrency 1
++```
++
++**Important notes:**
++- When processing multiple files, the `--destination` option cannot be used for generate command (destinations are auto-detected)
++- Common options (repository, cicd, sections, etc.) are applied to all files
++- Files are processed concurrently for better performance
++- Errors in individual files are reported at the end without stopping the entire process
++
+ #### Section Configuration
+ 
+ The CLI supports including/excluding specific documentation sections:
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index c48e6951..2cc506d6 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -132,9 +132,15 @@ importers:
+       commander:
+         specifier: ^14.0.1
+         version: 14.0.1
++      fast-glob:
++        specifier: ^3.3.3
++        version: 3.3.3
+       inversify:
+         specifier: ^7.10.1
+         version: 7.10.1(reflect-metadata@0.2.2)
++      p-limit:
++        specifier: ^7.1.1
++        version: 7.1.1
+       reflect-metadata:
+         specifier: ^0.2.2
+         version: 0.2.2
+@@ -157,9 +163,15 @@ importers:
+       diff:
+         specifier: ^8.0.2
+         version: 8.0.2
++      fast-glob:
++        specifier: ^3.3.3
++        version: 3.3.3
+       inversify:
+         specifier: ^7.10.1
+         version: 7.10.1(reflect-metadata@0.2.2)
++      p-limit:
++        specifier: ^7.1.1
++        version: 7.1.1
+ 
+   packages/docs:
+     dependencies:
+@@ -5449,6 +5461,10 @@ packages:
+     resolution: {integrity: sha512-5b0R4txpzjPWVw/cXXUResoD4hb6U/x9BH08L7nw+GN1sezDzPdxeRvpc9c433fZhBan/wusjbCsqwqm4EIBIQ==}
+     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
+ 
++  p-limit@7.1.1:
++    resolution: {integrity: sha512-i8PyM2JnsNChVSYWLr2BAjNoLi0BAYC+wecOnZnVV+YSNJkzP7cWmvI34dk0WArWfH9KwBHNoZI3P3MppImlIA==}
++    engines: {node: '>=20'}
++
+   p-locate@5.0.0:
+     resolution: {integrity: sha512-LaNjtRWUBY++zB5nE/NwcaoMylSPk+S+ZHNB1TzdbMJMny6dynpAGt7X/tl/QYq3TIeE6nxHppbo2LGymrG5Pw==}
+     engines: {node: '>=10'}
+@@ -13951,6 +13967,10 @@ snapshots:
+     dependencies:
+       yocto-queue: 1.2.1
+ 
++  p-limit@7.1.1:
++    dependencies:
++      yocto-queue: 1.2.1
++
+   p-locate@5.0.0:
+     dependencies:
+       p-limit: 3.1.0

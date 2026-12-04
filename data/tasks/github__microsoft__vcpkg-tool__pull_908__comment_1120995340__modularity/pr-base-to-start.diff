@@ -1,0 +1,787 @@
+diff --git a/include/vcpkg/binarycaching.h b/include/vcpkg/binarycaching.h
+index a262a82495..713b4a483f 100644
+--- a/include/vcpkg/binarycaching.h
++++ b/include/vcpkg/binarycaching.h
+@@ -9,10 +9,14 @@
+ #include <vcpkg/base/files.h>
+ 
+ #include <vcpkg/packagespec.h>
++#include <vcpkg/sourceparagraph.h>
+ 
++#include <condition_variable>
+ #include <iterator>
++#include <queue>
+ #include <set>
+ #include <string>
++#include <thread>
+ #include <unordered_map>
+ #include <vector>
+ 
+@@ -42,6 +46,21 @@ namespace vcpkg
+         const IBinaryProvider* m_available_provider = nullptr; // meaningful iff m_status == available
+     };
+ 
++    struct BinaryPackageInformation
++    {
++        explicit BinaryPackageInformation(const InstallPlanAction& action);
++        std::string package_abi;
++        // The following fields are only needed for the nuget binary cache
++        PackageSpec spec;
++        SourceControlFile& source_control_file;
++        std::string& raw_version;
++        std::string compiler_id;
++        std::string compiler_version;
++        std::string triplet_abi;
++        InternalFeatureSet feature_list;
++        std::vector<PackageSpec> package_dependencies;
++    };
++
+     struct IBinaryProvider
+     {
+         virtual ~IBinaryProvider() = default;
+@@ -52,7 +71,9 @@ namespace vcpkg
+ 
+         /// Called upon a successful build of `action` to store those contents in the binary cache.
+         /// Prerequisite: action has a package_abi()
+-        virtual void push_success(const InstallPlanAction& action) const = 0;
++        virtual void push_success(const BinaryPackageInformation& info,
++                                  const Path& packages_dir,
++                                  MessageSink& msg_sink) = 0;
+ 
+         /// Gives the IBinaryProvider an opportunity to batch any downloading or server communication for
+         /// executing `actions`.
+@@ -77,7 +98,7 @@ namespace vcpkg
+         std::vector<std::string> headers_for_get;
+ 
+         LocalizedString valid() const;
+-        std::string instantiate_variables(const InstallPlanAction& action) const;
++        std::string instantiate_variables(const BinaryPackageInformation& info) const;
+     };
+ 
+     struct BinaryConfigParserState
+@@ -121,9 +142,13 @@ namespace vcpkg
+ 
+     struct BinaryCache
+     {
+-        BinaryCache() = default;
++        static BinaryCache* current_instance;
++        static void wait_for_async_complete();
++        BinaryCache(Filesystem& filesystem);
+         explicit BinaryCache(const VcpkgCmdArguments& args, const VcpkgPaths& paths);
+ 
++        ~BinaryCache();
++
+         void install_providers(std::vector<std::unique_ptr<IBinaryProvider>>&& providers);
+         void install_providers_for(const VcpkgCmdArguments& args, const VcpkgPaths& paths);
+ 
+@@ -131,7 +156,7 @@ namespace vcpkg
+         RestoreResult try_restore(const InstallPlanAction& action);
+ 
+         /// Called upon a successful build of `action` to store those contents in the binary cache.
+-        void push_success(const InstallPlanAction& action);
++        void push_success(const InstallPlanAction& action, Path package_dir);
+ 
+         /// Gives the IBinaryProvider an opportunity to batch any downloading or server communication for
+         /// executing `actions`.
+@@ -143,8 +168,22 @@ namespace vcpkg
+         std::vector<CacheAvailability> precheck(View<InstallPlanAction> actions);
+ 
+     private:
++        struct ActionToPush
++        {
++            BinaryPackageInformation info;
++            bool clean_after_push;
++            Path packages_dir;
++        };
++        void push_thread_main();
++
+         std::unordered_map<std::string, CacheStatus> m_status;
+         std::vector<std::unique_ptr<IBinaryProvider>> m_providers;
++        std::condition_variable actions_to_push_notifier;
++        std::mutex actions_to_push_mutex;
++        std::queue<ActionToPush> actions_to_push;
++        std::thread push_thread;
++        std::atomic_bool end_push_thread;
++        Filesystem& filesystem;
+     };
+ 
+     ExpectedL<DownloadManagerConfig> parse_download_configuration(const Optional<std::string>& arg);
+diff --git a/include/vcpkg/binarycaching.private.h b/include/vcpkg/binarycaching.private.h
+index 886539fa9e..a0369b31b8 100644
+--- a/include/vcpkg/binarycaching.private.h
++++ b/include/vcpkg/binarycaching.private.h
+@@ -5,6 +5,7 @@
+ 
+ #include <vcpkg/base/strings.h>
+ 
++#include <vcpkg/binarycaching.h>
+ #include <vcpkg/dependencies.h>
+ 
+ namespace vcpkg
+@@ -35,6 +36,10 @@ namespace vcpkg
+     {
+         return {Strings::concat(prefix, spec.dir()), format_version_for_nugetref(raw_version, abi_tag)};
+     }
++    inline NugetReference make_nugetref(const BinaryPackageInformation& info, const std::string& prefix)
++    {
++        return make_nugetref(info.spec, info.raw_version, info.package_abi, prefix);
++    }
+     inline NugetReference make_nugetref(const InstallPlanAction& action, const std::string& prefix)
+     {
+         return make_nugetref(action.spec,
+@@ -57,7 +62,7 @@ namespace vcpkg
+     }
+ 
+     std::string generate_nuspec(const Path& package_dir,
+-                                const InstallPlanAction& action,
++                                const BinaryPackageInformation& info,
+                                 const NugetReference& ref,
+                                 details::NuGetRepoInfo rinfo = details::get_nuget_repo_info_from_env());
+ }
+diff --git a/include/vcpkg/build.h b/include/vcpkg/build.h
+index b85bcfd463..9753257cba 100644
+--- a/include/vcpkg/build.h
++++ b/include/vcpkg/build.h
+@@ -205,7 +205,6 @@ namespace vcpkg
+     ExtendedBuildResult build_package(const VcpkgCmdArguments& args,
+                                       const VcpkgPaths& paths,
+                                       const InstallPlanAction& config,
+-                                      BinaryCache& binary_cache,
+                                       const IBuildLogsRecorder& build_logs_recorder,
+                                       const StatusParagraphs& status_db);
+ 
+diff --git a/include/vcpkg/fwd/binarycaching.h b/include/vcpkg/fwd/binarycaching.h
+index de46295d3f..66665ceaaf 100644
+--- a/include/vcpkg/fwd/binarycaching.h
++++ b/include/vcpkg/fwd/binarycaching.h
+@@ -25,4 +25,5 @@ namespace vcpkg
+     struct IBinaryProvider;
+     struct BinaryCache;
+     struct BinaryConfigParserState;
++    struct BinaryPackageInformation;
+ }
+diff --git a/src/vcpkg-test/binarycaching.cpp b/src/vcpkg-test/binarycaching.cpp
+index edd9577dcf..c84840124b 100644
+--- a/src/vcpkg-test/binarycaching.cpp
++++ b/src/vcpkg-test/binarycaching.cpp
+@@ -24,9 +24,12 @@ struct KnowNothingBinaryProvider : IBinaryProvider
+         return RestoreResult::unavailable;
+     }
+ 
+-    virtual void push_success(const InstallPlanAction& action) const override { CHECK(action.has_package_abi()); }
++    void push_success(const BinaryPackageInformation& info, const Path&, MessageSink&) override
++    {
++        CHECK_FALSE(info.package_abi.empty());
++    }
+ 
+-    virtual void prefetch(View<InstallPlanAction> actions, View<CacheStatus* const> cache_status) const override
++    void prefetch(View<InstallPlanAction> actions, View<CacheStatus* const> cache_status) const override
+     {
+         REQUIRE(actions.size() == cache_status.size());
+         for (size_t idx = 0; idx < cache_status.size(); ++idx)
+@@ -34,7 +37,7 @@ struct KnowNothingBinaryProvider : IBinaryProvider
+             CHECK(actions[idx].has_package_abi() == (cache_status[idx] != nullptr));
+         }
+     }
+-    virtual void precheck(View<InstallPlanAction> actions, View<CacheStatus* const> cache_status) const override
++    void precheck(View<InstallPlanAction> actions, View<CacheStatus* const> cache_status) const override
+     {
+         REQUIRE(actions.size() == cache_status.size());
+         for (const auto c : cache_status)
+@@ -277,7 +280,7 @@ Build-Depends: bzip
+     REQUIRE(ref.nupkg_filename() == "zlib2_x64-windows.1.5.0-vcpkgpackageabi.nupkg");
+ 
+     {
+-        auto nuspec = generate_nuspec(pkgPath, ipa, ref, {});
++        auto nuspec = generate_nuspec(pkgPath, BinaryPackageInformation{ipa}, ref, {});
+         std::string expected = R"(<package>
+   <metadata>
+     <id>zlib2_x64-windows</id>
+@@ -305,7 +308,7 @@ Features: a, b
+     }
+ 
+     {
+-        auto nuspec = generate_nuspec(pkgPath, ipa, ref, {"urlvalue"});
++        auto nuspec = generate_nuspec(pkgPath, BinaryPackageInformation{ipa}, ref, {"urlvalue"});
+         std::string expected = R"(<package>
+   <metadata>
+     <id>zlib2_x64-windows</id>
+@@ -333,7 +336,8 @@ Features: a, b
+         REQUIRE_EQUAL_TEXT(nuspec, expected);
+     }
+     {
+-        auto nuspec = generate_nuspec(pkgPath, ipa, ref, {"urlvalue", "branchvalue", "commitvalue"});
++        auto nuspec =
++            generate_nuspec(pkgPath, BinaryPackageInformation{ipa}, ref, {"urlvalue", "branchvalue", "commitvalue"});
+         std::string expected = R"(<package>
+   <metadata>
+     <id>zlib2_x64-windows</id>
+@@ -365,7 +369,7 @@ Features: a, b
+ TEST_CASE ("Provider nullptr checks", "[BinaryCache]")
+ {
+     // create a binary cache to test
+-    BinaryCache uut;
++    BinaryCache uut(get_real_filesystem());
+     std::vector<std::unique_ptr<IBinaryProvider>> providers;
+     providers.emplace_back(std::make_unique<KnowNothingBinaryProvider>());
+     uut.install_providers(std::move(providers));
+@@ -391,7 +395,7 @@ Version: 1.5
+     InstallPlanAction& ipa_without_abi = install_plan.back();
+ 
+     // test that the binary cache does the right thing. See also CHECKs etc. in KnowNothingBinaryProvider
+-    uut.push_success(ipa_without_abi); // should have no effects
++    uut.push_success(ipa_without_abi, {}); // should have no effects
+     CHECK(uut.try_restore(ipa_without_abi) == RestoreResult::unavailable);
+     uut.prefetch(install_plan); // should have no effects
+ }
+diff --git a/src/vcpkg.cpp b/src/vcpkg.cpp
+index 8f8bdd853c..e19c1ae240 100644
+--- a/src/vcpkg.cpp
++++ b/src/vcpkg.cpp
+@@ -10,6 +10,7 @@
+ #include <vcpkg/base/system.h>
+ #include <vcpkg/base/system.process.h>
+ 
++#include <vcpkg/binarycaching.h>
+ #include <vcpkg/bundlesettings.h>
+ #include <vcpkg/cgroup-parser.h>
+ #include <vcpkg/commands.contact.h>
+@@ -156,6 +157,7 @@ namespace vcpkg::Checks
+     // Implements link seam from basic_checks.h
+     void on_final_cleanup_and_exit()
+     {
++        BinaryCache::wait_for_async_complete();
+         const auto elapsed_us_inner = g_total_time.microseconds();
+         bool debugging = Debug::g_debugging;
+ 
+diff --git a/src/vcpkg/binarycaching.cpp b/src/vcpkg/binarycaching.cpp
+index 0186d64e8d..62837c1e66 100644
+--- a/src/vcpkg/binarycaching.cpp
++++ b/src/vcpkg/binarycaching.cpp
+@@ -298,45 +298,41 @@ namespace
+             return RestoreResult::unavailable;
+         }
+ 
+-        void push_success(const InstallPlanAction& action) const override
++        void push_success(const BinaryPackageInformation& info,
++                          const Path& packages_dir,
++                          MessageSink& msg_sink) override
+         {
+             if (m_write_dirs.empty() && m_put_url_templates.empty())
+             {
+                 return;
+             }
+ 
+-            const auto& abi_tag = action.package_abi().value_or_exit(VCPKG_LINE_INFO);
+-            auto& spec = action.spec;
++            const auto& abi_tag = info.package_abi;
++            auto& spec = info.spec;
+             auto& fs = paths.get_filesystem();
+             const auto archive_subpath = make_archive_subpath(abi_tag);
+             const auto tmp_archive_path = make_temp_archive_path(paths.buildtrees(), spec);
+-            auto compress_result = compress_directory_to_zip(
+-                fs, paths.get_tool_cache(), stdout_sink, paths.package_dir(spec), tmp_archive_path);
++            auto compress_result =
++                compress_directory_to_zip(fs, paths.get_tool_cache(), stdout_sink, packages_dir, tmp_archive_path);
+             if (!compress_result)
+             {
+-                msg::println(Color::warning,
+-                             msg::format_warning(msgCompressFolderFailed, msg::path = paths.package_dir(spec))
+-                                 .append_raw(' ')
+-                                 .append_raw(compress_result.error()));
++                msg_sink.println(Color::warning,
++                                 msg::format_warning(msgCompressFolderFailed, msg::path = packages_dir)
++                                     .append_raw(' ')
++                                     .append_raw(compress_result.error()));
+                 return;
+             }
+-            size_t http_remotes_pushed = 0;
+             for (auto&& put_url_template : m_put_url_templates)
+             {
+-                auto url = put_url_template.instantiate_variables(action);
++                auto url = put_url_template.instantiate_variables(info);
+                 auto maybe_success = put_file(fs, url, m_secrets, put_url_template.headers_for_put, tmp_archive_path);
+                 if (maybe_success)
+                 {
+-                    http_remotes_pushed++;
++                    m_http_remotes_pushed++;
+                     continue;
+                 }
+ 
+-                msg::println(Color::warning, maybe_success.error());
+-            }
+-
+-            if (!m_put_url_templates.empty())
+-            {
+-                msg::println(msgUploadedBinaries, msg::count = http_remotes_pushed, msg::vendor = "HTTP remotes");
++                msg_sink.println(Color::warning, maybe_success.error());
+             }
+ 
+             for (const auto& archives_root_dir : m_write_dirs)
+@@ -355,14 +351,10 @@ namespace
+ 
+                 if (ec)
+                 {
+-                    msg::println(Color::warning,
+-                                 msg::format(msgFailedToStoreBinaryCache, msg::path = archive_path)
+-                                     .append_raw('\n')
+-                                     .append_raw(ec.message()));
+-                }
+-                else
+-                {
+-                    msg::println(msgStoredBinaryCache, msg::path = archive_path);
++                    msg_sink.println(Color::warning,
++                                     msg::format(msgFailedToStoreBinaryCache, msg::path = archive_path)
++                                         .append_raw('\n')
++                                         .append_raw(ec.message()));
+                 }
+             }
+             // In the case of 1 write dir, the file will be moved instead of copied
+@@ -370,8 +362,20 @@ namespace
+             {
+                 fs.remove(tmp_archive_path, IgnoreErrors{});
+             }
++            if (!m_put_url_templates.empty())
++            {
++                msg_sink.println(msgUploadedBinaries, msg::count = m_http_remotes_pushed, msg::vendor = "HTTP remotes");
++            }
+         }
+ 
++        /*void print_upload_statistics(MessageSink& msg_sink) override
++        {
++            if (!m_put_url_templates.empty())
++            {
++                msg_sink.println(msgUploadedBinaries, msg::count = m_http_remotes_pushed, msg::vendor = "HTTP remotes");
++            }
++        };*/
++
+         void precheck(View<InstallPlanAction> actions, View<CacheStatus*> cache_status) const override
+         {
+             auto& fs = paths.get_filesystem();
+@@ -412,6 +416,7 @@ namespace
+         std::vector<Path> m_write_dirs;
+         std::vector<UrlTemplate> m_put_url_templates;
+         std::vector<std::string> m_secrets;
++        size_t m_http_remotes_pushed = 0;
+     };
+     struct HttpGetBinaryProvider : IBinaryProvider
+     {
+@@ -424,7 +429,7 @@ namespace
+ 
+         RestoreResult try_restore(const InstallPlanAction&) const override { return RestoreResult::unavailable; }
+ 
+-        void push_success(const InstallPlanAction&) const override { }
++        void push_success(const BinaryPackageInformation&, const Path&, MessageSink&) override { }
+ 
+         void prefetch(View<InstallPlanAction> actions, View<CacheStatus*> cache_status) const override
+         {
+@@ -447,7 +452,7 @@ namespace
+ 
+                     auto&& action = actions[idx];
+                     clean_prepare_dir(fs, paths.package_dir(action.spec));
+-                    auto uri = url_template.instantiate_variables(action);
++                    auto uri = url_template.instantiate_variables(BinaryPackageInformation{action});
+                     url_paths.emplace_back(std::move(uri), make_temp_archive_path(paths.buildtrees(), action.spec));
+                     url_indices.push_back(idx);
+                 }
+@@ -511,7 +516,7 @@ namespace
+                         continue;
+                     }
+ 
+-                    urls.push_back(url_template.instantiate_variables(actions[idx]));
++                    urls.push_back(url_template.instantiate_variables(BinaryPackageInformation{actions[idx]}));
+                     url_indices.push_back(idx);
+                 }
+ 
+@@ -801,20 +806,21 @@ namespace
+ 
+         RestoreResult try_restore(const InstallPlanAction&) const override { return RestoreResult::unavailable; }
+ 
+-        void push_success(const InstallPlanAction& action) const override
++        void push_success(const BinaryPackageInformation& info,
++                          const Path& packages_dir,
++                          MessageSink& msg_sink) override
+         {
+             if (m_write_sources.empty() && m_write_configs.empty())
+             {
+                 return;
+             }
+ 
+-            auto& spec = action.spec;
++            auto& spec = info.spec;
+ 
+-            NugetReference nuget_ref = make_nugetref(action, get_nuget_prefix());
++            NugetReference nuget_ref = make_nugetref(info, get_nuget_prefix());
+             auto nuspec_path = paths.buildtrees() / spec.name() / (spec.triplet().to_string() + ".nuspec");
+             auto& fs = paths.get_filesystem();
+-            fs.write_contents(
+-                nuspec_path, generate_nuspec(paths.package_dir(spec), action, nuget_ref), VCPKG_LINE_INFO);
++            fs.write_contents(nuspec_path, generate_nuspec(packages_dir, info, nuget_ref), VCPKG_LINE_INFO);
+ 
+             const auto& nuget_exe = paths.get_tool_exe("nuget", stdout_sink);
+             Command cmdline;
+@@ -836,7 +842,7 @@ namespace
+ 
+             if (!run_nuget_commandline(cmdline))
+             {
+-                msg::println(Color::error, msgPackingVendorFailed, msg::vendor = "NuGet");
++                msg_sink.println(Color::error, msgPackingVendorFailed, msg::vendor = "NuGet");
+                 return;
+             }
+ 
+@@ -860,11 +866,12 @@ namespace
+                 {
+                     cmd.string_arg("-NonInteractive");
+                 }
+-                msg::println(
++                msg_sink.println(
+                     msgUploadingBinariesToVendor, msg::spec = spec, msg::vendor = "NuGet", msg::path = write_src);
+                 if (!run_nuget_commandline(cmd))
+                 {
+-                    msg::println(Color::error, msgPushingVendorFailed, msg::vendor = "NuGet", msg::path = write_src);
++                    msg_sink.println(
++                        Color::error, msgPushingVendorFailed, msg::vendor = "NuGet", msg::path = write_src);
+                 }
+             }
+             for (auto&& write_cfg : m_write_configs)
+@@ -885,14 +892,15 @@ namespace
+                 {
+                     cmd.string_arg("-NonInteractive");
+                 }
+-                msg::println(Color::error,
+-                             msgUploadingBinariesUsingVendor,
+-                             msg::spec = spec,
+-                             msg::vendor = "NuGet config",
+-                             msg::path = write_cfg);
++                msg_sink.println(Color::error,
++                                 msgUploadingBinariesUsingVendor,
++                                 msg::spec = spec,
++                                 msg::vendor = "NuGet config",
++                                 msg::path = write_cfg);
+                 if (!run_nuget_commandline(cmd))
+                 {
+-                    msg::println(Color::error, msgPushingVendorFailed, msg::vendor = "NuGet", msg::path = write_cfg);
++                    msg_sink.println(
++                        Color::error, msgPushingVendorFailed, msg::vendor = "NuGet", msg::path = write_cfg);
+                 }
+             }
+ 
+@@ -1000,21 +1008,23 @@ namespace
+ 
+         RestoreResult try_restore(const InstallPlanAction&) const override { return RestoreResult::unavailable; }
+ 
+-        void push_success(const InstallPlanAction& action) const override
++        void push_success(const BinaryPackageInformation& info,
++                          const Path& packages_dir,
++                          MessageSink& msg_sink) override
+         {
+             if (m_write_prefixes.empty()) return;
+             const ElapsedTimer timer;
+-            const auto& abi = action.package_abi().value_or_exit(VCPKG_LINE_INFO);
+-            auto& spec = action.spec;
++            const auto& abi = info.package_abi;
++            auto& spec = info.spec;
+             const auto tmp_archive_path = make_temp_archive_path(paths.buildtrees(), spec);
+             auto compression_result = compress_directory_to_zip(
+-                paths.get_filesystem(), paths.get_tool_cache(), stdout_sink, paths.package_dir(spec), tmp_archive_path);
++                paths.get_filesystem(), paths.get_tool_cache(), stdout_sink, packages_dir, tmp_archive_path);
+             if (!compression_result)
+             {
+-                vcpkg::msg::println(Color::warning,
+-                                    msg::format_warning(msgCompressFolderFailed, msg::path = paths.package_dir(spec))
+-                                        .append_raw(' ')
+-                                        .append_raw(compression_result.error()));
++                msg_sink.println(Color::warning,
++                                 msg::format_warning(msgCompressFolderFailed, msg::path = packages_dir)
++                                     .append_raw(' ')
++                                     .append_raw(compression_result.error()));
+                 return;
+             }
+ 
+@@ -1027,10 +1037,10 @@ namespace
+                 }
+             }
+ 
+-            msg::println(msgUploadedPackagesToVendor,
+-                         msg::count = upload_count,
+-                         msg::elapsed = timer.elapsed(),
+-                         msg::vendor = vendor());
++            msg_sink.println(msgUploadedPackagesToVendor,
++                             msg::count = upload_count,
++                             msg::elapsed = timer.elapsed(),
++                             msg::vendor = vendor());
+         }
+ 
+         void precheck(View<InstallPlanAction> actions, View<CacheStatus*> cache_status) const override
+@@ -1266,26 +1276,25 @@ namespace vcpkg
+         return {};
+     }
+ 
+-    std::string UrlTemplate::instantiate_variables(const InstallPlanAction& action) const
++    std::string UrlTemplate::instantiate_variables(const BinaryPackageInformation& info) const
+     {
+         return api_stable_format(url_template,
+                                  [&](std::string& out, StringView key) {
+                                      if (key == "version")
+                                      {
+-                                         out += action.source_control_file_and_location.value_or_exit(VCPKG_LINE_INFO)
+-                                                    .source_control_file->core_paragraph->raw_version;
++                                         out += info.raw_version;
+                                      }
+                                      else if (key == "name")
+                                      {
+-                                         out += action.spec.name();
++                                         out += info.spec.name();
+                                      }
+                                      else if (key == "triplet")
+                                      {
+-                                         out += action.spec.triplet().canonical_name();
++                                         out += info.spec.triplet().canonical_name();
+                                      }
+                                      else if (key == "sha")
+                                      {
+-                                         out += action.abi_info.value_or_exit(VCPKG_LINE_INFO).package_abi;
++                                         out += info.package_abi;
+                                      }
+                                      else
+                                      {
+@@ -1297,11 +1306,36 @@ namespace vcpkg
+             .value_or_exit(VCPKG_LINE_INFO);
+     }
+ 
++    BinaryCache* BinaryCache::current_instance;
++
++    void BinaryCache::wait_for_async_complete()
++    {
++        if (current_instance)
++        {
++            msg::write_unlocalized_text_to_stdout(Color::none, "Wait for end\n");
++            current_instance->end_push_thread = true;
++            current_instance->actions_to_push_notifier.notify_all();
++            current_instance->push_thread.join();
++            msg::write_unlocalized_text_to_stdout(Color::none, "Wait for end done \n");
++            current_instance = nullptr;
++        }
++    }
++
++    BinaryCache::BinaryCache(Filesystem& filesystem)
++        : push_thread([this]() { push_thread_main(); }), end_push_thread{false}, filesystem(filesystem)
++    {
++        Checks::check_exit(VCPKG_LINE_INFO, current_instance == nullptr);
++        current_instance = this;
++    }
++
+     BinaryCache::BinaryCache(const VcpkgCmdArguments& args, const VcpkgPaths& paths)
++        : BinaryCache(paths.get_filesystem())
+     {
+         install_providers_for(args, paths);
+     }
+ 
++    BinaryCache::~BinaryCache() { BinaryCache::wait_for_async_complete(); }
++
+     void BinaryCache::install_providers(std::vector<std::unique_ptr<IBinaryProvider>>&& providers)
+     {
+         Checks::check_exit(
+@@ -1380,17 +1414,24 @@ namespace vcpkg
+         return RestoreResult::unavailable;
+     }
+ 
+-    void BinaryCache::push_success(const InstallPlanAction& action)
++    void BinaryCache::push_success(const InstallPlanAction& action, Path package_dir)
+     {
+         const auto abi = action.package_abi().get();
+         if (abi)
+         {
+-            for (auto&& provider : m_providers)
++            const auto clean_packages = action.build_options.clean_packages == CleanPackages::YES;
++            if (clean_packages)
+             {
+-                provider->push_success(action);
++                static int counter = 0;
++                Path new_packaged_dir = package_dir + "_push_" + std::to_string(++counter);
++                filesystem.remove_all(new_packaged_dir, VCPKG_LINE_INFO);
++                filesystem.rename(package_dir, new_packaged_dir, VCPKG_LINE_INFO);
++                package_dir = new_packaged_dir;
+             }
+ 
+-            m_status[*abi].mark_restored();
++            std::unique_lock<std::mutex> lock(actions_to_push_mutex);
++            actions_to_push.push(ActionToPush{BinaryPackageInformation{action}, clean_packages, package_dir});
++            actions_to_push_notifier.notify_all();
+         }
+     }
+ 
+@@ -1449,6 +1490,34 @@ namespace vcpkg
+         return results;
+     }
+ 
++    void BinaryCache::push_thread_main()
++    {
++        while (true)
++        {
++            std::unique_lock<std::mutex> lock(actions_to_push_mutex);
++            actions_to_push_notifier.wait(lock, [this]() { return !actions_to_push.empty() || end_push_thread; });
++            if (actions_to_push.empty())
++            {
++                if (end_push_thread) break;
++                continue;
++            }
++
++            auto entry = std::move(actions_to_push.front());
++            actions_to_push.pop();
++            lock.unlock(); // we don't touch actions_to_push anymore
++
++            for (auto&& provider : m_providers)
++            {
++                provider->push_success(entry.info, entry.packages_dir, stdout_sink);
++            }
++            if (entry.clean_after_push)
++            {
++                filesystem.remove_all(entry.packages_dir, VCPKG_LINE_INFO);
++            }
++            actions_to_push_notifier.notify_all();
++        }
++    }
++
+     bool CacheStatus::should_attempt_precheck(const IBinaryProvider* sender) const noexcept
+     {
+         switch (m_status)
+@@ -1559,6 +1628,21 @@ namespace vcpkg
+         configs_to_write.clear();
+         secrets.clear();
+     }
++
++    BinaryPackageInformation::BinaryPackageInformation(const InstallPlanAction& action)
++        : package_abi(action.package_abi().value_or_exit(VCPKG_LINE_INFO))
++        , spec(action.spec)
++        , source_control_file(
++              *action.source_control_file_and_location.value_or_exit(VCPKG_LINE_INFO).source_control_file)
++        , raw_version(source_control_file.core_paragraph->raw_version)
++        , compiler_id(action.abi_info.value_or_exit(VCPKG_LINE_INFO).compiler_info.value_or_exit(VCPKG_LINE_INFO).id)
++        , compiler_version(
++              action.abi_info.value_or_exit(VCPKG_LINE_INFO).compiler_info.value_or_exit(VCPKG_LINE_INFO).version)
++        , triplet_abi(action.abi_info.value_or_exit(VCPKG_LINE_INFO).triplet_abi.value_or_exit(VCPKG_LINE_INFO))
++        , feature_list(action.feature_list)
++        , package_dependencies(action.package_dependencies)
++    {
++    }
+ }
+ 
+ namespace
+@@ -2353,15 +2437,13 @@ details::NuGetRepoInfo details::get_nuget_repo_info_from_env()
+ }
+ 
+ std::string vcpkg::generate_nuspec(const Path& package_dir,
+-                                   const InstallPlanAction& action,
++                                   const BinaryPackageInformation& info,
+                                    const vcpkg::NugetReference& ref,
+                                    details::NuGetRepoInfo rinfo)
+ {
+-    auto& spec = action.spec;
+-    auto& scf = *action.source_control_file_and_location.value_or_exit(VCPKG_LINE_INFO).source_control_file;
++    auto& spec = info.spec;
++    auto& scf = info.source_control_file;
+     auto& version = scf.core_paragraph->raw_version;
+-    const auto& abi_info = action.abi_info.value_or_exit(VCPKG_LINE_INFO);
+-    const auto& compiler_info = abi_info.compiler_info.value_or_exit(VCPKG_LINE_INFO);
+     std::string description =
+         Strings::concat("NOT FOR DIRECT USE. Automatically generated cache package.\n\n",
+                         Strings::join("\n    ", scf.core_paragraph->description),
+@@ -2370,16 +2452,16 @@ std::string vcpkg::generate_nuspec(const Path& package_dir,
+                         "\nTriplet: ",
+                         spec.triplet().to_string(),
+                         "\nCXX Compiler id: ",
+-                        compiler_info.id,
++                        info.compiler_id,
+                         "\nCXX Compiler version: ",
+-                        compiler_info.version,
++                        info.compiler_version,
+                         "\nTriplet/Compiler hash: ",
+-                        abi_info.triplet_abi.value_or_exit(VCPKG_LINE_INFO),
++                        info.triplet_abi,
+                         "\nFeatures:",
+-                        Strings::join(",", action.feature_list, [](const std::string& s) { return " " + s; }),
++                        Strings::join(",", info.feature_list, [](const std::string& s) { return " " + s; }),
+                         "\nDependencies:\n");
+ 
+-    for (auto&& dep : action.package_dependencies)
++    for (auto&& dep : info.package_dependencies)
+     {
+         Strings::append(description, "    ", dep.name(), '\n');
+     }
+diff --git a/src/vcpkg/build.cpp b/src/vcpkg/build.cpp
+index 66b2eb7949..075aa422f0 100644
+--- a/src/vcpkg/build.cpp
++++ b/src/vcpkg/build.cpp
+@@ -144,7 +144,7 @@ namespace vcpkg::Build
+         action->build_options.clean_packages = CleanPackages::NO;
+ 
+         const ElapsedTimer build_timer;
+-        const auto result = build_package(args, paths, *action, binary_cache, build_logs_recorder, status_db);
++        const auto result = build_package(args, paths, *action, build_logs_recorder, status_db);
+         msg::print(msgElapsedForPackage, msg::spec = spec, msg::elapsed = build_timer);
+         if (result.code == BuildResult::CASCADED_DUE_TO_MISSING_DEPENDENCIES)
+         {
+@@ -174,6 +174,7 @@ namespace vcpkg::Build
+             msg::print(create_user_troubleshooting_message(*action, paths));
+             return 1;
+         }
++        binary_cache.push_success(*action, paths.package_dir(action->spec));
+ 
+         return 0;
+     }
+@@ -1278,7 +1279,6 @@ namespace vcpkg
+     ExtendedBuildResult build_package(const VcpkgCmdArguments& args,
+                                       const VcpkgPaths& paths,
+                                       const InstallPlanAction& action,
+-                                      BinaryCache& binary_cache,
+                                       const IBuildLogsRecorder& build_logs_recorder,
+                                       const StatusParagraphs& status_db)
+     {
+@@ -1334,11 +1334,6 @@ namespace vcpkg
+         filesystem.create_directories(abi_package_dir, VCPKG_LINE_INFO);
+         filesystem.copy_file(abi_file, abi_file_in_package, CopyOptions::none, VCPKG_LINE_INFO);
+ 
+-        if (result.code == BuildResult::SUCCEEDED)
+-        {
+-            binary_cache.push_success(action);
+-        }
+-
+         return result;
+     }
+ 
+diff --git a/src/vcpkg/install.cpp b/src/vcpkg/install.cpp
+index 62f70afd32..5761678695 100644
+--- a/src/vcpkg/install.cpp
++++ b/src/vcpkg/install.cpp
+@@ -339,7 +339,7 @@ namespace vcpkg
+                 else
+                     msg::println(msgBuildingPackage, msg::spec = action.displayname());
+ 
+-                auto result = build_package(args, paths, action, binary_cache, build_logs_recorder, status_db);
++                auto result = build_package(args, paths, action, build_logs_recorder, status_db);
+ 
+                 if (BuildResult::DOWNLOADED == result.code)
+                 {
+@@ -377,10 +377,9 @@ namespace vcpkg
+                 case InstallResult::FILE_CONFLICTS: code = BuildResult::FILE_CONFLICTS; break;
+                 default: Checks::unreachable(VCPKG_LINE_INFO);
+             }
+-
+-            if (action.build_options.clean_packages == CleanPackages::YES)
++            if (restore != RestoreResult::restored)
+             {
+-                fs.remove_all(paths.package_dir(action.spec), VCPKG_LINE_INFO);
++                binary_cache.push_success(action, paths.package_dir(action.spec));
+             }
+ 
+             if (action.build_options.clean_downloads == CleanDownloads::YES)
+@@ -1018,7 +1017,7 @@ namespace vcpkg
+             }
+         }
+ 
+-        BinaryCache binary_cache;
++        BinaryCache binary_cache(paths.get_filesystem());
+         if (!only_downloads)
+         {
+             binary_cache.install_providers_for(args, paths);

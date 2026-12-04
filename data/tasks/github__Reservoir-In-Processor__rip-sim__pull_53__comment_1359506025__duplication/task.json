@@ -1,0 +1,14 @@
+{
+  "id": "github__Reservoir-In-Processor__rip-sim__pull_53__comment_1359506025__duplication",
+  "repo": "Reservoir-In-Processor/rip-sim",
+  "start_sha": "0a90b9e4816e94bc8175e65b36a7da2a75ab1806",
+  "locality": {
+    "diff_hunk": "@@ -350,46 +351,144 @@ std::optional<Exception> RIPSimulator::exec(PipelineStates &) {\n \n     // B-type\n   } else if (Mnemo == \"beq\") {\n-    if (PS.getDERs1Val() == PS.getDERs2Val()) {\n-      Address nextPC = PS.getPCs(EX) + PS.getDEImmVal();\n+    bool Cond = PS.getDERs1Val() == PS.getDERs2Val();\n+    signed Offset;\n+\n+    if (Cond) {\n+      Offset = PS.getDEImmVal();\n+    } else {\n+      Offset = 4;\n+    }\n+    Address nextPC = PS.getPCs(EX) + Offset;\n+\n+    if (!(PS.getPCs(STAGES::DE) == nextPC)) { // if Branch failed",
+    "line": 364,
+    "path": "lib/RIPSimulator/RIPSimulator.cpp",
+    "start_line": 354
+  },
+  "category": "duplication",
+  "task_instruction": "I think these are too long to repeat for each branch. And I guess it's actually already hard to manage, each prediction code doesn't seem to have consistency.\nWhy don't you do like this (also it's important see `IF`, not `DE`)\n```c++\n    if (BTypeKinds.count(Mnemo)) {\n    bool Cond;\n    if (Mnemo == \"beq\") Cond = PS.getDERs1Val() == PS.getDERs2Val();\n    else if (Mnemo == \"bne\")...\n    \n    signed Offset;\n\n    if (Cond) {\n      Offset = PS.getDEImmVal();\n    } else {\n      Offset = 4;\n    }\n    Address nextPC = PS.getPCs(EX) + Offset;\n\n    if (!(PS.getPCs(STAGES::IF) == nextPC)) { // if Branch failed\n    }\n```",
+  "inferred_language": "C++"
+}

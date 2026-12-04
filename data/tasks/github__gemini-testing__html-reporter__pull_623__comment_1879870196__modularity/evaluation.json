@@ -1,0 +1,26 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**/*.js",
+    "**/*.jsx",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.mjs",
+    "**/*.cjs",
+    "*.js",
+    "*.jsx",
+    "*.ts",
+    "*.tsx",
+    "*.mjs",
+    "*.cjs"
+  ],
+  "test_files": [
+    "test/unit/lib/static/new-ui/features/suites/sort-tree-nodes.session.ts"
+  ],
+  "test_command": "cd /workspace && mkdir -p /workspace/test/unit/lib/static/new-ui/features/suites && cp /opt/oracle/session/32/sort-tree-nodes.session.ts /workspace/test/unit/lib/static/new-ui/features/suites/sort-tree-nodes.session.ts && cd /workspace && ./node_modules/.bin/mocha test/unit/lib/static/new-ui/features/suites/sort-tree-nodes.session.ts",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Node 20.19.5 on Debian bookworm; repository at exact start_sha in /workspace; test cwd /workspace. Original oracle dependencies preinstalled independently at build time. Tests run offline. Complete session fixtures are grader-only in /opt/oracle, absent from solver image. Production-source helpers are allowed; tests/fixtures/manifests must not be edited.",
+  "apply_oracle_repairs": true
+}

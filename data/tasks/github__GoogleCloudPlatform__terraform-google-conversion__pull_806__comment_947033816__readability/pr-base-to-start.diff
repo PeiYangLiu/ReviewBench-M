@@ -1,0 +1,819 @@
+diff --git a/cai2hcl/cai2hcl.go b/cai2hcl/cai2hcl.go
+index bc6f67f09a..a0e306f932 100644
+--- a/cai2hcl/cai2hcl.go
++++ b/cai2hcl/cai2hcl.go
+@@ -2,17 +2,14 @@
+ package cai2hcl
+ 
+ import (
+-	"encoding/json"
+ 	"fmt"
++	"strings"
+ 
+ 	"github.com/GoogleCloudPlatform/terraform-google-conversion/v2/caiasset"
+ 
+-	hashicorpcty "github.com/hashicorp/go-cty/cty"
+ 	"github.com/hashicorp/hcl/hcl/printer"
+ 	"github.com/hashicorp/hcl/v2/hclwrite"
+-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+ 	"github.com/zclconf/go-cty/cty"
+-	ctyjson "github.com/zclconf/go-cty/cty/json"
+ 	"go.uber.org/zap"
+ )
+ 
+@@ -27,29 +24,38 @@ func Convert(assets []*caiasset.Asset, options *Options) ([]byte, error) {
+ 	if options == nil || options.ErrorLogger == nil {
+ 		return nil, fmt.Errorf("logger is not initialized")
+ 	}
++
++	// Group resources from the same tf resource type for convert.
++	// tf -> cai has 1:N mappings occasionally
++	// The following resource has 1:2 mappings:
++	//   google_project
++	//   google_bigtable_instance
++	groups := groupAssets(assets)
++
+ 	f := hclwrite.NewFile()
+ 	rootBody := f.Body()
+-	for _, asset := range assets {
+-		converter, ok := Converters()[asset.Type]
++	for _, v := range groups {
++		converter, ok := Converters()[v[0].Type]
+ 		if !ok {
+-			options.ErrorLogger.Warn(fmt.Sprintf("type %s is not supported", asset.Type))
+-			continue
+-		}
+-
+-		id, data, err := converter.Convert(asset)
+-		if err != nil {
+-			options.ErrorLogger.Warn(fmt.Sprintf("failed to convert asset: %s", err))
++			options.ErrorLogger.Warn(fmt.Sprintf("type %s is not supported", v[0].Type))
+ 			continue
+ 		}
+ 
+-		block := rootBody.AppendNewBlock("resource", []string{converter.TFResourceName, id})
+-
+-		val, err := mapToCtyValWithSchema(data, converter.Resource.Schema)
++		id, val, iamVal, err := converter.Convert(v...)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		if err := hclWriteBlock(val, block.Body()); err != nil {
+-			return nil, err
++		if val != cty.NilVal {
++			block := rootBody.AppendNewBlock("resource", []string{converter.TFResourceType(), id})
++			if err := hclWriteBlock(val, block.Body()); err != nil {
++				return nil, err
++			}
++		}
++		if iamVal != cty.NilVal {
++			block := rootBody.AppendNewBlock("resource", []string{converter.TFResourceType() + "_iam_policy", id + "_iam_policy"})
++			if err := hclWriteBlock(iamVal, block.Body()); err != nil {
++				return nil, err
++			}
+ 		}
+ 	}
+ 
+@@ -58,6 +64,37 @@ func Convert(assets []*caiasset.Asset, options *Options) ([]byte, error) {
+ 	return t, err
+ }
+ 
++func groupAssets(assets []*caiasset.Asset) map[string][]*caiasset.Asset {
++	groups := make(map[string][]*caiasset.Asset)
++	var exceptions []*caiasset.Asset
++	for _, asset := range assets {
++		if asset == nil || asset.Type == "" || asset.Name == "" {
++			continue
++		}
++		if asset.Type == "bigtableadmin.googleapis.com/Cluster" || asset.Type == "cloudbilling.googleapis.com/ProjectBillingInfo" {
++			exceptions = append(exceptions, asset)
++		} else {
++			groups[asset.Name] = []*caiasset.Asset{asset}
++		}
++	}
++	for _, asset := range exceptions {
++		switch asset.Type {
++		case "cloudbilling.googleapis.com/ProjectBillingInfo":
++			project := parseFieldValue(asset.Name, "projects")
++			projectAssetName := fmt.Sprintf("//cloudresourcemanager.googleapis.com/projects/%s", project)
++			if _, ok := groups[projectAssetName]; ok {
++				groups[projectAssetName] = append(groups[projectAssetName], asset)
++			}
++		case "bigtableadmin.googleapis.com/Cluster":
++			instanceName := strings.Split(asset.Name, "/clusters/")[0]
++			if _, ok := groups[instanceName]; ok {
++				groups[instanceName] = append(groups[instanceName], asset)
++			}
++		}
++	}
++	return groups
++}
++
+ func hclWriteBlock(val cty.Value, body *hclwrite.Body) error {
+ 	if val.IsNull() {
+ 		return nil
+@@ -104,31 +141,3 @@ func hclWriteBlock(val cty.Value, body *hclwrite.Body) error {
+ 	}
+ 	return nil
+ }
+-
+-func mapToCtyValWithSchema(m map[string]interface{}, s map[string]*schema.Schema) (cty.Value, error) {
+-	b, err := json.Marshal(&m)
+-	if err != nil {
+-		return cty.NilVal, fmt.Errorf("error marshaling map as JSON: %v", err)
+-	}
+-	ty, err := hashicorpCtyTypeToZclconfCtyType(schema.InternalMap(s).CoreConfigSchema().ImpliedType())
+-	if err != nil {
+-		return cty.NilVal, fmt.Errorf("error casting type: %v", err)
+-	}
+-	ret, err := ctyjson.Unmarshal(b, ty)
+-	if err != nil {
+-		return cty.NilVal, fmt.Errorf("error unmarshaling JSON as cty.Value: %v", err)
+-	}
+-	return ret, nil
+-}
+-
+-func hashicorpCtyTypeToZclconfCtyType(t hashicorpcty.Type) (cty.Type, error) {
+-	b, err := json.Marshal(t)
+-	if err != nil {
+-		return cty.NilType, err
+-	}
+-	var ret cty.Type
+-	if err := json.Unmarshal(b, &ret); err != nil {
+-		return cty.NilType, err
+-	}
+-	return ret, nil
+-}
+diff --git a/cai2hcl/cai2hcl_test.go b/cai2hcl/cai2hcl_test.go
+new file mode 100644
+index 0000000000..59aaa2d6ea
+--- /dev/null
++++ b/cai2hcl/cai2hcl_test.go
+@@ -0,0 +1,112 @@
++package cai2hcl
++
++import (
++	"testing"
++
++	"github.com/GoogleCloudPlatform/terraform-google-conversion/v2/caiasset"
++
++	"github.com/google/go-cmp/cmp"
++)
++
++func TestGroupAssets(t *testing.T) {
++	tests := []struct {
++		name   string
++		assets []*caiasset.Asset
++		want   map[string][]*caiasset.Asset
++	}{
++		{
++			name: "nil and empty value",
++			assets: []*caiasset.Asset{
++				nil,
++				{
++					Type: "cloudbilling.googleapis.com/ProjectBillingInfo",
++				},
++				{
++					Name: "//cloudresourcemanager.googleapis.com/projects/example-project",
++				},
++			},
++			want: map[string][]*caiasset.Asset{},
++		},
++		{
++			name: "same name is overridden",
++			assets: []*caiasset.Asset{
++				nil,
++				{
++					Name: "name",
++					Type: "t1",
++				},
++				{
++					Name: "name",
++					Type: "t2",
++				},
++			},
++			want: map[string][]*caiasset.Asset{
++				"name": {
++					{
++						Name: "name",
++						Type: "t2",
++					},
++				},
++			},
++		},
++		{
++			name: "project",
++			assets: []*caiasset.Asset{
++				{
++					Name: "//cloudresourcemanager.googleapis.com/projects/example-project",
++					Type: "cloudresourcemanager.googleapis.com/Project",
++				},
++				{
++					Name: "//cloudbilling.googleapis.com/projects/example-project/billingInfo",
++					Type: "cloudbilling.googleapis.com/ProjectBillingInfo",
++				},
++			},
++			want: map[string][]*caiasset.Asset{
++				"//cloudresourcemanager.googleapis.com/projects/example-project": []*caiasset.Asset{
++					{
++						Name: "//cloudresourcemanager.googleapis.com/projects/example-project",
++						Type: "cloudresourcemanager.googleapis.com/Project",
++					},
++					{
++						Name: "//cloudbilling.googleapis.com/projects/example-project/billingInfo",
++						Type: "cloudbilling.googleapis.com/ProjectBillingInfo",
++					},
++				},
++			},
++		},
++		{
++			name: "bigtable",
++			assets: []*caiasset.Asset{
++				{
++					Name: "//bigtable.googleapis.com/projects/example-project/instances/tf-instance/clusters/placeholder-foobar",
++					Type: "bigtableadmin.googleapis.com/Cluster",
++				},
++				{
++					Name: "//bigtable.googleapis.com/projects/example-project/instances/tf-instance",
++					Type: "bigtableadmin.googleapis.com/Instance",
++				},
++			},
++			want: map[string][]*caiasset.Asset{
++				"//bigtable.googleapis.com/projects/example-project/instances/tf-instance": {
++					{
++						Name: "//bigtable.googleapis.com/projects/example-project/instances/tf-instance",
++						Type: "bigtableadmin.googleapis.com/Instance",
++					},
++					{
++						Name: "//bigtable.googleapis.com/projects/example-project/instances/tf-instance/clusters/placeholder-foobar",
++						Type: "bigtableadmin.googleapis.com/Cluster",
++					},
++				},
++			},
++		},
++	}
++
++	for _, test := range tests {
++		t.Run(test.name, func(t *testing.T) {
++			got := groupAssets(test.assets)
++			if diff := cmp.Diff(test.want, got, cmp.AllowUnexported(caiasset.Asset{})); diff != "" {
++				t.Errorf("groupAssets() returned unexpected diff (-want +got):\n%s", diff)
++			}
++		})
++	}
++}
+diff --git a/cai2hcl/common.go b/cai2hcl/common.go
+index 4bd0e3ab85..6b7ec882de 100644
+--- a/cai2hcl/common.go
++++ b/cai2hcl/common.go
+@@ -3,23 +3,22 @@ package cai2hcl
+ import (
+ 	"github.com/GoogleCloudPlatform/terraform-google-conversion/v2/caiasset"
+ 
+-	tfschema "github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
++	"github.com/zclconf/go-cty/cty"
+ )
+ 
+-// ConvertFunc converts an Asset type into a map[string]interface{} struct.
+-type ConvertFunc func(asset *caiasset.Asset) (string, map[string]interface{}, error)
+-
+-// Converter for individual resource.
+-type Converter struct {
+-	TFResourceName string
+-	Convert        ConvertFunc
+-	Resource       *tfschema.Resource
++// Converter interface for resources.
++type Converter interface {
++	// Convert converts an Asset into ID, and cty.Value.
++	Convert(asset ...*caiasset.Asset) (id string, data cty.Value, iam cty.Value, err error)
++	// TFResourceType returns terraform resource type.
++	TFResourceType() string
+ }
+ 
+ // Converters returns a map of resource converters.
+ // The map key is the CAI Asset type.
+-func Converters() map[string]*Converter {
+-	return map[string]*Converter{
++func Converters() map[string]Converter {
++	return map[string]Converter{
+ 		ComputeInstanceAssetType: NewComputeInstanceConverter(),
++		ProjectAssetType:         NewProjectConverter(),
+ 	}
+ }
+diff --git a/cai2hcl/compute_instance.go b/cai2hcl/compute_instance.go
+index a01482d381..c3e39876a7 100644
+--- a/cai2hcl/compute_instance.go
++++ b/cai2hcl/compute_instance.go
+@@ -1,33 +1,93 @@
+ package cai2hcl
+ 
+ import (
++	"encoding/json"
+ 	"fmt"
+ 
+ 	"github.com/GoogleCloudPlatform/terraform-google-conversion/v2/caiasset"
+ 
++	tfschema "github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+ 	tpg "github.com/hashicorp/terraform-provider-google/google"
++	"github.com/zclconf/go-cty/cty"
+ 	"google.golang.org/api/compute/v1"
+ )
+ 
+ // ComputeInstanceAssetType is the CAI asset type name for compute instance.
+ const ComputeInstanceAssetType string = "compute.googleapis.com/Instance"
+ 
++// ComputeInstanceConverter for compute instance resource.
++type ComputeInstanceConverter struct {
++	Resource *tfschema.Resource
++}
++
+ // NewComputeInstanceConverter returns an HCL converter for compute instance.
+-func NewComputeInstanceConverter() *Converter {
+-	return &Converter{
+-		TFResourceName: "google_compute_instance",
+-		Convert:        convertComputeInstance,
+-		Resource:       tpg.Provider().ResourcesMap["google_compute_instance"],
++func NewComputeInstanceConverter() *ComputeInstanceConverter {
++	return &ComputeInstanceConverter{
++		Resource: tpg.Provider().ResourcesMap["google_compute_instance"],
++	}
++}
++
++// TFResourceType returns terraform resource type.
++func (c *ComputeInstanceConverter) TFResourceType() string {
++	return "google_compute_instance"
++}
++
++// ConvertIAM converts asset IAM policy.
++func (c *ComputeInstanceConverter) convertIAM(asset *caiasset.Asset) (cty.Value, error) {
++	if asset == nil {
++		return cty.NilVal, fmt.Errorf("asset does not provide enough data for conversion")
++	}
++
++	if asset.IAMPolicy == nil {
++		return cty.NilVal, nil
++	}
++
++	zone := parseFieldValue(asset.Name, "zones")
++	instanceName := parseFieldValue(asset.Name, "instances")
++	project := parseFieldValue(asset.Name, "projects")
++
++	policyData, err := json.Marshal(asset.IAMPolicy)
++	if err != nil {
++		return cty.NilVal, err
++	}
++
++	return cty.ObjectVal(
++		map[string]cty.Value{
++			"zone":          cty.StringVal(zone),
++			"instance_name": cty.StringVal(instanceName),
++			"project":       cty.StringVal(project),
++			"policy_data":   cty.StringVal(string(policyData)),
++		},
++	), nil
++}
++
++// Convert converts asset resource data.
++func (c *ComputeInstanceConverter) Convert(assets ...*caiasset.Asset) (string, cty.Value, cty.Value, error) {
++	if len(assets) == 0 || assets[0] == nil {
++		return "", cty.NilVal, cty.NilVal, fmt.Errorf("asset does not provide enough data for conversion")
++	}
++	asset := assets[0]
++	id := parseFieldValue(asset.Name, "instances")
++	val, err := c.convertResourceData(asset)
++	if err != nil {
++		return "", cty.NilVal, cty.NilVal, err
++	}
++	iamVal, err := c.convertIAM(asset)
++	if err != nil {
++		return "", cty.NilVal, cty.NilVal, err
+ 	}
++	return id, val, iamVal, nil
+ }
+ 
+-func convertComputeInstance(asset *caiasset.Asset) (string, map[string]interface{}, error) {
+-	if asset == nil || asset.Resource == nil || asset.Resource.Data == nil {
+-		return "", nil, fmt.Errorf("asset does not provide enough data for conversion")
++func (c *ComputeInstanceConverter) convertResourceData(asset *caiasset.Asset) (cty.Value, error) {
++	if asset.Resource == nil || asset.Resource.Data == nil {
++		return cty.NilVal, nil
++
+ 	}
++
+ 	var instance *compute.Instance
+ 	if err := decodeJSON(asset.Resource.Data, &instance); err != nil {
+-		return "", nil, err
++		return cty.NilVal, err
+ 	}
+ 
+ 	bootDisks, scratchDisks, attachedDisks := convertDisks(instance.Disks)
+@@ -60,7 +120,7 @@ func convertComputeInstance(asset *caiasset.Asset) (string, map[string]interface
+ 	}
+ 	hclData["zone"] = instance.Zone
+ 
+-	return instance.Name, hclData, nil
++	return mapToCtyValWithSchema(hclData, c.Resource.Schema)
+ }
+ 
+ func convertDisks(disks []*compute.AttachedDisk) (bootDisks []map[string]interface{}, scratchDisks []map[string]interface{}, attachedDisks []map[string]interface{}) {
+diff --git a/cai2hcl/compute_instance_test.go b/cai2hcl/compute_instance_test.go
+index 562000a76c..ad14edbd72 100644
+--- a/cai2hcl/compute_instance_test.go
++++ b/cai2hcl/compute_instance_test.go
+@@ -17,6 +17,7 @@ func TestConvertComputeInstance(t *testing.T) {
+ 		name string
+ 	}{
+ 		{name: "full_compute_instance"},
++		{name: "compute_instance_iam"},
+ 	}
+ 	for i := range cases {
+ 		c := cases[i]
+diff --git a/cai2hcl/helper.go b/cai2hcl/helper.go
+index 836cc0779c..a0e187174c 100644
+--- a/cai2hcl/helper.go
++++ b/cai2hcl/helper.go
+@@ -2,7 +2,13 @@ package cai2hcl
+ 
+ import (
+ 	"encoding/json"
++	"fmt"
+ 	"strings"
++
++	hashicorpcty "github.com/hashicorp/go-cty/cty"
++	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
++	"github.com/zclconf/go-cty/cty"
++	ctyjson "github.com/zclconf/go-cty/cty/json"
+ )
+ 
+ func parseFieldValue(str string, field string) string {
+@@ -26,3 +32,31 @@ func decodeJSON(data map[string]interface{}, v interface{}) error {
+ 	}
+ 	return nil
+ }
++
++func mapToCtyValWithSchema(m map[string]interface{}, s map[string]*schema.Schema) (cty.Value, error) {
++	b, err := json.Marshal(&m)
++	if err != nil {
++		return cty.NilVal, fmt.Errorf("error marshaling map as JSON: %v", err)
++	}
++	ty, err := hashicorpCtyTypeToZclconfCtyType(schema.InternalMap(s).CoreConfigSchema().ImpliedType())
++	if err != nil {
++		return cty.NilVal, fmt.Errorf("error casting type: %v", err)
++	}
++	ret, err := ctyjson.Unmarshal(b, ty)
++	if err != nil {
++		return cty.NilVal, fmt.Errorf("error unmarshaling JSON as cty.Value: %v", err)
++	}
++	return ret, nil
++}
++
++func hashicorpCtyTypeToZclconfCtyType(t hashicorpcty.Type) (cty.Type, error) {
++	b, err := json.Marshal(t)
++	if err != nil {
++		return cty.NilType, err
++	}
++	var ret cty.Type
++	if err := json.Unmarshal(b, &ret); err != nil {
++		return cty.NilType, err
++	}
++	return ret, nil
++}
+diff --git a/cai2hcl/project.go b/cai2hcl/project.go
+new file mode 100644
+index 0000000000..86731e6ce7
+--- /dev/null
++++ b/cai2hcl/project.go
+@@ -0,0 +1,126 @@
++package cai2hcl
++
++import (
++	"encoding/json"
++	"fmt"
++	"strings"
++
++	"github.com/GoogleCloudPlatform/terraform-google-conversion/v2/caiasset"
++
++	tfschema "github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
++	tpg "github.com/hashicorp/terraform-provider-google/google"
++	"github.com/zclconf/go-cty/cty"
++	"google.golang.org/api/cloudresourcemanager/v1"
++)
++
++// ProjectAssetType is the CAI asset type name for project.
++const ProjectAssetType string = "cloudresourcemanager.googleapis.com/Project"
++
++// ProjectConverter for compute project resource.
++type ProjectConverter struct {
++	Resource *tfschema.Resource
++}
++
++// NewProjectConverter returns an HCL converter for compute project.
++func NewProjectConverter() *ProjectConverter {
++	return &ProjectConverter{
++		Resource: tpg.Provider().ResourcesMap["google_project"],
++	}
++}
++
++// TFResourceType returns terraform resource type.
++func (c *ProjectConverter) TFResourceType() string {
++	return "google_project"
++}
++
++// Convert converts asset resource data.
++func (c *ProjectConverter) Convert(assets ...*caiasset.Asset) (id string, data cty.Value, iam cty.Value, err error) {
++	if len(assets) == 0 || assets[0] == nil {
++		return "", cty.NilVal, cty.NilVal, fmt.Errorf("asset does not provide enough data for conversion")
++	}
++
++	id = parseFieldValue(assets[0].Name, "projects")
++	var projectAsset *caiasset.Asset
++	var billingAsset *caiasset.Asset
++	for _, asset := range assets {
++		if asset.Type == "cloudbilling.googleapis.com/ProjectBillingInfo" {
++			billingAsset = asset
++		} else {
++			projectAsset = asset
++		}
++	}
++
++	hclData, err := c.convertResourceData(projectAsset)
++	if err != nil {
++		return "", cty.NilVal, cty.NilVal, err
++	}
++	var val cty.Value
++	if hclData != nil {
++		billingAccount := c.convertBilling(billingAsset)
++		hclData["billing_account"] = billingAccount
++		val, err = mapToCtyValWithSchema(hclData, c.Resource.Schema)
++		if err != nil {
++			return "", cty.NilVal, cty.NilVal, err
++		}
++	}
++
++	iamVal, err := c.convertIAM(projectAsset)
++	if err != nil {
++		return "", cty.NilVal, cty.NilVal, err
++	}
++
++	return id, val, iamVal, nil
++}
++
++func (c *ProjectConverter) convertIAM(asset *caiasset.Asset) (cty.Value, error) {
++	if asset == nil {
++		return cty.NilVal, fmt.Errorf("asset does not provide enough data for conversion")
++	}
++	if asset.IAMPolicy == nil {
++		return cty.NilVal, nil
++	}
++	project := parseFieldValue(asset.Name, "projects")
++	policyData, err := json.Marshal(asset.IAMPolicy)
++	if err != nil {
++		return cty.NilVal, err
++	}
++
++	return cty.ObjectVal(
++		map[string]cty.Value{
++			"project":     cty.StringVal(project),
++			"policy_data": cty.StringVal(string(policyData)),
++		},
++	), nil
++}
++
++func (c *ProjectConverter) convertBilling(asset *caiasset.Asset) string {
++	if asset != nil && asset.Resource != nil && asset.Resource.Data != nil {
++		return strings.TrimPrefix(asset.Resource.Data["billingAccountName"].(string), "billingAccounts/")
++	}
++	return ""
++}
++
++func (c *ProjectConverter) convertResourceData(asset *caiasset.Asset) (map[string]interface{}, error) {
++	if asset == nil {
++		return nil, fmt.Errorf("asset does not provide enough data for conversion")
++	}
++	if asset.Resource == nil || asset.Resource.Data == nil {
++		return nil, nil
++	}
++	var project *cloudresourcemanager.Project
++	if err := decodeJSON(asset.Resource.Data, &project); err != nil {
++		return nil, err
++	}
++
++	hclData := make(map[string]interface{})
++	hclData["name"] = project.Name
++	hclData["project_id"] = project.ProjectId
++	hclData["labels"] = project.Labels
++	if strings.Contains(asset.Resource.Parent, "folders/") {
++		hclData["folder_id"] = parseFieldValue(asset.Resource.Parent, "folders")
++	} else if strings.Contains(asset.Resource.Parent, "organizations/") {
++		hclData["org_id"] = parseFieldValue(asset.Resource.Parent, "organizations")
++	}
++
++	return hclData, nil
++}
+diff --git a/cai2hcl/project_test.go b/cai2hcl/project_test.go
+new file mode 100644
+index 0000000000..c32d96af26
+--- /dev/null
++++ b/cai2hcl/project_test.go
+@@ -0,0 +1,53 @@
++package cai2hcl
++
++import (
++	"encoding/json"
++	"fmt"
++	"io/ioutil"
++	"testing"
++
++	"github.com/GoogleCloudPlatform/terraform-google-conversion/v2/caiasset"
++
++	"github.com/google/go-cmp/cmp"
++	"go.uber.org/zap"
++)
++
++func TestConvertProject(t *testing.T) {
++	cases := []struct {
++		name string
++	}{
++		{name: "project_create"},
++		{name: "project_iam"},
++	}
++	for i := range cases {
++		c := cases[i]
++		t.Run(c.name, func(t *testing.T) {
++			t.Parallel()
++			assetFilePath := fmt.Sprintf("../testdata/%s.json", c.name)
++			expectedTFFilePath := fmt.Sprintf("../testdata/%s.tf", c.name)
++			assetPayload, err := ioutil.ReadFile(assetFilePath)
++			if err != nil {
++				t.Fatalf("cannot open %s, got: %s", assetFilePath, err)
++			}
++			want, err := ioutil.ReadFile(expectedTFFilePath)
++			if err != nil {
++				t.Fatalf("cannot open %s, got: %s", expectedTFFilePath, err)
++			}
++
++			var assets []*caiasset.Asset
++			if err := json.Unmarshal(assetPayload, &assets); err != nil {
++				t.Fatalf("cannot unmarshal: %s", err)
++			}
++
++			got, err := Convert(assets, &Options{
++				ErrorLogger: zap.NewExample(),
++			})
++			if err != nil {
++				t.Fatal(err)
++			}
++			if diff := cmp.Diff(string(want), string(got)); diff != "" {
++				t.Errorf("cmp.Diff() got diff (-want +got): %s", diff)
++			}
++		})
++	}
++}
+diff --git a/testdata/compute_instance_iam.json b/testdata/compute_instance_iam.json
+new file mode 100644
+index 0000000000..2b958e3f2b
+--- /dev/null
++++ b/testdata/compute_instance_iam.json
+@@ -0,0 +1,17 @@
++[
++  {
++    "name": "//compute.googleapis.com/projects/test-project/zones/example_zone/instances/example_instance",
++    "asset_type": "compute.googleapis.com/Instance",
++    "ancestry_path": "organizations/123/folders/456/project/test-project",
++    "iam_policy": {
++      "bindings": [
++        {
++          "role": "roles/compute.osLogin",
++          "members": [
++            "user:jane@example.com"
++          ]
++        }
++      ]
++    }
++  }
++]
+diff --git a/testdata/compute_instance_iam.tf b/testdata/compute_instance_iam.tf
+new file mode 100644
+index 0000000000..769126f622
+--- /dev/null
++++ b/testdata/compute_instance_iam.tf
+@@ -0,0 +1,6 @@
++resource "google_compute_instance_iam_policy" "example_instance_iam_policy" {
++  instance_name = "example_instance"
++  policy_data   = "{\"bindings\":[{\"role\":\"roles/compute.osLogin\",\"members\":[\"user:jane@example.com\"]}]}"
++  project       = "test-project"
++  zone          = "example_zone"
++}
+diff --git a/testdata/project_create.json b/testdata/project_create.json
+new file mode 100644
+index 0000000000..a2c0af039b
+--- /dev/null
++++ b/testdata/project_create.json
+@@ -0,0 +1,36 @@
++[
++  {
++    "name": "//cloudbilling.googleapis.com/projects/example-project/billingInfo",
++    "asset_type": "cloudbilling.googleapis.com/ProjectBillingInfo",
++    "ancestry_path": "organizations/123/folders/456/project/example-project",
++    "resource": {
++      "version": "v1",
++      "discovery_document_uri": "https://www.googleapis.com/discovery/v1/apis/cloudbilling/v1/rest",
++      "discovery_name": "ProjectBillingInfo",
++      "parent": "//cloudresourcemanager.googleapis.com/projects/example-project",
++      "data": {
++        "billingAccountName": "billingAccounts/example-account",
++        "name": "projects/example-project/billingInfo",
++        "projectId": "example-project"
++      }
++    }
++  },
++  {
++    "name": "//cloudresourcemanager.googleapis.com/projects/example-project",
++    "asset_type": "cloudresourcemanager.googleapis.com/Project",
++    "ancestry_path": "organizations/123/folders/456/project/example-project",
++    "resource": {
++      "version": "v1",
++      "discovery_document_uri": "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest",
++      "discovery_name": "Project",
++      "parent": "//cloudresourcemanager.googleapis.com/folders/456",
++      "data": {
++        "name": "My Project",
++        "labels": {
++          "project-label-key-a": "project-label-val-a"
++        },
++        "projectId": "example-project"
++      }
++    }
++  }
++]
+diff --git a/testdata/project_create.tf b/testdata/project_create.tf
+new file mode 100644
+index 0000000000..822a86613e
+--- /dev/null
++++ b/testdata/project_create.tf
+@@ -0,0 +1,11 @@
++resource "google_project" "example-project" {
++  billing_account = "example-account"
++  folder_id       = "456"
++
++  labels = {
++    project-label-key-a = "project-label-val-a"
++  }
++
++  name       = "My Project"
++  project_id = "example-project"
++}
+diff --git a/testdata/project_iam.json b/testdata/project_iam.json
+new file mode 100644
+index 0000000000..2bd24af69e
+--- /dev/null
++++ b/testdata/project_iam.json
+@@ -0,0 +1,38 @@
++[
++  {
++    "name": "//cloudresourcemanager.googleapis.com/projects/example-project",
++    "asset_type": "cloudresourcemanager.googleapis.com/Project",
++    "ancestry_path": "organizations/123/folders/456/project/example-project",
++    "iam_policy": {
++      "bindings": [
++        {
++          "role": "roles/editor",
++          "members": [
++            "user:example-a@google.com",
++            "user:example-b@google.com"
++          ]
++        },
++        {
++          "role": "roles/storage.admin",
++          "members": [
++            "user:example-a@google.com",
++            "user:example-b@google.com"
++          ]
++        },
++        {
++          "role": "roles/owner",
++          "members": [
++            "user:example-a@google.com"
++          ]
++        },
++        {
++          "role": "roles/viewer",
++          "members": [
++            "user:example-a@google.com",
++            "user:example-b@google.com"
++          ]
++        }
++      ]
++    }
++  }
++]
+diff --git a/testdata/project_iam.tf b/testdata/project_iam.tf
+new file mode 100644
+index 0000000000..4fb6d9d28b
+--- /dev/null
++++ b/testdata/project_iam.tf
+@@ -0,0 +1,4 @@
++resource "google_project_iam_policy" "example-project_iam_policy" {
++  policy_data = "{\"bindings\":[{\"role\":\"roles/editor\",\"members\":[\"user:example-a@google.com\",\"user:example-b@google.com\"]},{\"role\":\"roles/storage.admin\",\"members\":[\"user:example-a@google.com\",\"user:example-b@google.com\"]},{\"role\":\"roles/owner\",\"members\":[\"user:example-a@google.com\"]},{\"role\":\"roles/viewer\",\"members\":[\"user:example-a@google.com\",\"user:example-b@google.com\"]}]}"
++  project     = "example-project"
++}

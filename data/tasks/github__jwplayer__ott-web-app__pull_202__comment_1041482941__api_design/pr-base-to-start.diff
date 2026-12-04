@@ -1,0 +1,966 @@
+diff --git a/src/components/Account/Account.test.tsx b/src/components/Account/Account.test.tsx
+index 452fb128e..3d6b0e363 100644
+--- a/src/components/Account/Account.test.tsx
++++ b/src/components/Account/Account.test.tsx
+@@ -14,7 +14,7 @@ describe('<Account>', () => {
+       publisherConsents: Array.of({ name: 'marketing', label: 'Receive Marketing Emails' } as Consent),
+     });
+ 
+-    const { container } = renderWithRouter(<Account panelClassName={'panel-class'} panelHeaderClassName={'header-class'} />);
++    const { container } = renderWithRouter(<Account panelClassName={'panel-class'} panelHeaderClassName={'header-class'} canUpdateEmail={true} />);
+ 
+     // todo
+     expect(container).toMatchSnapshot();
+diff --git a/src/components/Account/Account.tsx b/src/components/Account/Account.tsx
+index c050e9d26..01018808c 100644
+--- a/src/components/Account/Account.tsx
++++ b/src/components/Account/Account.tsx
+@@ -23,6 +23,7 @@ import { updateConsents, updateUser } from '#src/stores/AccountController';
+ type Props = {
+   panelClassName?: string;
+   panelHeaderClassName?: string;
++  canUpdateEmail?: boolean;
+ };
+ 
+ interface FormErrors {
+@@ -33,7 +34,7 @@ interface FormErrors {
+   form?: string;
+ }
+ 
+-const Account = ({ panelClassName, panelHeaderClassName }: Props): JSX.Element => {
++const Account = ({ panelClassName, panelHeaderClassName, canUpdateEmail = true }: Props): JSX.Element => {
+   const { t } = useTranslation('user');
+   const navigate = useNavigate();
+   const location = useLocation();
+@@ -149,6 +150,7 @@ const Account = ({ panelClassName, panelHeaderClassName }: Props): JSX.Element =
+             }),
+           canSave: (values) => !!(values.email && values.confirmationPassword),
+           editButton: t('account.edit_account'),
++          isDisabled: !canUpdateEmail,
+           content: (section) => (
+             <>
+               <TextField
+diff --git a/src/components/Account/__snapshots__/Account.test.tsx.snap b/src/components/Account/__snapshots__/Account.test.tsx.snap
+index 98154ca18..20c11d698 100644
+--- a/src/components/Account/__snapshots__/Account.test.tsx.snap
++++ b/src/components/Account/__snapshots__/Account.test.tsx.snap
+@@ -33,6 +33,7 @@ exports[`<Account> > renders and matches snapshot 1`] = `
+       class="_controls_1c1c63"
+     >
+       <button
++        aria-disabled="false"
+         class="_button_f8f296 _default_f8f296 _outlined_f8f296"
+         type="button"
+       >
+diff --git a/src/components/Form/FormSection.tsx b/src/components/Form/FormSection.tsx
+index 1e775e378..d541c7e94 100644
+--- a/src/components/Form/FormSection.tsx
++++ b/src/components/Form/FormSection.tsx
+@@ -24,9 +24,10 @@ export interface FormSectionProps<TData extends GenericFormValues, TErrors> {
+   saveButton?: string;
+   cancelButton?: string;
+   canSave?: (values: TData) => boolean;
+-  onSubmit?: (values: TData) => Promise<{ errors?: string[] }> | void;
++  onSubmit?: (values: TData) => Promise<{ errors?: string[] }> | Promise<void> | void;
+   content: (args: FormSectionContentArgs<TData, TErrors>) => ReactNode;
+   children?: never;
++  isDisabled?: boolean;
+ }
+ 
+ export function FormSection<TData extends GenericFormValues>({
+@@ -39,6 +40,7 @@ export function FormSection<TData extends GenericFormValues>({
+   canSave,
+   onSubmit,
+   content,
++  isDisabled,
+ }: FormSectionProps<TData, string[]>): ReactElement<FormSectionProps<TData, string[]>> | null {
+   const sectionId = useOpaqueId(label);
+   const {
+@@ -171,7 +173,7 @@ export function FormSection<TData extends GenericFormValues>({
+             (typeof editButton === 'object' ? (
+               (editButton as ReactElement)
+             ) : (
+-              <Button label={editButton as string} type="button" onClick={onEdit} disabled={isLoading} />
++              <Button label={editButton as string} type="button" onClick={onEdit} disabled={isLoading || isDisabled} />
+             ))
+           )}
+         </div>
+diff --git a/src/containers/AccountModal/forms/Registration.tsx b/src/containers/AccountModal/forms/Registration.tsx
+index cc0f213fd..7195680bd 100644
+--- a/src/containers/AccountModal/forms/Registration.tsx
++++ b/src/containers/AccountModal/forms/Registration.tsx
+@@ -54,10 +54,13 @@ const Registration = () => {
+     } catch (error: unknown) {
+       if (error instanceof Error) {
+         const errorMessage = error.message.toLowerCase();
+-        if (errorMessage.includes('customer already exists.')) {
++        if (errorMessage.includes('already exists')) {
+           setErrors({ form: t('registration.user_exists') });
+         } else if (errorMessage.includes('invalid param password')) {
+           setErrors({ password: t('registration.invalid_password') });
++        } else {
++          // in case the endpoint fails
++          setErrors({ password: t('registration.failed_to_create') });
+         }
+         setValue('password', '');
+       }
+diff --git a/src/i18n/locales/en_US/account.json b/src/i18n/locales/en_US/account.json
+index 49ae21785..8f4ca0bf6 100644
+--- a/src/i18n/locales/en_US/account.json
++++ b/src/i18n/locales/en_US/account.json
+@@ -122,7 +122,8 @@
+     "sign_up": "Sign up",
+     "user_exists": "There is already a user with this email address",
+     "view_password": "View password",
+-    "email_updates": "Yes, I want to receive {{siteName}} updates by email."
++    "email_updates": "Yes, I want to receive {{siteName}} updates by email.",
++    "failed_to_create": "Unable to register at the moment."
+   },
+   "renew_subscription": {
+     "explanation": "By clicking the button below you can renew your plan.",
+diff --git a/src/pages/User/User.tsx b/src/pages/User/User.tsx
+index 03f57a0be..baa6e2d93 100644
+--- a/src/pages/User/User.tsx
++++ b/src/pages/User/User.tsx
+@@ -27,11 +27,12 @@ import { logout } from '#src/stores/AccountController';
+ import { clear as clearFavorites } from '#src/stores/FavoritesController';
+ 
+ const User = (): JSX.Element => {
+-  const { accessModel, favoritesList, shelfTitles } = useConfigStore(
++  const { accessModel, favoritesList, shelfTitles, integration } = useConfigStore(
+     (s) => ({
+       accessModel: s.accessModel,
+       favoritesList: s.config.features?.favoritesList,
+       shelfTitles: s.config.styling.shelfTitles,
++      integration: s.config.integrations,
+     }),
+     shallow,
+   );
+@@ -96,7 +97,10 @@ const User = (): JSX.Element => {
+       )}
+       <div className={styles.mainColumn}>
+         <Routes>
+-          <Route path="my-account" element={<AccountComponent panelClassName={styles.panel} panelHeaderClassName={styles.panelHeader} />} />
++          <Route
++            path="my-account"
++            element={<AccountComponent panelClassName={styles.panel} panelHeaderClassName={styles.panelHeader} canUpdateEmail={!integration?.inplayer} />}
++          />
+           {favoritesList && (
+             <Route
+               path="favorites"
+diff --git a/src/pages/User/__snapshots__/User.test.tsx.snap b/src/pages/User/__snapshots__/User.test.tsx.snap
+index b73a35ed9..eab8cd878 100644
+--- a/src/pages/User/__snapshots__/User.test.tsx.snap
++++ b/src/pages/User/__snapshots__/User.test.tsx.snap
+@@ -132,7 +132,9 @@ exports[`User Component tests > Account Page 1`] = `
+           class="_controls_1c1c63"
+         >
+           <button
+-            class="_button_f8f296 _default_f8f296 _outlined_f8f296"
++            aria-disabled="true"
++            class="_button_f8f296 _default_f8f296 _outlined_f8f296 _disabled_f8f296"
++            disabled=""
+             type="button"
+           >
+             <span>
+diff --git a/src/services/cleeng.account.service.ts b/src/services/cleeng.account.service.ts
+index 0cc98a6cc..66e5270c7 100644
+--- a/src/services/cleeng.account.service.ts
++++ b/src/services/cleeng.account.service.ts
+@@ -20,6 +20,11 @@ import type {
+   LoginPayload,
+   AuthData,
+   JwtDetails,
++  RegisterPayload,
++  GetPublisherConsentsResponse,
++  GetCustomerConsentsResponse,
++  GetCaptureStatusResponse,
++  Capture,
+ } from '#types/account';
+ import type { Config } from '#types/Config';
+ 
+@@ -43,6 +48,31 @@ export const login: Login = async ({ config, email, password }) => {
+   };
+ };
+ 
++export const register: Register = async ({ config, email, password }) => {
++  const localesResponse = await getLocales(!!config.integrations.cleeng?.useSandbox);
++
++  if (localesResponse.errors.length > 0) throw new Error(localesResponse.errors[0]);
++
++  const payload: RegisterPayload = {
++    email,
++    password,
++    locale: localesResponse.responseData.locale,
++    country: localesResponse.responseData.country,
++    currency: localesResponse.responseData.currency,
++    publisherId: config.integrations.cleeng?.id || '',
++    customerIP: getOverrideIP(),
++  };
++
++  const { responseData: auth, errors }: ServiceResponse<AuthData> = await post(!!config.integrations.cleeng?.useSandbox, '/customers', JSON.stringify(payload));
++
++  if (errors.length) throw new Error(errors[0]);
++
++  return {
++    auth,
++    user: await getUser({ config, auth }),
++  };
++};
++
+ export const logout = async () => true;
+ 
+ export async function getUser({ config, auth }: { config: Config; auth: AuthData }) {
+@@ -56,24 +86,61 @@ export async function getUser({ config, auth }: { config: Config; auth: AuthData
+ }
+ 
+ export const getFreshJwtToken = async ({ config, auth }: { config: Config; auth: AuthData }) => {
+-  const result = await refreshToken({ refreshToken: auth.refreshToken }, !!config.integrations.cleeng?.useSandbox);
++  const response = await refreshToken({ refreshToken: auth.refreshToken }, !!config.integrations.cleeng?.useSandbox);
++
++  if (response.errors.length) throw new Error(response.errors[0]);
++
++  return response?.responseData;
++};
+ 
+-  if (result.errors.length) throw new Error(result.errors[0]);
++export const getPublisherConsents: GetPublisherConsents = async (config) => {
++  const { cleeng } = config.integrations;
++  const response: ServiceResponse<GetPublisherConsentsResponse> = await get(!!cleeng?.useSandbox, `/publishers/${cleeng?.id}/consents`);
+ 
+-  return result?.responseData;
++  if (response.errors.length) throw new Error(response.errors[0]);
++
++  return response;
+ };
+ 
+-export const register: Register = async (payload, sandbox) => {
+-  payload.customerIP = getOverrideIP();
+-  return post(sandbox, '/customers', JSON.stringify(payload));
++export const getCustomerConsents: GetCustomerConsents = async (payload) => {
++  const { config, customer, jwt } = payload;
++  const { cleeng } = config.integrations;
++
++  const response: ServiceResponse<GetCustomerConsentsResponse> = await get(!!cleeng?.useSandbox, `/customers/${customer?.id}/consents`, jwt);
++  if (response.errors.length) throw new Error(response.errors[0]);
++
++  return response;
+ };
+ 
+-export const fetchPublisherConsents: GetPublisherConsents = async (payload, sandbox) => {
+-  return get(sandbox, `/publishers/${payload.publisherId}/consents`);
++export const updateCustomerConsents: UpdateCustomerConsents = async (payload) => {
++  const { config, customer, jwt } = payload;
++  const { cleeng } = config.integrations;
++
++  const _payload = {
++    id: customer.id,
++    consents: payload.consents,
++  };
++
++  const response: ServiceResponse<never> = await put(!!cleeng?.useSandbox, `/customers/${customer?.id}/consents`, JSON.stringify(_payload), jwt);
++  if (response.errors.length) throw new Error(response.errors[0]);
++
++  return response;
+ };
+ 
+-export const fetchCustomerConsents: GetCustomerConsents = async (payload, sandbox, jwt) => {
+-  return get(sandbox, `/customers/${payload.customerId}/consents`, jwt);
++export const getCaptureStatus: GetCaptureStatus = async ({ customer }, sandbox, jwt) => {
++  const response: ServiceResponse<GetCaptureStatusResponse> = await get(sandbox, `/customers/${customer?.id}/capture/status`, jwt);
++
++  if (response.errors.length > 0) throw new Error(response.errors[0]);
++
++  return response;
++};
++
++export const updateCaptureAnswers: UpdateCaptureAnswers = async ({ customer, ...payload }, sandbox, jwt) => {
++  const response: ServiceResponse<Capture> = await put(sandbox, `/customers/${customer.id}/capture`, JSON.stringify(payload), jwt);
++
++  if (response.errors.length > 0) throw new Error(response.errors[0]);
++
++  return response;
+ };
+ 
+ export const resetPassword: ResetPassword = async (payload, sandbox) => {
+@@ -88,10 +155,6 @@ export const updateCustomer: UpdateCustomer = async (payload, sandbox, jwt) => {
+   return patch(sandbox, `/customers/${payload.id}`, JSON.stringify(payload), jwt);
+ };
+ 
+-export const updateCustomerConsents: UpdateCustomerConsents = async (payload, sandbox, jwt) => {
+-  return put(sandbox, `/customers/${payload.id}/consents`, JSON.stringify(payload), jwt);
+-};
+-
+ export const getCustomer: GetCustomer = async (payload, sandbox, jwt) => {
+   return get(sandbox, `/customers/${payload.customerId}`, jwt);
+ };
+@@ -103,11 +166,3 @@ export const refreshToken: RefreshToken = async (payload, sandbox) => {
+ export const getLocales: GetLocales = async (sandbox) => {
+   return get(sandbox, `/locales${getOverrideIP() ? '?customerIP=' + getOverrideIP() : ''}`);
+ };
+-
+-export const getCaptureStatus: GetCaptureStatus = async ({ customerId }, sandbox, jwt) => {
+-  return get(sandbox, `/customers/${customerId}/capture/status`, jwt);
+-};
+-
+-export const updateCaptureAnswers: UpdateCaptureAnswers = async ({ customerId, ...payload }, sandbox, jwt) => {
+-  return put(sandbox, `/customers/${customerId}/capture`, JSON.stringify(payload), jwt);
+-};
+diff --git a/src/services/inplayer.account.service.ts b/src/services/inplayer.account.service.ts
+index f7cf63d17..b8d21242b 100644
+--- a/src/services/inplayer.account.service.ts
++++ b/src/services/inplayer.account.service.ts
+@@ -1,8 +1,22 @@
+-import InPlayer, { AccountData, Env } from '@inplayer-org/inplayer.js';
++import InPlayer, { AccountData, Env, GetRegisterField } from '@inplayer-org/inplayer.js';
+ 
+-import type { AuthData, Customer, Login } from '#types/account';
++import type {
++  AuthData,
++  Capture,
++  Consent,
++  Customer,
++  GetCaptureStatus,
++  GetCaptureStatusResponse,
++  GetCustomerConsentsPayload,
++  GetPublisherConsents,
++  Login,
++  Register,
++  UpdateCaptureAnswers,
++  UpdateCustomer,
++  UpdateCustomerConsents,
++} from '#types/account';
+ import type { Config } from '#types/Config';
+-import type { InPlayerAuthData } from '#types/inplayer';
++import type { InPlayerAuthData, InPlayerError } from '#types/inplayer';
+ 
+ enum InPlayerEnv {
+   Development = 'development',
+@@ -25,14 +39,36 @@ export const login: Login = async ({ config, email, password }) => {
+     });
+ 
+     return {
+-      auth: processInPlayerAuth(data),
+-      user: processInplayerAccount(data.account),
++      auth: processAuth(data),
++      user: processAccount(data.account),
+     };
+   } catch {
+     throw new Error('Failed to authenticate user.');
+   }
+ };
+ 
++export const register: Register = async ({ config, email, password }) => {
++  try {
++    const { data } = await InPlayer.Account.signUpV2({
++      email,
++      password,
++      passwordConfirmation: password,
++      fullName: 'New User',
++      type: 'consumer',
++      clientId: config.integrations.inplayer?.clientId || '',
++      referrer: window.location.href,
++    });
++
++    return {
++      auth: processAuth(data),
++      user: processAccount(data.account),
++    };
++  } catch (error: unknown) {
++    const { response } = error as InPlayerError;
++    throw new Error(response.data.message);
++  }
++};
++
+ export const logout = async () => {
+   try {
+     InPlayer.Account.signOut();
+@@ -44,7 +80,7 @@ export const logout = async () => {
+ export const getUser = async (): Promise<Customer> => {
+   try {
+     const { data } = await InPlayer.Account.getAccountInfo();
+-    return processInplayerAccount(data);
++    return processAccount(data);
+   } catch {
+     throw new Error('Failed to fetch user data.');
+   }
+@@ -52,8 +88,120 @@ export const getUser = async (): Promise<Customer> => {
+ 
+ export const getFreshJwtToken = async ({ auth }: { auth: AuthData }) => auth;
+ 
+-// responsible to convert the InPlayer object to be compatible to the store
+-function processInplayerAccount(account: AccountData): Customer {
++export const updateCustomer: UpdateCustomer = async (values) => {
++  try {
++    const fullName = `${values.firstName} ${values.lastName}`;
++
++    const response = await InPlayer.Account.updateAccount({
++      fullName,
++      metadata: {
++        firstName: values.firstName as string,
++        lastName: values.lastName as string,
++        ...(values?.consents && { consents: JSON.stringify(values.consents) }),
++      },
++    });
++
++    return {
++      errors: [],
++      // @ts-ignore
++      // wrong data type from InPlayer SDK (will be updated in the SDK)
++      responseData: processAccount(response.data),
++    };
++  } catch {
++    throw new Error('Failed to update user data.');
++  }
++};
++
++export const getPublisherConsents: GetPublisherConsents = async (config) => {
++  try {
++    const { inplayer } = config.integrations;
++    const { data } = await InPlayer.Account.getRegisterFields(inplayer?.clientId || '');
++
++    // @ts-ignore
++    // wrong data type from InPlayer SDK (will be updated in the SDK)
++    const result: Array<Consent> = data?.collection
++      .filter((field: GetRegisterField) => field.type === 'checkbox')
++      .map((consent: GetRegisterField) => processPublisherConsents(consent));
++
++    return {
++      errors: [],
++      responseData: {
++        consents: [getTermsConsent(), ...result],
++      },
++    };
++  } catch {
++    throw new Error('Failed to fetch publisher consents.');
++  }
++};
++
++export const getCustomerConsents = async (payload: GetCustomerConsentsPayload) => {
++  try {
++    const { customer } = payload;
++
++    if (!customer?.metadata) {
++      return {
++        errors: [],
++        responseData: {
++          consents: [],
++        },
++      };
++    }
++
++    const consents = JSON.parse((customer.metadata?.consents as string) || '');
++
++    return {
++      errors: [],
++      responseData: {
++        consents,
++      },
++    };
++  } catch {
++    throw new Error('Unable to fetch Customer consents.');
++  }
++};
++
++export const updateCustomerConsents: UpdateCustomerConsents = async (payload) => {
++  try {
++    const { customer, consents } = payload;
++
++    const data = {
++      consents,
++      firstName: customer.metadata?.firstName as string,
++      lastName: customer.metadata?.lastName as string,
++    };
++
++    return (await updateCustomer(data, true, '')) as ServiceResponse<never>;
++  } catch {
++    throw new Error('Unable to update Customer`s consents');
++  }
++};
++
++export const getCaptureStatus: GetCaptureStatus = async ({ customer }) => {
++  return {
++    errors: [],
++    responseData: {
++      isCaptureEnabled: true,
++      shouldCaptureBeDisplayed: true,
++      settings: [
++        {
++          answer: {
++            firstName: customer.firstName || null,
++            lastName: customer.lastName || null,
++          },
++          enabled: true,
++          key: 'firstNameLastName',
++          required: true,
++        },
++      ],
++    },
++  } as ServiceResponse<GetCaptureStatusResponse>;
++};
++
++export const updateCaptureAnswers: UpdateCaptureAnswers = async ({ ...metadata }) => {
++  return (await updateCustomer(metadata, true, '')) as ServiceResponse<Capture>;
++};
++
++function processAccount(account: AccountData): Customer {
+   const { id, email, full_name: fullName, metadata, created_at: createdAt } = account;
+   const regDate = new Date(createdAt * 1000).toLocaleString();
+ 
+@@ -61,15 +209,16 @@ function processInplayerAccount(account: AccountData): Customer {
+     id: id.toString(),
+     email,
+     fullName,
+-    firstName: metadata?.first_name as string,
+-    lastName: metadata?.last_name as string,
++    metadata,
++    firstName: metadata?.firstName as string,
++    lastName: metadata?.lastName as string,
+     regDate,
+     country: '',
+     lastUserIp: '',
+   };
+ }
+ 
+-function processInPlayerAuth(auth: InPlayerAuthData): AuthData {
++function processAuth(auth: InPlayerAuthData): AuthData {
+   const { access_token: jwt } = auth;
+   return {
+     jwt,
+@@ -77,3 +226,24 @@ function processInPlayerAuth(auth: InPlayerAuthData): AuthData {
+     refreshToken: '',
+   };
+ }
++
++function processPublisherConsents(consent: Partial<GetRegisterField>) {
++  return {
++    broadcasterId: 0,
++    enabledByDefault: false,
++    label: consent.label,
++    name: consent.name,
++    required: consent.required,
++    value: '',
++    version: '1',
++  } as Consent;
++}
++
++function getTermsConsent(): Consent {
++  const label = 'I accept the <a href="https://inplayer.com/legal/terms" target="_blank">Terms and Conditions</a> of InPlayer.';
++  return processPublisherConsents({
++    required: true,
++    name: 'terms',
++    label,
++  });
++}
+diff --git a/src/stores/AccountController.ts b/src/stores/AccountController.ts
+index 0a56fa679..86e506dad 100644
+--- a/src/stores/AccountController.ts
++++ b/src/stores/AccountController.ts
+@@ -6,7 +6,16 @@ import * as cleengAccountService from '#src/services/cleeng.account.service';
+ import * as inplayerAccountService from '#src/services/inplayer.account.service';
+ import { useFavoritesStore } from '#src/stores/FavoritesStore';
+ import { useWatchHistoryStore } from '#src/stores/WatchHistoryStore';
+-import type { AuthData, Capture, Customer, CustomerConsent, JwtDetails } from '#types/account';
++import type {
++  AuthData,
++  Capture,
++  Customer,
++  CustomerConsent,
++  GetCaptureStatusResponse,
++  GetCustomerConsentsResponse,
++  GetPublisherConsentsResponse,
++  JwtDetails,
++} from '#types/account';
+ import { useConfigStore } from '#src/stores/ConfigStore';
+ import * as persist from '#src/utils/persist';
+ import { useAccountStore } from '#src/stores/AccountStore';
+@@ -100,23 +109,25 @@ export const initializeAccount = async () => {
+ };
+ 
+ export async function updateUser(values: { firstName: string; lastName: string } | { email: string; confirmationPassword: string }) {
+-  const { auth, user } = useAccountStore.getState();
++  await withAccountService(async ({ accountService, sandbox }) => {
++    useAccountStore.setState({ loading: true });
+ 
+-  if (!auth || !user) throw new Error('no auth');
++    const { auth, user } = useAccountStore.getState();
+ 
+-  const { cleengSandbox } = useConfigStore.getState().getCleengData();
++    if (!auth || !user) throw new Error('no auth');
+ 
+-  const response = await cleengAccountService.updateCustomer({ ...values, id: user.id.toString() }, cleengSandbox, auth.jwt);
++    const response = await accountService.updateCustomer({ ...values, id: user.id.toString() }, sandbox, auth.jwt);
+ 
+-  if (!response) {
+-    return { errors: Array.of('Unknown error') };
+-  }
++    if (!response) {
++      return { errors: Array.of('Unknown error') };
++    }
+ 
+-  if (response.errors?.length === 0) {
+-    useAccountStore.setState({ user: response.responseData });
+-  }
++    if (response.errors?.length === 0) {
++      useAccountStore.setState({ user: response.responseData });
++    }
+ 
+-  return response;
++    return response;
++  });
+ }
+ 
+ export const refreshJwtToken = async (auth: AuthData) => {
+@@ -176,34 +187,27 @@ export const logout = async () => {
+ 
+     await restoreFavorites();
+     await restoreWatchHistory();
++
++    // it's needed for the InPlayer SDK
+     await accountService.logout();
+   });
+ };
+ 
+ export const register = async (email: string, password: string) => {
+-  await useConfig(async ({ cleengId, cleengSandbox }) => {
+-    const localesResponse = await cleengAccountService.getLocales(cleengSandbox);
+-
+-    if (localesResponse.errors.length > 0) throw new Error(localesResponse.errors[0]);
+-
+-    const responseRegister = await cleengAccountService.register(
+-      {
+-        email: email,
+-        password: password,
+-        locale: localesResponse.responseData.locale,
+-        country: localesResponse.responseData.country,
+-        currency: localesResponse.responseData.currency,
+-        publisherId: cleengId,
+-      },
+-      cleengSandbox,
+-    );
+-
+-    if (responseRegister.errors.length) throw new Error(responseRegister.errors[0]);
+-
+-    await getAccount(responseRegister.responseData);
++  await withAccountService(async ({ accountService, config }) => {
++    useAccountStore.setState({ loading: true });
++    const { auth, user } = await accountService.register({ config, email, password });
++    useAccountStore.setState({
++      auth,
++      user,
++    });
+ 
+-    await updatePersonalShelves();
++    // @todo statement will be removed once the fav and history are done on InPlayer side
++    if (auth.refreshToken) {
++      await updatePersonalShelves();
++    }
+   });
++  useAccountStore.setState({ loading: true });
+ };
+ 
+ export const updatePersonalShelves = async () => {
+@@ -229,67 +233,81 @@ export const updatePersonalShelves = async () => {
+   });
+ };
+ 
+-export const updateConsents = async (customerConsents: CustomerConsent[]) => {
+-  return await useLoginContext(async ({ cleengSandbox, customerId, auth: { jwt } }) => {
+-    const response = await cleengAccountService.updateCustomerConsents(
+-      {
+-        id: customerId,
++export const updateConsents = async (customerConsents: CustomerConsent[]): Promise<ServiceResponse<never>> => {
++  return await useAccountContext(async ({ customer, auth: { jwt, refreshToken } }) => {
++    return await withAccountService(async ({ accountService, config }) => {
++      useAccountStore.setState({ loading: true });
++
++      const response = await accountService.updateCustomerConsents({
++        jwt,
++        config,
++        customer,
+         consents: customerConsents,
+-      },
+-      cleengSandbox,
+-      jwt,
+-    );
++      });
+ 
+-    await getCustomerConsents();
++      // if user does not have refresh token (InPlayer user) the response data is user object
++      if (response?.responseData && !refreshToken) {
++        useAccountStore.setState({ user: response.responseData, loading: false });
++      }
+ 
+-    return response;
++      await getCustomerConsents();
++
++      return response;
++    });
+   });
+ };
+ 
+-export async function getCustomerConsents() {
+-  return await useLoginContext(async ({ cleengSandbox, customerId, auth: { jwt } }) => {
+-    const response = await cleengAccountService.fetchCustomerConsents({ customerId }, cleengSandbox, jwt);
++export async function getCustomerConsents(): Promise<ServiceResponse<GetCustomerConsentsResponse>> {
++  return await useAccountContext(async ({ customer, auth: { jwt } }) => {
++    return await withAccountService(async ({ accountService, config }) => {
++      const response = await accountService.getCustomerConsents({ config, customer, jwt });
+ 
+-    if (response && !response.errors?.length) {
+-      useAccountStore.setState({ customerConsents: response.responseData.consents });
+-    }
++      if (response && !response.errors?.length) {
++        useAccountStore.setState({ customerConsents: response.responseData.consents });
++      }
+ 
+-    return response;
++      return response;
++    });
+   });
+ }
+ 
+-export async function getPublisherConsents() {
+-  return await useConfig(async ({ cleengId, cleengSandbox }) => {
+-    const response = await cleengAccountService.fetchPublisherConsents({ publisherId: cleengId }, cleengSandbox);
++export const getPublisherConsents = async (): Promise<ServiceResponse<GetPublisherConsentsResponse>> => {
++  return await withAccountService(async ({ accountService, config }) => {
++    const response = await accountService.getPublisherConsents(config);
+ 
+-    if (response && !response.errors?.length) {
+-      useAccountStore.setState({ publisherConsents: response.responseData.consents });
+-    }
++    useAccountStore.setState({ publisherConsents: response.responseData.consents });
+ 
+     return response;
+   });
+-}
+-
+-export const getCaptureStatus = async () => {
+-  return await useLoginContext(async ({ cleengSandbox, customerId, auth: { jwt } }) => {
+-    const response = await cleengAccountService.getCaptureStatus({ customerId }, cleengSandbox, jwt);
++};
+ 
+-    if (response.errors.length > 0) throw new Error(response.errors[0]);
++export const getCaptureStatus = async (): Promise<GetCaptureStatusResponse> => {
++  return await useAccountContext(async ({ customer, auth: { jwt } }) => {
++    return await withAccountService(async ({ accountService, sandbox }) => {
++      const { responseData } = await accountService.getCaptureStatus({ customer }, sandbox, jwt);
+ 
+-    return response.responseData;
++      return responseData;
++    });
+   });
+ };
+ 
+-export const updateCaptureAnswers = async (capture: Capture) => {
+-  return await useLoginContext(async ({ cleengSandbox, customerId, auth }) => {
+-    const response = await cleengAccountService.updateCaptureAnswers({ customerId, ...capture }, cleengSandbox, auth.jwt);
++export const updateCaptureAnswers = async (capture: Capture): Promise<Capture> => {
++  return await useAccountContext(async ({ customer, auth }) => {
++    return await withAccountService(async ({ accountService, accessModel, sandbox }) => {
++      const response = await accountService.updateCaptureAnswers({ customer, ...capture }, sandbox, auth.jwt);
+ 
+-    if (response.errors.length > 0) throw new Error(response.errors[0]);
++      if (response.errors.length > 0) throw new Error(response.errors[0]);
+ 
+-    // @todo why is this needed?
+-    await getAccount(auth);
++      // if no refresh token present (InPlayer config), update account store
++      // otherwise fetch account
++      if (!auth.refreshToken) {
++        await afterLogin(auth, response.responseData as Customer, accessModel);
++      } else {
++        await getAccount(auth);
++      }
+ 
+-    return response.responseData;
++      return response.responseData;
++    });
+   });
+ };
+ 
+@@ -397,17 +415,13 @@ export async function getMediaItems(watchlistId: string | undefined | null, medi
+   return getMediaByWatchlist(watchlistId, mediaIds);
+ }
+ 
+-async function getAccountExtras(accessModel: string) {
+-  return await Promise.allSettled([accessModel === 'SVOD' ? reloadActiveSubscription() : Promise.resolve(), getCustomerConsents(), getPublisherConsents()]);
+-}
+-
+-async function afterLogin(auth: AuthData, response: Customer, accessModel: string) {
++async function afterLogin(auth: AuthData, user: Customer, accessModel: string) {
+   useAccountStore.setState({
+-    auth: auth,
+-    user: response,
++    auth,
++    user,
+   });
+ 
+-  return await getAccountExtras(accessModel);
++  return await Promise.allSettled([accessModel === 'SVOD' ? reloadActiveSubscription() : Promise.resolve(), getCustomerConsents(), getPublisherConsents()]);
+ }
+ 
+ async function getActiveSubscription({ cleengSandbox, customerId, jwt }: { cleengSandbox: boolean; customerId: string; jwt: string }) {
+@@ -450,17 +464,29 @@ function useLoginContext<T>(callback: (args: { cleengId: string; cleengSandbox:
+   return useConfig((config) => callback({ ...config, customerId: user.id, auth }));
+ }
+ 
++function useAccountContext<T>(callback: (args: { customerId: string; customer: Customer; auth: AuthData }) => T): T {
++  const { user, auth } = useAccountStore.getState();
++
++  if (!user?.id || !auth?.jwt) throw new Error('user not logged in');
++
++  return callback({ customerId: user.id, customer: user, auth });
++}
++
+ function withAccountService<T>(
+-  callback: (args: { accountService: typeof inplayerAccountService | typeof cleengAccountService; config: Config; accessModel: AccessModel }) => T,
++  callback: (args: {
++    accountService: typeof inplayerAccountService | typeof cleengAccountService;
++    config: Config;
++    accessModel: AccessModel;
++    sandbox: boolean;
++  }) => T,
+ ): T {
+   const { config, accessModel } = useConfigStore.getState();
+-
+   const { cleeng, inplayer } = config.integrations;
+ 
+   if (inplayer?.clientId) {
+-    return callback({ accountService: inplayerAccountService, config, accessModel });
++    return callback({ accountService: inplayerAccountService, config, accessModel, sandbox: !!inplayer.useSandbox });
+   } else if (cleeng?.id) {
+-    return callback({ accountService: cleengAccountService, config, accessModel });
++    return callback({ accountService: cleengAccountService, config, accessModel, sandbox: !!cleeng.useSandbox });
+   }
+ 
+   throw new Error('No account service available');
+diff --git a/types/account.d.ts b/types/account.d.ts
+index 11e7ea225..5dc594d42 100644
+--- a/types/account.d.ts
++++ b/types/account.d.ts
+@@ -19,7 +19,7 @@ export type PayloadWithIPOverride = {
+   customerIP?: string;
+ };
+ 
+-export type LoginArgs = {
++export type AuthArgs = {
+   config: Config;
+   email: string;
+   password: string;
+@@ -70,6 +70,11 @@ export type RegisterPayload = PayloadWithIPOverride & {
+   externalData?: string;
+ };
+ 
++export type RegisterArgs = {
++  config: Config;
++  user: RegisterPayload;
++};
++
+ export type CaptureFirstNameLastName = {
+   firstName: string;
+   lastName: string;
+@@ -114,7 +119,9 @@ export type GetPublisherConsentsResponse = {
+ };
+ 
+ export type GetCustomerConsentsPayload = {
+-  customerId: string;
++  config: Config;
++  customer: Customer;
++  jwt: string;
+ };
+ 
+ export type GetCustomerConsentsResponse = {
+@@ -146,6 +153,7 @@ export type UpdateCustomerPayload = {
+   firstName?: string;
+   lastName?: string;
+   externalData?: ExternalData;
++  consents?: CustomerConsent[];
+ };
+ 
+ export type ExternalData = {
+@@ -154,7 +162,9 @@ export type ExternalData = {
+ };
+ 
+ export type UpdateCustomerConsentsPayload = {
+-  id?: string;
++  jwt: string;
++  config: Config;
++  customer: Customer;
+   consents: CustomerConsent[];
+ };
+ 
+@@ -170,6 +180,7 @@ export type Customer = {
+   lastLoginDate?: string;
+   lastUserIp: string;
+   firstName?: string;
++  metadata?: Record<string, unknown>;
+   lastName?: string;
+   fullName?: string;
+   externalId?: string;
+@@ -206,7 +217,7 @@ export type LocalesData = {
+ };
+ 
+ export type GetCaptureStatusPayload = {
+-  customerId: string;
++  customer: Customer;
+ };
+ 
+ export type GetCaptureStatusResponse = {
+@@ -236,19 +247,20 @@ export type Capture = {
+ };
+ 
+ export type UpdateCaptureAnswersPayload = {
+-  customerId: string;
++  customer: Customer;
+ } & Capture;
+ 
+ // TODO: Convert these all to generic non-cleeng calls
+-type Login = (args: LoginArgs) => Promise<{ auth: AuthData; user: Customer }>;
+-type Register = CleengRequest<RegisterPayload, AuthData>;
+-type GetPublisherConsents = CleengRequest<GetPublisherConsentsPayload, GetPublisherConsentsResponse>;
+-type GetCustomerConsents = CleengAuthRequest<GetCustomerConsentsPayload, GetCustomerConsentsResponse>;
++// type Login = CleengRequest<LoginPayload, AuthData>;
++type Login = (args: AuthArgs) => Promise<{ auth: AuthData; user: Customer }>;
++type Register = (args: AuthArgs) => Promise<{ auth: AuthData; user: Customer }>;
++type GetPublisherConsents = ServiceRequest<Config, GetPublisherConsentsResponse>;
++type GetCustomerConsents = ServiceRequest<GetCustomerConsentsPayload, GetCustomerConsentsResponse>;
++type UpdateCustomerConsents = ServiceRequest<UpdateCustomerConsentsPayload, never>;
+ type ResetPassword = CleengRequest<ResetPasswordPayload, Record<string, unknown>>;
+ type ChangePassword = CleengRequest<ChangePasswordPayload, Record<string, unknown>>;
+ type GetCustomer = CleengAuthRequest<GetCustomerPayload, Customer>;
+ type UpdateCustomer = CleengAuthRequest<UpdateCustomerPayload, Customer>;
+-type UpdateCustomerConsents = CleengAuthRequest<UpdateCustomerConsentsPayload, never>;
+ type RefreshToken = CleengRequest<RefreshTokenPayload, AuthData>;
+ type GetLocales = CleengEmptyRequest<LocalesData>;
+ type GetCaptureStatus = CleengAuthRequest<GetCaptureStatusPayload, GetCaptureStatusResponse>;
+diff --git a/types/cleeng.d.ts b/types/cleeng.d.ts
+index 69aa45728..2ded33f80 100644
+--- a/types/cleeng.d.ts
++++ b/types/cleeng.d.ts
+@@ -2,6 +2,7 @@ interface ApiResponse {
+   errors: string[];
+ }
+ type ServiceResponse<R> = { responseData: R } & ApiResponse;
++type ServiceRequest<P, R> = (payload: P) => Promise<ServiceResponse<R>>;
+ type CleengEmptyRequest<R> = (sandbox: boolean) => Promise<ServiceResponse<R>>;
+ type CleengEmptyAuthRequest<R> = (sandbox: boolean, jwt: string) => Promise<ServiceResponse<R>>;
+ type CleengRequest<P, R> = (payload: P, sandbox: boolean) => Promise<ServiceResponse<R>>;
+diff --git a/types/inplayer.d.ts b/types/inplayer.d.ts
+index 326ee1a6d..75b30a0da 100644
+--- a/types/inplayer.d.ts
++++ b/types/inplayer.d.ts
+@@ -2,3 +2,12 @@ export type InPlayerAuthData = {
+   access_token: string;
+   expires?: number;
+ };
++
++export type InPlayerError = {
++  response: {
++    data: {
++      code: number;
++      message: string;
++    };
++  };
++};

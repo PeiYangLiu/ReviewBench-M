@@ -1,0 +1,22 @@
+{
+  "bindings": [
+    {
+      "path": "/opt/reviewbench-assets/smithy-original/private/session/oracle-package/Package.swift",
+      "sha256": "842b7f57d0a8d0a1b69c67e655dbeb14cb0522ff11c1f1b557fa275c180e6830"
+    },
+    {
+      "path": "/opt/reviewbench-assets/smithy-original/private/session/oracle-package/Tests/WaiterOracleTests/WaiterOracleTests.swift",
+      "sha256": "a786d14c2b824fdfc5e213f913846857fc60ff90c2d9d75492ac6b26df9088fc"
+    },
+    {
+      "path": "/opt/reviewbench-assets/smithy-original/private/llvm_cov_to_json.py",
+      "sha256": "d125b6aed71a8c39166c3b5f128008aa208338538f8edd0ea0ae2f2b1e48a13a"
+    }
+  ],
+  "converter": "/opt/reviewbench-assets/smithy-original/private/llvm_cov_to_json.py",
+  "session_files": [
+    "oracle-package/Package.swift",
+    "oracle-package/Tests/WaiterOracleTests/WaiterOracleTests.swift"
+  ],
+  "session_root": "/opt/reviewbench-assets/smithy-original/private/session"
+}

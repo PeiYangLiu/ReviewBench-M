@@ -1,0 +1,38 @@
+{
+  "environment_file_replacements": [
+    {
+      "allow_missing": true,
+      "path": "Cargo.lock",
+      "reason": "Pin the March 2025-compatible narrowed dependency graph, including chrono 0.4.39, jobserver 0.1.32, and tempfile 3.15.0.",
+      "source": "session/021/Cargo.lock",
+      "source_sha256": "2f29bc14c0774771ddfbf3f8c038fcccd85b80304580e9d8cda20ac4bb169619"
+    }
+  ],
+  "session_files": [
+    {
+      "content": "use std::sync::Arc;\n\nuse bytes::Bytes;\nuse parquet::file::writer::SerializedFileWriter;\nuse parquet::schema::parser::parse_message_type;\n\nfn parquet_bytes() -> Bytes {\n    let schema = parse_message_type(\n        \"message oracle_schema { REQUIRED INT32 value; }\",\n    )\n    .unwrap();\n    let mut output = Vec::new();\n    let writer = SerializedFileWriter::new(\n        &mut output,\n        Arc::new(schema),\n        Default::default(),\n    )\n    .unwrap();\n    writer.close().unwrap();\n    Bytes::from(output)\n}\n\nuse std::ops::Range;\n\nuse futures::future::BoxFuture;\nuse futures::FutureExt;\nuse parquet::arrow::async_reader::{MetadataFetch, MetadataLoader};\nuse parquet::errors::Result;\n\nstruct MemoryFetch(Bytes);\n\nimpl MetadataFetch for MemoryFetch {\n    fn fetch(&mut self, range: Range<usize>) -> BoxFuture<'_, Result<Bytes>> {\n        let bytes = self.0.slice(range);\n        async move { Ok(bytes) }.boxed()\n    }\n}\n\n#[tokio::test]\nasync fn metadata_loader_reads_plain_footer() {\n    let bytes = parquet_bytes();\n    let loader = MetadataLoader::load(\n        MemoryFetch(bytes.clone()),\n        bytes.len(),\n        Some(bytes.len()),\n    )\n    .await\n    .unwrap();\n    let metadata = loader.finish();\n\n    assert_eq!(metadata.file_metadata().num_rows(), 0);\n    assert_eq!(metadata.file_metadata().schema_descr().num_columns(), 1);\n}\n",
+      "path": "parquet/tests/oracle_session.rs",
+      "purpose": "Load metadata from a real in-memory Parquet byte stream through the public deprecated async loader API."
+    }
+  ],
+  "environment_replacements": [
+    {
+      "new": "members = [\n    \"parquet\",\n]\n",
+      "old": "members = [\n    \"arrow\",\n    \"arrow-arith\",\n    \"arrow-array\",\n    \"arrow-avro\",\n    \"arrow-buffer\",\n    \"arrow-cast\",\n    \"arrow-csv\",\n    \"arrow-data\",\n    \"arrow-flight\",\n    \"arrow-flight/gen\",\n    \"arrow-integration-test\",\n    \"arrow-integration-testing\",\n    \"arrow-ipc\",\n    \"arrow-json\",\n    \"arrow-ord\",\n    \"arrow-row\",\n    \"arrow-schema\",\n    \"arrow-select\",\n    \"arrow-string\",\n    \"parquet\",\n    \"parquet_derive\",\n    \"parquet_derive_test\",\n]\n",
+      "path": "Cargo.toml",
+      "reason": "Narrow resolution and compilation to the reviewed Parquet package."
+    },
+    {
+      "new": "[dev-dependencies]\narrow = { workspace = true, default-features = false }\n\n",
+      "old": "[dev-dependencies]\nbase64 = { version = \"0.22\", default-features = false, features = [\"std\"] }\ncriterion = { version = \"0.5\", default-features = false }\nsnap = { version = \"1.0\", default-features = false }\ntempfile = { version = \"3.0\", default-features = false }\nbrotli = { version = \"7.0\", default-features = false, features = [\"std\"] }\nflate2 = { version = \"1.0\", default-features = false, features = [\"rust_backend\"] }\nlz4_flex = { version = \"0.11\", default-features = false, features = [\"std\", \"frame\"] }\nzstd = { version = \"0.13\", default-features = false }\nserde_json = { version = \"1.0\", features = [\"std\"], default-features = false }\narrow = { workspace = true, features = [\"ipc\", \"test_utils\", \"prettyprint\", \"json\"] }\ntokio = { version = \"1.0\", default-features = false, features = [\"macros\", \"rt-multi-thread\", \"io-util\", \"fs\"] }\nrand = { version = \"0.8\", default-features = false, features = [\"std\", \"std_rng\"] }\nobject_store = { version = \"0.11.0\", default-features = false, features = [\"azure\"] }\n\n",
+      "path": "parquet/Cargo.toml",
+      "reason": "Retain the manifest feature reference while excluding unrelated test-only clients and compression stacks from this public API session test."
+    },
+    {
+      "new": "",
+      "old": "[target.'cfg(target_family = \"wasm\")'.dev-dependencies]\nzstd-sys = { version = \">=2.0.0, <2.0.14\", default-features = false }\n\n",
+      "path": "parquet/Cargo.toml",
+      "reason": "Exclude an unrelated target-specific test dependency from the narrowed native session environment."
+    }
+  ]
+}

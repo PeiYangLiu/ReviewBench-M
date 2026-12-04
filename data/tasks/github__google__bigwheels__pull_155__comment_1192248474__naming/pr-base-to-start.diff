@@ -1,0 +1,1180 @@
+diff --git a/benchmarks/graphics_pipeline/main.cpp b/benchmarks/graphics_pipeline/main.cpp
+index e95d9f4e2..6ee2068e6 100644
+--- a/benchmarks/graphics_pipeline/main.cpp
++++ b/benchmarks/graphics_pipeline/main.cpp
+@@ -19,6 +19,7 @@
+ #include <array>
+ 
+ #include "ppx/ppx.h"
++#include "ppx/knob.h"
+ #include "ppx/timer.h"
+ #include "ppx/camera.h"
+ #include "ppx/graphics_util.h"
+@@ -46,18 +47,13 @@ static constexpr std::array<const char*, 3> kAvailablePsShaders = {
+ 
+ static constexpr uint32_t kPipelineCount = kAvailablePsShaders.size() * kAvailableVsShaders.size();
+ 
+-struct BenchmarkSettings
+-{
+-    int32_t vsShaderIndex = 0;
+-    int32_t psShaderIndex = 0;
+-};
+-
+ class ProjApp
+     : public ppx::Application
+ {
+ public:
+     virtual void Config(ppx::ApplicationSettings& settings) override;
+     virtual void Setup() override;
++    virtual void Knobs() override;
+     virtual void Render() override;
+ 
+ private:
+@@ -79,10 +75,10 @@ class ProjApp
+ 
+     struct Material
+     {
+-        grfx::PipelineInterfacePtr                                      pInterface;
+-        std::array<grfx::GraphicsPipelinePtr, kPipelineCount>           mPipelines;
+-        grfx::DescriptorSetPtr                                          pDescriptorSet;
+-        std::vector<Texture>                                            textures;
++        grfx::PipelineInterfacePtr                            pInterface;
++        std::array<grfx::GraphicsPipelinePtr, kPipelineCount> mPipelines;
++        grfx::DescriptorSetPtr                                pDescriptorSet;
++        std::vector<Texture>                                  textures;
+     };
+ 
+     struct Primitive
+@@ -111,20 +107,30 @@ class ProjApp
+     using RenderList   = std::unordered_map<Material*, std::vector<Object*>>;
+     using TextureCache = std::unordered_map<std::string, grfx::ImagePtr>;
+ 
+-    std::vector<PerFrame>                           mPerFrame;
+-    grfx::DescriptorPoolPtr                         mDescriptorPool;
+-    grfx::DescriptorSetLayoutPtr                    mSetLayout;
++    std::vector<PerFrame>                                         mPerFrame;
++    grfx::DescriptorPoolPtr                                       mDescriptorPool;
++    grfx::DescriptorSetLayoutPtr                                  mSetLayout;
+     std::array<grfx::ShaderModulePtr, kAvailableVsShaders.size()> mVsShaders;
+     std::array<grfx::ShaderModulePtr, kAvailablePsShaders.size()> mPsShaders;
+-    PerspCamera                                     mCamera;
+-    float3                                          mLightPosition = float3(10, 100, 10);
+-    BenchmarkSettings                               mBenchmarkSettings;
++    PerspCamera                                                   mCamera;
++    float3                                                        mLightPosition = float3(10, 100, 10);
+ 
+     std::vector<Material>  mMaterials;
+     std::vector<Primitive> mPrimitives;
+     std::vector<Object>    mObjects;
+     TextureCache           mTextureCache;
+ 
++private:
++    // Knobs
++    KnobStrDropdown*         pKnobVs = nullptr;
++    std::vector<std::string> knobChoicesVs;
++    KnobStrDropdown*         pKnobPs = nullptr;
++    std::vector<std::string> knobChoicesPs;
++    KnobIntSlider*           pKnobDrawcalls     = nullptr; // unimplemented
++    KnobStrDropdown*         pKnobVbRange       = nullptr; // unimplemented
++    std::vector<std::string> knobChoicesVbRange = {"Single Mesh", "All Meshes"};
++    KnobBoolCheckbox*        pKnobAlphaBlend    = nullptr; // unimplemented
++
+ private:
+     void LoadScene(
+         const std::filesystem::path& filename,
+@@ -189,6 +195,38 @@ void ProjApp::Config(ppx::ApplicationSettings& settings)
+     settings.grfx.swapchain.depthFormat = grfx::FORMAT_D32_FLOAT;
+ }
+ 
++void ProjApp::Knobs()
++{
++    // Knob definitions
++    for (auto vs : kAvailableVsShaders) {
++        knobChoicesVs.push_back(std::string(vs));
++    }
++    pKnobVs = mKnobManager.CreateKnob<ppx::KnobStrDropdown>(nullptr, "Vertex Shader", "vs", "placeholder", 0, knobChoicesVs);
++
++    for (auto ps : kAvailablePsShaders) {
++        knobChoicesPs.push_back(std::string(ps));
++    }
++    pKnobPs = mKnobManager.CreateKnob<ppx::KnobStrDropdown>(nullptr, "Pixel Shader", "ps", "placeholder", 0, knobChoicesPs);
++
++    pKnobDrawcalls = mKnobManager.CreateKnob<ppx::KnobIntSlider>(nullptr, "Drawcall Count (TODO)", "n_drawcalls", "placeholder", 10, 1, 3000, [this](int n) {
++        if (this->pKnobVbRange != nullptr) {
++            if (n == 1 && this->pKnobVbRange->GetIndex() == 1) { // if invalid combo (1 drawcall and "All Meshes")
++                this->pKnobVbRange->SetIndex(0);                 // Set other knob to "Single Mesh"
++            }
++        }
++    });
++
++    pKnobVbRange = mKnobManager.CreateKnob<ppx::KnobStrDropdown>(nullptr, "Per-Drawcall Vertex Buffer Range (TODO)", "per_drawcall_vb_range", "placeholder", 0, knobChoicesVbRange, [this](int n) {
++        if (this->pKnobDrawcalls != nullptr) {
++            if (n == 1 && this->pKnobDrawcalls->GetValue() == 1) { // if invalid combo ("All Meshes" and 1 drawcall)
++                this->pKnobDrawcalls->SetValue(2);                 // Set other knob to 2 drawcalls
++            }
++        }
++    });
++
++    pKnobAlphaBlend = mKnobManager.CreateKnob<ppx::KnobBoolCheckbox>(nullptr, "Alpha Blend", "alpha_blend", "placeholder", false);
++}
++
+ void ProjApp::LoadTexture(
+     const std::filesystem::path& gltfFolder,
+     const cgltf_texture_view&    textureView,
+@@ -625,11 +663,7 @@ void ProjApp::LoadNodes(
+ 
+ void ProjApp::Setup()
+ {
+-    const auto& cl_options         = GetExtraOptions();
+-    mBenchmarkSettings.vsShaderIndex = cl_options.GetExtraOptionValueOrDefault<int32_t>("vs-shader-index", 0);
+-    PPX_ASSERT_MSG(mBenchmarkSettings.vsShaderIndex >= 0 && static_cast<uint32_t>(mBenchmarkSettings.vsShaderIndex) < kAvailableVsShaders.size(), "vs-shader-index out of range.");
+-    mBenchmarkSettings.psShaderIndex = cl_options.GetExtraOptionValueOrDefault<int32_t>("ps-shader-index", 0);
+-    PPX_ASSERT_MSG(mBenchmarkSettings.psShaderIndex >= 0 && static_cast<uint32_t>(mBenchmarkSettings.psShaderIndex) < kAvailablePsShaders.size(), "ps-shader-index out of range.");
++    const auto& cl_options = GetExtraOptions();
+ 
+     // Cameras
+     {
+@@ -831,7 +865,7 @@ void ProjApp::Render()
+             frame.cmd->SetScissors(GetScissor());
+             frame.cmd->SetViewports(GetViewport());
+ 
+-            uint32_t pipeline_index = mBenchmarkSettings.vsShaderIndex * kAvailablePsShaders.size() + mBenchmarkSettings.psShaderIndex;
++            uint32_t pipeline_index = pKnobVs->GetIndex() * kAvailablePsShaders.size() + pKnobPs->GetIndex();
+             // Draw entities
+             for (auto& object : mObjects) {
+                 for (auto& renderable : object.renderables) {
+@@ -872,11 +906,7 @@ void ProjApp::UpdateGUI()
+     }
+ 
+     // GUI
+-    if (ImGui::Begin("Parameters")) {
+-        ImGui::Combo("Vertex Shader", &mBenchmarkSettings.vsShaderIndex, kAvailableVsShaders.data(), static_cast<int>(kAvailableVsShaders.size()));
+-        ImGui::Combo("Pixel Shader", &mBenchmarkSettings.psShaderIndex, kAvailablePsShaders.data(), static_cast<int>(kAvailablePsShaders.size()));
+-    }
+-    ImGui::End();
++    mKnobManager.DrawAllKnobs();
+ }
+ 
+ SETUP_APPLICATION(ProjApp)
+diff --git a/include/ppx/application.h b/include/ppx/application.h
+index 788ccf0d9..41f24ac61 100644
+--- a/include/ppx/application.h
++++ b/include/ppx/application.h
+@@ -23,6 +23,7 @@
+ #include "ppx/xr_component.h"
+ #include "ppx/fs.h"
+ #include "ppx/window.h"
++#include "ppx/knob.h"
+ 
+ #include <deque>
+ #include <filesystem>
+@@ -315,10 +316,12 @@ class Application
+     virtual void MouseDown(int32_t x, int32_t y, uint32_t buttons) {}                         // Mouse down event
+     virtual void MouseUp(int32_t x, int32_t y, uint32_t buttons) {}                           // Mouse up event
+     virtual void Scroll(float dx, float dy) {}                                                // Mouse wheel or touchpad scroll event
++    virtual void Knobs() {}
+     virtual void Render() {}
+ 
+ protected:
+     virtual void DispatchConfig();
++    virtual void DispatchKnobs();
+     virtual void DispatchSetup();
+     virtual void DispatchShutdown();
+     virtual void DispatchMove(int32_t x, int32_t y);
+@@ -485,6 +488,9 @@ class Application
+     uint32_t    mUISwapchainIndex           = 0;
+     uint32_t    mStereoscopicSwapchainIndex = 0;
+ #endif
++
++protected:
++    KnobManager mKnobManager = {};
+ };
+ 
+ const char* GetKeyCodeString(KeyCode code);
+diff --git a/include/ppx/command_line_parser.h b/include/ppx/command_line_parser.h
+index e99bd3ac2..35117e4f7 100644
+--- a/include/ppx/command_line_parser.h
++++ b/include/ppx/command_line_parser.h
+@@ -161,10 +161,14 @@ class CommandLineParser
+     std::optional<ParsingError> Parse(int argc, const char* argv[]);
+     const CliOptions&           GetOptions() const { return mOpts; }
+     std::string                 GetUsageMsg() const { return mUsageMsg; }
++    void                        AppendUsageMsg(const std::string& additionalMsg)
++    {
++        mUsageMsg += additionalMsg;
++    }
+ 
+ private:
+-    CliOptions        mOpts;
+-    const std::string mUsageMsg = R"(
++    CliOptions  mOpts;
++    std::string mUsageMsg = R"(
+ --help                        Prints this help message and exits.
+ 
+ --deterministic               Disable non-deterministic behaviors, like clocks.
+diff --git a/include/ppx/knob.h b/include/ppx/knob.h
+new file mode 100644
+index 000000000..e6f76b82f
+--- /dev/null
++++ b/include/ppx/knob.h
+@@ -0,0 +1,284 @@
++// Copyright 2023 Google LLC
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     https://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#ifndef ppx_knob_h
++#define ppx_knob_h
++
++#include "ppx/command_line_parser.h"
++#include "ppx/config.h"
++#include "ppx/log.h"
++
++#include <functional>
++#include <iostream>
++#include <unordered_set>
++#include <vector>
++
++namespace ppx {
++
++// ---------------------------------------------------------------------------------------------
++// Knob Classes
++// ---------------------------------------------------------------------------------------------
++
++// Knob is an abstract class which contains common features for all knobs and knob hierarchy
++class Knob
++{
++public:
++    Knob(const std::string& displayName, const std::string& flagName, const std::string& flagDesc)
++        : mDisplayName(displayName), mFlagName(flagName), mFlagDesc(flagDesc) {}
++
++    std::string GetDisplayName() const { return mDisplayName; }
++    std::string GetFlagName() const { return mFlagName; }
++    std::string GetFlagDesc() const { return mFlagDesc; }
++
++    // Child knobs are displayed in the UI below their parent and slightly indented
++    void               AddChild(Knob* pChild) { mChildren.push_back(pChild); }
++    std::vector<Knob*> GetChildren() const { return mChildren; }
++
++    virtual void Draw() = 0;
++
++    // Flag description in usage message
++    virtual std::string FlagText() const = 0;
++
++    // Updates knob value from commandline flag
++    virtual Result UpdateFromFlag(const CliOptions& opts) = 0;
++
++    // Default values are the values when the application starts. The knobs can be reset to default by a button in the UI
++    virtual void ResetToDefault() = 0;
++
++protected:
++    std::string        mDisplayName;
++    std::string        mFlagName;
++    std::string        mFlagDesc;
++    std::vector<Knob*> mChildren;
++};
++
++// KnobBoolCheckbox is a boolean knob that will be displayed as a checkbox in the UI
++class KnobBoolCheckbox
++    : public Knob
++{
++public:
++    KnobBoolCheckbox(const std::string& displayName, const std::string& flagName, const std::string& flagDesc, bool defaultValue, std::function<void(bool)> callback = NULL)
++        : Knob(displayName, flagName, flagDesc)
++    {
++        mCallback = callback;
++        SetValue(defaultValue, true);
++    }
++
++    void Draw() override;
++    void ResetToDefault() override { SetValue(mDefaultValue); }
++
++    // FlagText format:
++    // --flag_name <true|false> : flag description
++    std::string FlagText() const override;
++
++    // Updates mValue and mDefaultValue, expected flag format:
++    // --flag_name <true|false>
++    Result UpdateFromFlag(const CliOptions& opts) override;
++
++    bool GetValue() const { return mValue; }
++
++    // Used for when mValue needs to be updated outside of UI
++    // If newVal is valid:
++    // - If updateDefault, mDefaultValue is updated
++    // - If newVal is different from mValue:
++    //   - mValue is updated
++    //   - mCallback is triggered
++    void SetValue(bool newVal, bool updateDefault = false);
++
++private:
++    bool mValue;
++    bool mDefaultValue;
++
++    // mCallback will be called on the new bool value every time it is toggled in the UI, or updated with SetValue()
++    std::function<void(bool)> mCallback;
++};
++
++// KnobIntSlider is an int knob that will be displayed as a slider in the UI
++// ImGui sliders can also become input boxes with ctrl + right click
++class KnobIntSlider
++    : public Knob
++{
++public:
++    KnobIntSlider(const std::string& displayName, const std::string& flagName, const std::string& flagDesc, int defaultValue, int minValue, int maxValue, std::function<void(int)> callback = NULL)
++        : Knob(displayName, flagName, flagDesc)
++    {
++        if (minValue >= maxValue) {
++            PPX_LOG_FATAL(flagName << " KnobIntSlider: slider invalid range " << minValue << "~" << maxValue);
++        }
++        mMinValue = minValue;
++        mMaxValue = maxValue;
++        mCallback = callback;
++        SetValue(defaultValue, true);
++    }
++
++    void Draw() override;
++    void ResetToDefault() override { SetValue(mDefaultValue); }
++
++    // FlagText format:
++    // --flag_name <mMinValue~mMaxValue> : flag description
++    std::string FlagText() const override;
++
++    // Updates mValue and mDefaultValue, expected flag format:
++    // --flag_name <int>
++    Result UpdateFromFlag(const CliOptions& opts) override;
++
++    int GetValue() const { return mValue; }
++
++    // Used for when mValue needs to be updated outside of UI
++    // Returns success if newVal is valid, fails otherwise
++    // If newVal is valid:
++    // - If updateDefault, mDefaultValue is updated
++    // - If newVal is different from mValue:
++    //   - mValue is updated
++    //   - mCallback is triggered
++    Result SetValue(int newVal, bool updateDefault = false);
++
++private:
++    int mValue;
++    int mDefaultValue;
++
++    // mValue will be clamped to the mMinValue to mMaxValue range, inclusive
++    int mMinValue;
++    int mMaxValue;
++
++    // mCallback will be called on the new int value every time the slider is deselected in the UI, or updated with SetIntValue()
++    std::function<void(int)> mCallback;
++};
++
++// KnobStrDropdown is an int knob that will be displayed as a dropdown in the UI
++// The knob stores the index of a selected choice from a list of allowed strings
++class KnobStrDropdown
++    : public Knob
++{
++public:
++    KnobStrDropdown(const std::string& displayName, const std::string& flagName, const std::string& flagDesc, int defaultIndex, const std::vector<std::string>& choices, std::function<void(int)> callback = NULL)
++        : Knob(displayName, flagName, flagDesc)
++    {
++        if (choices.size() < 1) {
++            PPX_LOG_FATAL(flagName << " KnobStrDropdown: too few allowed choices");
++        }
++        mChoices  = choices;
++        mCallback = callback;
++        auto res  = SetIndex(defaultIndex, true);
++        if (res != SUCCESS)
++            PPX_LOG_FATAL(flagName << "cannot be initialized");
++    }
++
++    void Draw() override;
++    void ResetToDefault() override { SetIndex(mDefaultIndex); }
++
++    // FlagText format:
++    // --flag_name <"choice1"|"choice2"|...> : flag description
++    std::string FlagText() const override;
++
++    // Updates mIndex and mDefaultIndex, expected flag format:
++    // --flag_name <str>
++    Result UpdateFromFlag(const CliOptions& opts) override;
++
++    int         GetIndex() const { return mIndex; }
++    std::string GetStr() const { return mChoices[mIndex]; }
++
++    // Used for when mIndex needs to be updated outside of UI
++    // Returns success if newI is valid, fails otherwise
++    // If newI is valid:
++    // - If updateDefault, mDefaultIndex is updated
++    // - If newI is different from mIndex:
++    //   - mIndex is updated
++    //   - mCallback is triggered
++    Result SetIndex(int newI, bool updateDefault = false);
++
++    // Used for setting from flags, will set mIndex to appropriate value if newVal matches a choice exactly
++    // Updates mDefaultIndex, mIndex, and calls mCallback with the same logic as above
++    Result SetIndex(std::string newVal, bool updateDefault = false);
++
++private:
++    // mIndex indicates which of the mChoices is selected
++    int                      mIndex;
++    int                      mDefaultIndex;
++    std::vector<std::string> mChoices;
++
++    // mCallback will be called on the new index every time the dropdown is deselected in the UI, or updated with SetIndex()
++    std::function<void(int)> mCallback;
++};
++
++// KnobManager owns the knobs in an application
++class KnobManager
++{
++public:
++    KnobManager() {}
++    virtual ~KnobManager();
++    KnobManager(const KnobManager&)            = delete;
++    KnobManager& operator=(const KnobManager&) = delete;
++
++    // Utilities
++    bool IsEmpty() { return mRoots.empty(); }
++    void ResetAllToDefault();
++
++    // Create knobs
++    template <typename T, typename... ArgsT>
++    T* CreateKnob(Knob* parent, ArgsT... args)
++    {
++        T* knobPtr = new T(std::forward<ArgsT>(args)...);
++
++        // Reject invalid flagName
++        std::string flagName = knobPtr->GetFlagName();
++        for (auto& ch : flagName) {
++            if (isspace(ch)) {
++                PPX_LOG_ERROR("\"" << flagName << "\" cannot be created as it has whitespace");
++                return nullptr;
++            }
++        }
++        if (mFlagNames.count(flagName) > 0) {
++            PPX_LOG_ERROR(flagName << " already exists and cannot be defined again");
++            return nullptr;
++        }
++
++        // Store knob in members
++        mFlagNames.insert(flagName);
++        mKnobs.push_back(knobPtr);
++        if (parent != nullptr) {
++            parent->AddChild(knobPtr);
++        }
++        else {
++            mRoots.push_back(knobPtr);
++        }
++
++        PPX_LOG_INFO("Created knob " << flagName);
++        return knobPtr;
++    }
++
++    // ImGUI
++    void DrawAllKnobs(bool inExistingWindow = false);
++
++    // Command-line flags
++    std::string GetUsageMsg();
++    Result      UpdateFromFlags(const CliOptions& opts);
++
++private:
++    // mRoots is used for drawing with hierarchy
++    std::vector<Knob*> mRoots;
++
++    // mKnobs is used for operations that affect all knobs
++    // Knobs are added on creation and never deleted until knobManager is destroyed
++    std::vector<Knob*> mKnobs;
++
++    // mFlagNames is kept to prevent multiple knobs having the same mFlagName
++    std::unordered_set<std::string> mFlagNames;
++};
++
++void DrawKnobs(const std::vector<Knob*>& knobPtrs);
++
++} // namespace ppx
++
++#endif // ppx_knob_h
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 341a446fe..101f724bd 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -160,6 +160,7 @@ list(
+     ${INC_DIR}/ppx/geometry.h
+     ${INC_DIR}/ppx/graphics_util.h
+     ${INC_DIR}/ppx/imgui_impl.h
++    ${INC_DIR}/ppx/knob.h
+     ${INC_DIR}/ppx/log.h
+     ${INC_DIR}/ppx/metrics.h
+     ${INC_DIR}/ppx/mipmap.h
+@@ -193,6 +194,7 @@ list(
+     ${SRC_DIR}/ppx/geometry.cpp
+     ${SRC_DIR}/ppx/graphics_util.cpp
+     ${SRC_DIR}/ppx/imgui_impl.cpp
++    ${SRC_DIR}/ppx/knob.cpp
+     ${SRC_DIR}/ppx/log.cpp
+     ${SRC_DIR}/ppx/math_config.cpp
+     ${SRC_DIR}/ppx/metrics.cpp
+diff --git a/src/ppx/application.cpp b/src/ppx/application.cpp
+index b3f094b78..f86dfff24 100644
+--- a/src/ppx/application.cpp
++++ b/src/ppx/application.cpp
+@@ -659,6 +659,11 @@ void Application::DispatchConfig()
+     }
+ }
+ 
++void Application::DispatchKnobs()
++{
++    Knobs();
++}
++
+ void Application::DispatchSetup()
+ {
+     Setup();
+@@ -937,11 +942,29 @@ int Application::Run(int argc, char** argv)
+     }
+     mStandardOptions = mCommandLineParser.GetOptions().GetStandardOptions();
+ 
++    // Knobs need to be set up before commandline parsing.
++    DispatchKnobs();
++
++    // Append Knob flags to usage message
++    if (!mKnobManager.IsEmpty()) {
++        mCommandLineParser.AppendUsageMsg(mKnobManager.GetUsageMsg());
++    }
++
+     if (mStandardOptions.help) {
+         PPX_LOG_INFO(mCommandLineParser.GetUsageMsg());
+         return EXIT_SUCCESS;
+     }
+ 
++    // Parse knobs
++    if (!mKnobManager.IsEmpty()) {
++        auto options = mCommandLineParser.GetOptions();
++        auto res     = mKnobManager.UpdateFromFlags(options);
++        if (res != SUCCESS) {
++            PPX_ASSERT_MSG(false, "Unable to parse command line arguments for knobs: " << res);
++            return EXIT_FAILURE;
++        }
++    }
++
+     // Call config.
+     // Put this early because it might disable the display.
+     DispatchConfig();
+diff --git a/src/ppx/knob.cpp b/src/ppx/knob.cpp
+new file mode 100644
+index 000000000..4d7557ac3
+--- /dev/null
++++ b/src/ppx/knob.cpp
+@@ -0,0 +1,260 @@
++// Copyright 2023 Google LLC
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     https://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#include "ppx/imgui_impl.h"
++#include "ppx/knob.h"
++
++#include <cstring>
++
++namespace ppx {
++
++// -------------------------------------------------------------------------------------------------
++// KnobBoolCheckbox
++// -------------------------------------------------------------------------------------------------
++
++void KnobBoolCheckbox::Draw()
++{
++    bool changed = ImGui::Checkbox(mDisplayName.c_str(), &mValue);
++    if (changed && mCallback) {
++        mCallback(mValue);
++    }
++}
++
++std::string KnobBoolCheckbox::FlagText() const
++{
++    return "--" + mFlagName + " <true|false> : " + mFlagDesc + "\n";
++}
++
++Result KnobBoolCheckbox::UpdateFromFlag(const CliOptions& opts)
++{
++    SetValue(opts.GetExtraOptionValueOrDefault(mFlagName, mValue), true);
++    return SUCCESS;
++}
++
++void KnobBoolCheckbox::SetValue(bool newVal, bool updateDefault)
++{
++    // update mDefaultValue
++    if (updateDefault)
++        mDefaultValue = newVal;
++
++    // update mValue and trigger mCallback
++    if (newVal != mValue) {
++        mValue = newVal;
++        if (mCallback)
++            mCallback(mValue);
++    }
++}
++
++// -------------------------------------------------------------------------------------------------
++// KnobIntSlider
++// -------------------------------------------------------------------------------------------------
++
++void KnobIntSlider::Draw()
++{
++    ImGui::SliderInt(mDisplayName.c_str(), &mValue, mMinValue, mMaxValue, NULL, ImGuiSliderFlags_AlwaysClamp);
++
++    if (ImGui::IsItemDeactivatedAfterEdit() && mCallback) {
++        mCallback(mValue);
++    }
++}
++
++std::string KnobIntSlider::FlagText() const
++{
++    return "--" + mFlagName + " <" + std::to_string(mMinValue) + "~" + std::to_string(mMaxValue) + "> : " + mFlagDesc + "\n";
++}
++
++Result KnobIntSlider::UpdateFromFlag(const CliOptions& opts)
++{
++    int    newVal = opts.GetExtraOptionValueOrDefault(mFlagName, mValue);
++    Result res    = SetValue(newVal, true);
++    if (res != SUCCESS) {
++        PPX_LOG_ERROR(mFlagName << " invalid commandline flag value: " << newVal);
++        return ERROR_OUT_OF_RANGE;
++    }
++    return SUCCESS;
++}
++
++Result KnobIntSlider::SetValue(int newVal, bool updateDefault)
++{
++    if (newVal < mMinValue || newVal > mMaxValue) {
++        PPX_LOG_ERROR(mFlagName << " cannot be set to " << newVal << " because it's out of range " << mMinValue << "~" << mMaxValue);
++        return ERROR_OUT_OF_RANGE;
++    }
++
++    // update mDefaultValue
++    if (updateDefault)
++        mDefaultValue = newVal;
++
++    // update mValue and trigger mCallback
++    if (newVal != mValue) {
++        mValue = newVal;
++        if (mCallback)
++            mCallback(mValue);
++    }
++
++    return SUCCESS;
++}
++
++// -------------------------------------------------------------------------------------------------
++// KnobStrDropdown
++// -------------------------------------------------------------------------------------------------
++
++void KnobStrDropdown::Draw()
++{
++    if (ImGui::BeginCombo(mDisplayName.c_str(), mChoices.at(mIndex).c_str())) {
++        for (int i = 0; i < mChoices.size(); ++i) {
++            bool isSelected = (i == mIndex);
++            if (ImGui::Selectable(mChoices.at(i).c_str(), isSelected)) {
++                if (i != mIndex) { // A new choice is selected
++                    mIndex = i;
++                    if (mCallback)
++                        mCallback(mIndex);
++                }
++            }
++            if (isSelected) {
++                ImGui::SetItemDefaultFocus();
++            }
++        }
++        ImGui::EndCombo();
++    }
++}
++
++std::string KnobStrDropdown::FlagText() const
++{
++    std::string choiceStr = "";
++    for (auto choice : mChoices) {
++        choiceStr += '\"' + choice + '\"' + "|";
++    }
++    if (!choiceStr.empty())
++        choiceStr.erase(choiceStr.size() - 1);
++    return "--" + mFlagName + " <" + choiceStr + "> : " + mFlagDesc + "\n";
++}
++
++Result KnobStrDropdown::UpdateFromFlag(const CliOptions& opts)
++{
++    std::string newVal = opts.GetExtraOptionValueOrDefault(mFlagName, GetStr());
++    Result      res    = SetIndex(newVal, true);
++    if (res != SUCCESS) {
++        PPX_LOG_ERROR(mFlagName << " invalid commandline flag value: " << newVal);
++        return ERROR_OUT_OF_RANGE;
++    }
++    return SUCCESS;
++}
++
++Result KnobStrDropdown::SetIndex(int newI, bool updateDefault)
++{
++    if (newI < 0 || newI >= mChoices.size()) {
++        PPX_LOG_ERROR(mFlagName << " does not have this index in allowed choices: " << newI);
++        return ERROR_ELEMENT_NOT_FOUND;
++    }
++
++    // update mDefaultIndex
++    if (updateDefault)
++        mDefaultIndex = newI;
++
++    // update mIndex and trigger mCallback
++    if (newI != mIndex) {
++        mIndex = newI;
++        if (mCallback)
++            mCallback(mIndex);
++    }
++
++    return SUCCESS;
++}
++
++Result KnobStrDropdown::SetIndex(std::string newVal, bool updateDefault)
++{
++    auto temp = std::find(mChoices.begin(), mChoices.end(), newVal);
++    if (temp == mChoices.end()) {
++        PPX_LOG_ERROR(mFlagName << " does not have this value in allowed range: " << newVal);
++        return ERROR_ELEMENT_NOT_FOUND;
++    }
++
++    mIndex = static_cast<int>(temp - mChoices.begin());
++    if (updateDefault)
++        mDefaultIndex = mIndex;
++    if (mCallback)
++        mCallback(mIndex);
++    return SUCCESS;
++}
++
++// -------------------------------------------------------------------------------------------------
++// KnobManager
++// -------------------------------------------------------------------------------------------------
++
++KnobManager::~KnobManager()
++{
++    for (auto knobPtr : mKnobs) {
++        delete knobPtr;
++    }
++}
++
++void KnobManager::ResetAllToDefault()
++{
++    for (auto knobPtr : mKnobs) {
++        knobPtr->ResetToDefault();
++    }
++}
++
++void KnobManager::DrawAllKnobs(bool inExistingWindow)
++{
++    if (!inExistingWindow)
++        ImGui::Begin("Knobs");
++
++    DrawKnobs(mRoots);
++
++    if (ImGui::Button("Reset to Default Values")) {
++        ResetAllToDefault();
++    }
++
++    if (!inExistingWindow)
++        ImGui::End();
++}
++
++std::string KnobManager::GetUsageMsg()
++{
++    std::string usageMsg = "\nApplication-specific flags\n";
++    for (auto knobPtr : mKnobs) {
++        usageMsg += knobPtr->FlagText();
++    }
++    return usageMsg;
++}
++
++Result KnobManager::UpdateFromFlags(const CliOptions& opts)
++{
++    for (auto knobPtr : mKnobs) {
++        Result res = knobPtr->UpdateFromFlag(opts);
++        if (res != SUCCESS)
++            return res;
++    }
++    return SUCCESS;
++}
++
++// -------------------------------------------------------------------------------------------------
++// Helper functions
++// -------------------------------------------------------------------------------------------------
++
++void DrawKnobs(const std::vector<Knob*>& knobPtrs)
++{
++    for (auto knobPtr : knobPtrs) {
++        knobPtr->Draw();
++        if (!(knobPtr->GetChildren().empty())) {
++            ImGui::Indent();
++            DrawKnobs(knobPtr->GetChildren());
++            ImGui::Unindent();
++        }
++    }
++}
++
++} // namespace ppx
+diff --git a/src/test/CMakeLists.txt b/src/test/CMakeLists.txt
+index a8613b7ea..91bcfe4d0 100644
+--- a/src/test/CMakeLists.txt
++++ b/src/test/CMakeLists.txt
+@@ -47,6 +47,7 @@ list(
+     APPEND TEST_SOURCES
+     command_line_parser_test.cpp
+     format_test.cpp
++    knob_test.cpp
+     log_console_test.cpp
+     metrics_test.cpp
+     ppm_export_test.cpp
+diff --git a/src/test/knob_test.cpp b/src/test/knob_test.cpp
+new file mode 100644
+index 000000000..3a9a9a840
+--- /dev/null
++++ b/src/test/knob_test.cpp
+@@ -0,0 +1,325 @@
++// Copyright 2023 Google LLC
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     https://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#include "gtest/gtest.h"
++
++#include "ppx/knob.h"
++
++#include <sstream>
++
++// ---------------------------------------------------------------------------------------------
++// Fixture
++// ---------------------------------------------------------------------------------------------
++
++class KnobTestFixture : public ::testing::Test
++{
++protected:
++    void SetUp() override
++    {
++        ppx::Log::Initialize(ppx::LOG_MODE_CONSOLE, nullptr);
++    }
++
++    void TearDown() override
++    {
++        ppx::Log::Shutdown();
++    }
++};
++
++class KnobManagerTestFixture : public ::testing::Test
++{
++protected:
++    void SetUp() override
++    {
++        ppx::Log::Initialize(ppx::LOG_MODE_CONSOLE, nullptr);
++    }
++
++    void TearDown() override
++    {
++        ppx::Log::Shutdown();
++    }
++
++protected:
++    ppx::KnobManager km;
++};
++
++namespace ppx {
++
++// -------------------------------------------------------------------------------------------------
++// Knob (Abstract class, so using KnobBoolCheckbox to test)
++// -------------------------------------------------------------------------------------------------
++
++TEST_F(KnobTestFixture, Knob_ParentChild)
++{
++    KnobBoolCheckbox boolKnob1 = KnobBoolCheckbox("Knob Name 1", "flag_name1", "description1", true);
++    KnobBoolCheckbox boolKnob2 = KnobBoolCheckbox("Knob Name 2", "flag_name2", "description2", false);
++    boolKnob1.AddChild(&boolKnob2);
++    auto children = boolKnob1.GetChildren();
++    EXPECT_FALSE(children.empty());
++    EXPECT_EQ(children.front()->GetFlagName(), "flag_name2");
++}
++
++// -------------------------------------------------------------------------------------------------
++// KnobBoolCheckbox
++// -------------------------------------------------------------------------------------------------
++
++TEST_F(KnobTestFixture, KnobBoolCheckbox_CreateNoCallback)
++{
++    KnobBoolCheckbox boolKnob = KnobBoolCheckbox("Knob Name 1", "flag_name1", "description1", true);
++    EXPECT_EQ(boolKnob.GetDisplayName(), "Knob Name 1");
++    EXPECT_EQ(boolKnob.GetFlagName(), "flag_name1");
++    EXPECT_EQ(boolKnob.GetFlagDesc(), "description1");
++    EXPECT_EQ(boolKnob.GetValue(), true);
++    EXPECT_EQ(boolKnob.FlagText(), "--flag_name1 <true|false> : description1\n");
++}
++
++TEST_F(KnobTestFixture, KnobBoolCheckbox_SetBoolValue)
++{
++    KnobBoolCheckbox boolKnob = KnobBoolCheckbox("Knob Name 1", "flag_name1", "description1", false);
++    boolKnob.SetValue(true);
++    EXPECT_EQ(boolKnob.GetValue(), true);
++}
++
++TEST_F(KnobTestFixture, KnobBoolCheckbox_ResetToDefault)
++{
++    KnobBoolCheckbox boolKnob = KnobBoolCheckbox("Knob Name 1", "flag_name1", "description1", true);
++    EXPECT_EQ(boolKnob.GetValue(), true);
++    boolKnob.SetValue(false);
++    EXPECT_EQ(boolKnob.GetValue(), false);
++    boolKnob.ResetToDefault();
++    EXPECT_EQ(boolKnob.GetValue(), true);
++}
++
++TEST_F(KnobTestFixture, KnobBoolCheckbox_CreateCallback)
++{
++    bool             tester   = false;
++    bool*            pTester  = &tester;
++    KnobBoolCheckbox boolKnob = KnobBoolCheckbox("Knob Name 1", "flag_name1", "description1", false, [pTester](bool b) { *pTester = b; });
++    boolKnob.SetValue(true); // trigger callback
++    EXPECT_EQ(tester, true);
++}
++
++// -------------------------------------------------------------------------------------------------
++// KnobIntSlider
++// -------------------------------------------------------------------------------------------------
++
++TEST_F(KnobTestFixture, KnobIntSlider_CreateNoCallback)
++{
++    KnobIntSlider intKnob = KnobIntSlider("Knob Name 1", "flag_name1", "description1", 5, 0, 10);
++    EXPECT_EQ(intKnob.GetDisplayName(), "Knob Name 1");
++    EXPECT_EQ(intKnob.GetFlagName(), "flag_name1");
++    EXPECT_EQ(intKnob.GetFlagDesc(), "description1");
++    EXPECT_EQ(intKnob.GetValue(), 5);
++    EXPECT_EQ(intKnob.FlagText(), "--flag_name1 <0~10> : description1\n");
++}
++
++TEST_F(KnobTestFixture, KnobIntSlider_SetIntValue)
++{
++    KnobIntSlider intKnob = KnobIntSlider("Knob Name 1", "flag_name1", "description1", 5, 0, 10);
++    auto          res     = intKnob.SetValue(10);
++    EXPECT_EQ(res, SUCCESS);
++    EXPECT_EQ(intKnob.GetValue(), 10);
++
++    // Below min, should not be set
++    res = intKnob.SetValue(-3);
++    EXPECT_EQ(res, ERROR_OUT_OF_RANGE);
++    EXPECT_EQ(intKnob.GetValue(), 10);
++
++    // Above max, should not be set
++    res = intKnob.SetValue(22);
++    EXPECT_EQ(res, ERROR_OUT_OF_RANGE);
++    EXPECT_EQ(intKnob.GetValue(), 10);
++}
++
++TEST_F(KnobTestFixture, KnobIntSlider_ResetToDefault)
++{
++    KnobIntSlider intKnob = KnobIntSlider("Knob Name 1", "flag_name1", "description1", 5, 0, 10);
++    EXPECT_EQ(intKnob.GetValue(), 5);
++    auto res = intKnob.SetValue(8);
++    EXPECT_EQ(res, SUCCESS);
++    EXPECT_EQ(intKnob.GetValue(), 8);
++    intKnob.ResetToDefault();
++    EXPECT_EQ(intKnob.GetValue(), 5);
++}
++
++TEST_F(KnobTestFixture, KnobIntSlider_CreateCallback)
++{
++    int           tester  = 0;
++    int*          pTester = &tester;
++    KnobIntSlider intKnob = KnobIntSlider("Knob Name 1", "flag_name1", "description1", 5, 0, 10, [pTester](int i) { *pTester = i; });
++    auto          res     = intKnob.SetValue(8); // trigger callback
++    EXPECT_EQ(res, SUCCESS);
++    EXPECT_EQ(tester, 8);
++}
++
++// -------------------------------------------------------------------------------------------------
++// KnobStrDropdown
++// -------------------------------------------------------------------------------------------------
++
++TEST_F(KnobTestFixture, KnobStrDropdown_CreateNoCallback)
++{
++    std::vector<std::string> choices = {"c1", "c2"};
++    KnobStrDropdown          strKnob = KnobStrDropdown("Knob Name 1", "flag_name1", "description1", 1, choices);
++    EXPECT_EQ(strKnob.GetDisplayName(), "Knob Name 1");
++    EXPECT_EQ(strKnob.GetFlagName(), "flag_name1");
++    EXPECT_EQ(strKnob.GetFlagDesc(), "description1");
++    EXPECT_EQ(strKnob.GetIndex(), 1);
++    EXPECT_EQ(strKnob.GetStr(), "c2");
++    EXPECT_EQ(strKnob.FlagText(), "--flag_name1 <\"c1\"|\"c2\"> : description1\n");
++}
++
++TEST_F(KnobTestFixture, KnobStrDropdown_SetIndexInt)
++{
++    std::vector<std::string> choices = {"c1", "c2"};
++    KnobStrDropdown          strKnob = KnobStrDropdown("Knob Name 1", "flag_name1", "description1", 1, choices);
++    auto                     res     = strKnob.SetIndex(0);
++    EXPECT_EQ(res, SUCCESS);
++    EXPECT_EQ(strKnob.GetIndex(), 0);
++
++    // Below min, should not be set
++    res = strKnob.SetIndex(-3);
++    EXPECT_EQ(res, ERROR_ELEMENT_NOT_FOUND);
++    EXPECT_EQ(strKnob.GetIndex(), 0);
++
++    // Above max, should not be set
++    res = strKnob.SetIndex(2);
++    EXPECT_EQ(res, ERROR_ELEMENT_NOT_FOUND);
++    EXPECT_EQ(strKnob.GetIndex(), 0);
++}
++
++TEST_F(KnobTestFixture, KnobStrDropdown_SetIndexStr)
++{
++    std::vector<std::string> choices = {"c1", "c2"};
++    KnobStrDropdown          strKnob = KnobStrDropdown("Knob Name 1", "flag_name1", "description1", 1, choices);
++    auto                     res     = strKnob.SetIndex("c1");
++    EXPECT_EQ(res, SUCCESS);
++    EXPECT_EQ(strKnob.GetIndex(), 0);
++    EXPECT_EQ(strKnob.GetStr(), "c1");
++
++    // Not in choices, should not be set
++    res = strKnob.SetIndex("c3");
++    EXPECT_EQ(res, ERROR_ELEMENT_NOT_FOUND);
++    EXPECT_EQ(strKnob.GetIndex(), 0);
++    EXPECT_EQ(strKnob.GetStr(), "c1");
++}
++
++TEST_F(KnobTestFixture, KnobStrDropdown_ResetToDefault)
++{
++    std::vector<std::string> choices = {"c1", "c2"};
++    KnobStrDropdown          strKnob = KnobStrDropdown("Knob Name 1", "flag_name1", "description1", 1, choices);
++    EXPECT_EQ(strKnob.GetIndex(), 1);
++    auto res = strKnob.SetIndex(0);
++    EXPECT_EQ(res, SUCCESS);
++    EXPECT_EQ(strKnob.GetIndex(), 0);
++    strKnob.ResetToDefault();
++    EXPECT_EQ(strKnob.GetIndex(), 1);
++}
++
++TEST_F(KnobTestFixture, KnobStrDropdown_CreateCallback)
++{
++    int                      tester  = 1;
++    int*                     pTester = &tester;
++    std::vector<std::string> choices = {"c1", "c2"};
++    KnobStrDropdown          strKnob = KnobStrDropdown("Knob Name 1", "flag_name1", "description1", 1, choices, [pTester](int i) { *pTester = i; });
++    auto                     res     = strKnob.SetIndex(0); // trigger callback
++    EXPECT_EQ(res, SUCCESS);
++    EXPECT_EQ(tester, 0);
++}
++
++// -------------------------------------------------------------------------------------------------
++// KnobManager
++// -------------------------------------------------------------------------------------------------
++
++TEST_F(KnobManagerTestFixture, KnobManager_Create)
++{
++    EXPECT_TRUE(km.IsEmpty());
++}
++
++TEST_F(KnobManagerTestFixture, KnobManager_CreateBoolCheckbox)
++{
++    KnobBoolCheckbox* boolKnobPtr = km.CreateKnob<KnobBoolCheckbox>(nullptr, "Knob Name 1", "flag_name1", "description1", true);
++    EXPECT_EQ(boolKnobPtr->GetValue(), true);
++}
++
++TEST_F(KnobManagerTestFixture, KnobManager_CreateIntSlider)
++{
++    KnobIntSlider* intKnobPtr = km.CreateKnob<KnobIntSlider>(nullptr, "Knob Name 1", "flag_name1", "description1", 5, 0, 10);
++    EXPECT_EQ(intKnobPtr->GetValue(), 5);
++}
++
++TEST_F(KnobManagerTestFixture, KnobManager_CreateStrDropdown)
++{
++    std::vector<std::string> choices    = {"c1", "c2", "c3"};
++    KnobStrDropdown*         strKnobPtr = km.CreateKnob<KnobStrDropdown>(nullptr, "Knob Name 1", "flag_name1", "description1", 1, choices);
++    EXPECT_EQ(strKnobPtr->GetIndex(), 1);
++}
++
++TEST_F(KnobManagerTestFixture, KnobManager_CreateNoWhitespace)
++{
++    KnobBoolCheckbox* boolKnobPtr = km.CreateKnob<KnobBoolCheckbox>(nullptr, "Knob Name 1", "flag name", "description1", true);
++    EXPECT_EQ(boolKnobPtr, nullptr);
++}
++
++TEST_F(KnobManagerTestFixture, KnobManager_CreateUniqueName)
++{
++    KnobBoolCheckbox* boolKnobPtr1 = km.CreateKnob<KnobBoolCheckbox>(nullptr, "Knob Name 1", "flag_name", "description1", true);
++    KnobBoolCheckbox* boolKnobPtr2 = km.CreateKnob<KnobBoolCheckbox>(nullptr, "Knob Name 2", "flag_name", "description2", true);
++    EXPECT_EQ(boolKnobPtr2, nullptr);
++}
++
++TEST_F(KnobManagerTestFixture, KnobManager_GetUsageMsg)
++{
++    KnobBoolCheckbox*        boolKnobPtr1 = km.CreateKnob<KnobBoolCheckbox>(nullptr, "Knob Name 1", "flag_name1", "description1", true);
++    KnobBoolCheckbox*        boolKnobPtr2 = km.CreateKnob<KnobBoolCheckbox>(boolKnobPtr1, "Knob Name 2", "flag_name2", "description2", true);
++    KnobIntSlider*           intKnobPtr1  = km.CreateKnob<KnobIntSlider>(nullptr, "Knob Name 3", "flag_name3", "description3", 5, 0, 10);
++    std::vector<std::string> choices1     = {"c1", "c2", "c3"};
++    KnobStrDropdown*         strKnobPtr1  = km.CreateKnob<KnobStrDropdown>(nullptr, "Knob Name 4", "flag_name4", "description4", 1, choices1);
++
++    std::string usageMsg = R"(
++Application-specific flags
++--flag_name1 <true|false> : description1
++--flag_name2 <true|false> : description2
++--flag_name3 <0~10> : description3
++--flag_name4 <"c1"|"c2"|"c3"> : description4
++)";
++    EXPECT_EQ(km.GetUsageMsg(), usageMsg);
++}
++
++TEST_F(KnobManagerTestFixture, KnobManager_ResetAllToDefault)
++{
++    KnobBoolCheckbox*        boolKnobPtr1 = km.CreateKnob<KnobBoolCheckbox>(nullptr, "Knob Name 1", "flag_name1", "description1", true);
++    KnobBoolCheckbox*        boolKnobPtr2 = km.CreateKnob<KnobBoolCheckbox>(boolKnobPtr1, "Knob Name 2", "flag_name2", "description2", true);
++    KnobIntSlider*           intKnobPtr1  = km.CreateKnob<KnobIntSlider>(nullptr, "Knob Name 3", "flag_name3", "description3", 5, 0, 10);
++    std::vector<std::string> choices1     = {"c1", "c2", "c3"};
++    KnobStrDropdown*         strKnobPtr1  = km.CreateKnob<KnobStrDropdown>(nullptr, "Knob Name 4", "flag_name4", "description4", 1, choices1);
++
++    // Change from default
++    boolKnobPtr1->SetValue(false);
++    EXPECT_EQ(boolKnobPtr1->GetValue(), false);
++    boolKnobPtr2->SetValue(false);
++    EXPECT_EQ(boolKnobPtr2->GetValue(), false);
++    auto res = intKnobPtr1->SetValue(8);
++    EXPECT_EQ(res, SUCCESS);
++    EXPECT_EQ(intKnobPtr1->GetValue(), 8);
++    res = strKnobPtr1->SetIndex(0);
++    EXPECT_EQ(res, SUCCESS);
++    EXPECT_EQ(strKnobPtr1->GetIndex(), 0);
++
++    km.ResetAllToDefault();
++    EXPECT_EQ(boolKnobPtr1->GetValue(), true);
++    EXPECT_EQ(boolKnobPtr2->GetValue(), true);
++    EXPECT_EQ(intKnobPtr1->GetValue(), 5);
++    EXPECT_EQ(strKnobPtr1->GetIndex(), 1);
++}
++
++} // namespace ppx
+\ No newline at end of file

@@ -1,0 +1,14 @@
+{
+  "id": "github__GoogleCloudPlatform__terraform-google-conversion__pull_806__comment_947033816__readability",
+  "repo": "GoogleCloudPlatform/terraform-google-conversion",
+  "start_sha": "fbca7acb168662c499b30e72b7dd7c74978800de",
+  "locality": {
+    "diff_hunk": "@@ -58,6 +64,37 @@ func Convert(assets []*caiasset.Asset, options *Options) ([]byte, error) {\n \treturn t, err\n }\n \n+func groupAssets(assets []*caiasset.Asset) map[string][]*caiasset.Asset {\n+\tgroups := make(map[string][]*caiasset.Asset)\n+\tvar exceptions []*caiasset.Asset\n+\tfor _, asset := range assets {\n+\t\tif asset == nil || asset.Type == \"\" || asset.Name == \"\" {\n+\t\t\tcontinue\n+\t\t}\n+\t\tif asset.Type == \"bigtableadmin.googleapis.com/Cluster\" || asset.Type == \"cloudbilling.googleapis.com/ProjectBillingInfo\" {\n+\t\t\texceptions = append(exceptions, asset)\n+\t\t} else {\n+\t\t\tgroups[asset.Name] = []*caiasset.Asset{asset}\n+\t\t}\n+\t}\n+\tfor _, asset := range exceptions {\n+\t\tswitch asset.Type {\n+\t\tcase \"cloudbilling.googleapis.com/ProjectBillingInfo\":",
+    "line": 82,
+    "path": "cai2hcl/cai2hcl.go",
+    "start_line": 82
+  },
+  "category": "readability",
+  "task_instruction": "I'm a little concerned about hard-coding behavior related to a particular asset Type outside of the converters for that asset type; it seems like it might get hard to understand how a particular asset is supposed to behave. Would it be possible to have this logic be part of the converter?",
+  "inferred_language": "Go"
+}

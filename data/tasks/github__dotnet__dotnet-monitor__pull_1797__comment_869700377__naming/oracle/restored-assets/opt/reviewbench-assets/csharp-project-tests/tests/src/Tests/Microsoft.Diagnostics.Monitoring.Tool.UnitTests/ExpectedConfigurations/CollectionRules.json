@@ -1,0 +1,83 @@
+{
+  "Rule1": {
+    "Actions": [
+      {
+        "Type": "CollectGCDump"
+      },
+      {
+        "Settings": {
+          "Egress": "monitorBlob"
+        },
+        "Type": "CollectDump"
+      }
+    ],
+    "Filters": [
+      {
+        "Key": "ProcessName",
+        "Value": "FirstWebApp"
+      }
+    ],
+    "Limits": {
+      "ActionCount": "3",
+      "ActionCountSlidingWindowDuration": "1:00:00",
+      "RuleDuration": "00:00:05"
+    },
+    "Trigger": {
+      "Type": "AspNetRequestCount"
+    }
+  },
+  "Rule2": {
+    "Actions": [
+      {
+        "Settings": {
+          "Type": "Mini"
+        },
+        "Type": "CollectDump"
+      }
+    ],
+    "Filters": [
+      {
+        "Key": "ProcessName",
+        "Value": "FirstWebApp"
+      }
+    ],
+    "Trigger": {
+      "Settings": {
+        "StatusCodes": [ "400-409" ]
+      },
+      "Type": "AspNetResponseStatus"
+    }
+  },
+  "Rule3": {
+    "Actions": [
+      {
+        "Settings": {
+          "Duration": "00:01:00",
+          "Profile": "Cpu"
+        },
+        "Type": "CollectTrace"
+      }
+    ],
+    "Limits": {
+      "ActionCountSlidingWindowDuration": "5:00:00"
+    },
+    "Trigger": {
+      "Settings": {
+        "RequestCount": "123",
+        "SlidingWindowDuration": "00:00:02"
+      },
+      "Type": "AspNetRequestDuration"
+    }
+  },
+  "Rule4": {
+    "Actions": [
+      "ActionCustomShortcut1",
+      "ActionCustomShortcut2"
+    ],
+    "Filters": [
+      "FilterCustomShortcut"
+    ],
+    "Limits": "LimitCustomShortcut",
+    "Trigger": "TriggerCustomShortcut"
+  }
+}

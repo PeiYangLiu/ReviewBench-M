@@ -1,0 +1,1450 @@
+diff --git a/solr/core/src/java/org/apache/solr/core/SolrConfig.java b/solr/core/src/java/org/apache/solr/core/SolrConfig.java
+index 4d7962a5ea5..3dbf4cdb3d3 100644
+--- a/solr/core/src/java/org/apache/solr/core/SolrConfig.java
++++ b/solr/core/src/java/org/apache/solr/core/SolrConfig.java
+@@ -304,6 +304,9 @@ private SolrConfig(SolrResourceLoader loader, String name, Properties substituta
+       queryResultCacheConfig =
+           CacheConfig.getConfig(
+               this, get("query").get("queryResultCache"), "query/queryResultCache");
++      featureVectorCacheConfig =
++          CacheConfig.getConfig(
++              this, get("query").get("featureVectorCache"), "query/featureVectorCache");
+       documentCacheConfig =
+           CacheConfig.getConfig(this, get("query").get("documentCache"), "query/documentCache");
+       CacheConfig conf =
+@@ -667,6 +670,7 @@ public SolrRequestParsers getRequestParsers() {
+   public final CacheConfig queryResultCacheConfig;
+   public final CacheConfig documentCacheConfig;
+   public final CacheConfig fieldValueCacheConfig;
++  public final CacheConfig featureVectorCacheConfig;
+   public final Map<String, CacheConfig> userCacheConfigs;
+   // SolrIndexSearcher - more...
+   public final boolean useFilterForSortedQuery;
+@@ -1007,7 +1011,12 @@ public Map<String, Object> toMap(Map<String, Object> result) {
+     }
+ 
+     addCacheConfig(
+-        m, filterCacheConfig, queryResultCacheConfig, documentCacheConfig, fieldValueCacheConfig);
++        m,
++        filterCacheConfig,
++        queryResultCacheConfig,
++        documentCacheConfig,
++        fieldValueCacheConfig,
++        featureVectorCacheConfig);
+     m = new LinkedHashMap<>();
+     result.put("requestDispatcher", m);
+     m.put("handleSelect", handleSelect);
+diff --git a/solr/core/src/java/org/apache/solr/search/SolrIndexSearcher.java b/solr/core/src/java/org/apache/solr/search/SolrIndexSearcher.java
+index 0f0735b66ac..7dfa54ea3c0 100644
+--- a/solr/core/src/java/org/apache/solr/search/SolrIndexSearcher.java
++++ b/solr/core/src/java/org/apache/solr/search/SolrIndexSearcher.java
+@@ -169,6 +169,7 @@ public class SolrIndexSearcher extends IndexSearcher implements Closeable, SolrI
+   private final SolrCache<Query, DocSet> filterCache;
+   private final SolrCache<QueryResultKey, DocList> queryResultCache;
+   private final SolrCache<String, UnInvertedField> fieldValueCache;
++  private final SolrCache<Integer, float[]> featureVectorCache;
+   private final LongAdder fullSortCount = new LongAdder();
+   private final LongAdder skipSortCount = new LongAdder();
+   private final LongAdder liveDocsNaiveCacheHitCount = new LongAdder();
+@@ -438,6 +439,11 @@ public SolrIndexSearcher(
+               ? null
+               : solrConfig.queryResultCacheConfig.newInstance();
+       if (queryResultCache != null) clist.add(queryResultCache);
++      featureVectorCache =
++          solrConfig.featureVectorCacheConfig == null
++              ? null
++              : solrConfig.featureVectorCacheConfig.newInstance();
++      if (featureVectorCache != null) clist.add(featureVectorCache);
+       SolrCache<Integer, Document> documentCache = docFetcher.getDocumentCache();
+       if (documentCache != null) clist.add(documentCache);
+ 
+@@ -459,6 +465,7 @@ public SolrIndexSearcher(
+       this.filterCache = null;
+       this.queryResultCache = null;
+       this.fieldValueCache = null;
++      this.featureVectorCache = null;
+       this.cacheMap = NO_GENERIC_CACHES;
+       this.cacheList = NO_CACHES;
+     }
+@@ -674,6 +681,10 @@ public SolrCache<Query, DocSet> getFilterCache() {
+     return filterCache;
+   }
+ 
++  public SolrCache<Integer, float[]> getFeatureVectorCache() {
++    return featureVectorCache;
++  }
++
+   //
+   // Set default regenerators on filter and query caches if they don't have any
+   //
+@@ -716,6 +727,11 @@ public <K, V> boolean regenerateItem(
+           });
+     }
+ 
++    if (solrConfig.featureVectorCacheConfig != null
++        && solrConfig.featureVectorCacheConfig.getRegenerator() == null) {
++      solrConfig.featureVectorCacheConfig.setRegenerator(new NoOpRegenerator());
++    }
++
+     if (solrConfig.queryResultCacheConfig != null
+         && solrConfig.queryResultCacheConfig.getRegenerator() == null) {
+       final int queryResultWindowSize = solrConfig.queryResultWindowSize;
+diff --git a/solr/modules/ltr/src/java/org/apache/solr/ltr/CSVFeatureLogger.java b/solr/modules/ltr/src/java/org/apache/solr/ltr/CSVFeatureLogger.java
+index 22ddcb8724a..57a86a10e1c 100644
+--- a/solr/modules/ltr/src/java/org/apache/solr/ltr/CSVFeatureLogger.java
++++ b/solr/modules/ltr/src/java/org/apache/solr/ltr/CSVFeatureLogger.java
+@@ -23,21 +23,20 @@ public class CSVFeatureLogger extends FeatureLogger {
+   private final char keyValueSep;
+   private final char featureSep;
+ 
+-  public CSVFeatureLogger(String fvCacheName, FeatureFormat f, Boolean logAll) {
+-    super(fvCacheName, f, logAll);
++  public CSVFeatureLogger(FeatureFormat f, Boolean logAll) {
++    super(f, logAll);
+     this.keyValueSep = DEFAULT_KEY_VALUE_SEPARATOR;
+     this.featureSep = DEFAULT_FEATURE_SEPARATOR;
+   }
+ 
+-  public CSVFeatureLogger(
+-      String fvCacheName, FeatureFormat f, Boolean logAll, char keyValueSep, char featureSep) {
+-    super(fvCacheName, f, logAll);
++  public CSVFeatureLogger(FeatureFormat f, Boolean logAll, char keyValueSep, char featureSep) {
++    super(f, logAll);
+     this.keyValueSep = keyValueSep;
+     this.featureSep = featureSep;
+   }
+ 
+   @Override
+-  public String makeFeatureVector(LTRScoringQuery.FeatureInfo[] featuresInfo) {
++  public String printFeatureVector(LTRScoringQuery.FeatureInfo[] featuresInfo) {
+     // Allocate the buffer to a size based on the number of features instead of the
+     // default 16.  You need space for the name, value, and two separators per feature,
+     // but not all the features are expected to fire, so this is just a naive estimate.
+diff --git a/solr/modules/ltr/src/java/org/apache/solr/ltr/FeatureLogger.java b/solr/modules/ltr/src/java/org/apache/solr/ltr/FeatureLogger.java
+index 9be531c1ef3..16c554df0f3 100644
+--- a/solr/modules/ltr/src/java/org/apache/solr/ltr/FeatureLogger.java
++++ b/solr/modules/ltr/src/java/org/apache/solr/ltr/FeatureLogger.java
+@@ -16,16 +16,10 @@
+  */
+ package org.apache.solr.ltr;
+ 
+-import org.apache.solr.search.SolrIndexSearcher;
+-
+ /**
+  * FeatureLogger can be registered in a model and provide a strategy for logging the feature values.
+  */
+ public abstract class FeatureLogger {
+-
+-  /** the name of the cache using for storing the feature value */
+-  private final String fvCacheName;
+-
+   public enum FeatureFormat {
+     DENSE,
+     SPARSE
+@@ -35,54 +29,12 @@ public enum FeatureFormat {
+ 
+   protected Boolean logAll;
+ 
+-  protected FeatureLogger(String fvCacheName, FeatureFormat f, Boolean logAll) {
+-    this.fvCacheName = fvCacheName;
++  protected FeatureLogger(FeatureFormat f, Boolean logAll) {
+     this.featureFormat = f;
+     this.logAll = logAll;
+   }
+ 
+-  /**
+-   * Log will be called every time that the model generates the feature values for a document and a
+-   * query.
+-   *
+-   * @param docid Solr document id whose features we are saving
+-   * @param featuresInfo List of all the {@link LTRScoringQuery.FeatureInfo} objects which contain
+-   *     name and value for all the features triggered by the result set
+-   * @return true if the logger successfully logged the features, false otherwise.
+-   */
+-  public boolean log(
+-      int docid,
+-      LTRScoringQuery scoringQuery,
+-      SolrIndexSearcher searcher,
+-      LTRScoringQuery.FeatureInfo[] featuresInfo) {
+-    final String featureVector = makeFeatureVector(featuresInfo);
+-    if (featureVector == null) {
+-      return false;
+-    }
+-
+-    if (null == searcher.cacheInsert(fvCacheName, fvCacheKey(scoringQuery, docid), featureVector)) {
+-      return false;
+-    }
+-
+-    return true;
+-  }
+-
+-  public abstract String makeFeatureVector(LTRScoringQuery.FeatureInfo[] featuresInfo);
+-
+-  private static int fvCacheKey(LTRScoringQuery scoringQuery, int docid) {
+-    return scoringQuery.hashCode() + (31 * docid);
+-  }
+-
+-  /**
+-   * populate the document with its feature vector
+-   *
+-   * @param docid Solr document id
+-   * @return String representation of the list of features calculated for docid
+-   */
+-  public String getFeatureVector(
+-      int docid, LTRScoringQuery scoringQuery, SolrIndexSearcher searcher) {
+-    return (String) searcher.cacheLookup(fvCacheName, fvCacheKey(scoringQuery, docid));
+-  }
++  public abstract String printFeatureVector(LTRScoringQuery.FeatureInfo[] featuresInfo);
+ 
+   public Boolean isLoggingAll() {
+     return logAll;
+diff --git a/solr/modules/ltr/src/java/org/apache/solr/ltr/LTRRescorer.java b/solr/modules/ltr/src/java/org/apache/solr/ltr/LTRRescorer.java
+index a6b45342d9e..e8bb713328c 100644
+--- a/solr/modules/ltr/src/java/org/apache/solr/ltr/LTRRescorer.java
++++ b/solr/modules/ltr/src/java/org/apache/solr/ltr/LTRRescorer.java
+@@ -33,7 +33,6 @@
+ import org.apache.solr.ltr.interleaving.OriginalRankingLTRScoringQuery;
+ import org.apache.solr.search.IncompleteRerankingException;
+ import org.apache.solr.search.QueryLimits;
+-import org.apache.solr.search.SolrIndexSearcher;
+ 
+ /**
+  * Implements the rescoring logic. The top documents returned by solr with their original scores,
+@@ -138,7 +137,7 @@ private ScoreDoc[] rerank(IndexSearcher searcher, int topN, ScoreDoc[] firstPass
+         (LTRScoringQuery.ModelWeight)
+             searcher.createWeight(searcher.rewrite(scoringQuery), ScoreMode.COMPLETE, 1);
+ 
+-    scoreFeatures(searcher, topN, modelWeight, firstPassResults, leaves, reranked);
++    scoreFeatures(topN, modelWeight, firstPassResults, leaves, reranked);
+     // Must sort all documents that we reranked, and then select the top
+     Arrays.sort(reranked, scoreComparator);
+     return reranked;
+@@ -153,7 +152,6 @@ protected static ScoreDoc[] getFirstPassDocsRanked(TopDocs firstPassTopDocs) {
+   }
+ 
+   public void scoreFeatures(
+-      IndexSearcher indexSearcher,
+       int topN,
+       LTRScoringQuery.ModelWeight modelWeight,
+       ScoreDoc[] hits,
+@@ -182,36 +180,13 @@ public void scoreFeatures(
+         docBase = readerContext.docBase;
+         scorer = modelWeight.scorer(readerContext);
+       }
+-      if (scoreSingleHit(topN, docBase, hitUpto, hit, docID, scorer, reranked)) {
+-        logSingleHit(indexSearcher, modelWeight, hit.doc, scoringQuery);
+-      }
++      scoreSingleHit(topN, docBase, hitUpto, hit, docID, scorer, reranked);
+       hitUpto++;
+     }
+   }
+ 
+-  /**
+-   * Call this method if the {@link #scoreSingleHit(int, int, int, ScoreDoc, int,
+-   * org.apache.solr.ltr.LTRScoringQuery.ModelWeight.ModelScorer, ScoreDoc[])} method indicated that
+-   * the document's feature info should be logged.
+-   */
+-  protected static void logSingleHit(
+-      IndexSearcher indexSearcher,
+-      LTRScoringQuery.ModelWeight modelWeight,
+-      int docid,
+-      LTRScoringQuery scoringQuery) {
+-    final FeatureLogger featureLogger = scoringQuery.getFeatureLogger();
+-    if (featureLogger != null && indexSearcher instanceof SolrIndexSearcher) {
+-      featureLogger.log(
+-          docid, scoringQuery, (SolrIndexSearcher) indexSearcher, modelWeight.getFeaturesInfo());
+-    }
+-  }
+-
+-  /**
+-   * Scores a single document and returns true if the document's feature info should be logged via
+-   * the {@link #logSingleHit(IndexSearcher, org.apache.solr.ltr.LTRScoringQuery.ModelWeight, int,
+-   * LTRScoringQuery)} method. Feature info logging is only necessary for the topN documents.
+-   */
+-  protected static boolean scoreSingleHit(
++  /** Scores a single document. */
++  protected void scoreSingleHit(
+       int topN,
+       int docBase,
+       int hitUpto,
+@@ -232,8 +207,6 @@ protected static boolean scoreSingleHit(
+     scorer.docID();
+     scorer.iterator().advance(targetDoc);
+ 
+-    boolean logHit = false;
+-
+     scorer.getDocInfo().setOriginalDocScore(hit.score);
+     hit.score = scorer.score();
+     if (QueryLimits.getCurrentLimits()
+@@ -245,26 +218,19 @@ protected static boolean scoreSingleHit(
+     }
+     if (hitUpto < topN) {
+       reranked[hitUpto] = hit;
+-      // if the heap is not full, maybe I want to log the features for this
+-      // document
+-      logHit = true;
+     } else if (hitUpto == topN) {
+       // collected topN document, I create the heap
+       heapify(reranked, topN);
+     }
+     if (hitUpto >= topN) {
+-      // once that heap is ready, if the score of this document is lower that
+-      // the minimum
+-      // i don't want to log the feature. Otherwise I replace it with the
+-      // minimum and fix the
+-      // heap.
++      // once that heap is ready, if the score of this document is greater that
++      // the minimum I replace it with the
++      // minimum and fix the heap.
+       if (hit.score > reranked[0].score) {
+         reranked[0] = hit;
+         heapAdjust(reranked, topN, 0);
+-        logHit = true;
+       }
+     }
+-    return logHit;
+   }
+ 
+   @Override
+@@ -308,6 +274,7 @@ public static LTRScoringQuery.FeatureInfo[] extractFeaturesInfo(
+         // score, which some features can use instead of recalculating it
+         r.getDocInfo().setOriginalDocScore(originalDocScore);
+       }
++      r.setIsLogging(true);
+       r.score();
+       return modelWeight.getFeaturesInfo();
+     }
+diff --git a/solr/modules/ltr/src/java/org/apache/solr/ltr/LTRScoringQuery.java b/solr/modules/ltr/src/java/org/apache/solr/ltr/LTRScoringQuery.java
+index 0ce2e21217d..ab2f8cc7e22 100644
+--- a/solr/modules/ltr/src/java/org/apache/solr/ltr/LTRScoringQuery.java
++++ b/solr/modules/ltr/src/java/org/apache/solr/ltr/LTRScoringQuery.java
+@@ -24,6 +24,8 @@
+ import java.util.Collections;
+ import java.util.List;
+ import java.util.Map;
++import java.util.Objects;
++import java.util.TreeMap;
+ import java.util.concurrent.Callable;
+ import java.util.concurrent.Future;
+ import java.util.concurrent.FutureTask;
+@@ -45,7 +47,9 @@
+ import org.apache.lucene.util.RamUsageEstimator;
+ import org.apache.solr.ltr.feature.Feature;
+ import org.apache.solr.ltr.model.LTRScoringModel;
++import org.apache.solr.ltr.response.transform.LTRFeatureLoggerTransformerFactory;
+ import org.apache.solr.request.SolrQueryRequest;
++import org.apache.solr.search.SolrCache;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+@@ -69,7 +73,7 @@ public class LTRScoringQuery extends Query implements Accountable {
+   private FeatureLogger logger;
+   // Map of external parameters, such as query intent, that can be used by
+   // features
+-  private final Map<String, String[]> efi;
++  private Map<String, String[]> efi;
+   // Original solr query used to fetch matching documents
+   private Query originalQuery;
+   // Original solr request
+@@ -121,6 +125,10 @@ public Map<String, String[]> getExternalFeatureInfo() {
+     return efi;
+   }
+ 
++  public void setExternalFeatureInfo(Map<String, String[]> efi) {
++    this.efi = efi;
++  }
++
+   public void setRequest(SolrQueryRequest request) {
+     this.request = request;
+   }
+@@ -368,17 +376,7 @@ public class ModelWeight extends Weight {
+     private final float[] modelFeatureValuesNormalized;
+     private final Feature.FeatureWeight[] extractedFeatureWeights;
+ 
+-    // List of all the feature names, values - used for both scoring and logging
+-    /*
+-     *  What is the advantage of using a hashmap here instead of an array of objects?
+-     *     A set of arrays was used earlier and the elements were accessed using the featureId.
+-     *     With the updated logic to create weights selectively,
+-     *     the number of elements in the array can be fewer than the total number of features.
+-     *     When [features] are not requested, only the model features are extracted.
+-     *     In this case, the indexing by featureId, fails. For this reason,
+-     *     we need a map which holds just the features that were triggered by the documents in the result set.
+-     *
+-     */
++    // All the features
+     private final FeatureInfo[] featuresInfo;
+ 
+     /*
+@@ -495,7 +493,7 @@ public ModelScorer scorer(LeafReaderContext context) throws IOException {
+       // score on the model for every document, since 0 features matching could
+       // return a
+       // non 0 score for a given model.
+-      ModelScorer mscorer = new ModelScorer(this, featureScorers);
++      ModelScorer mscorer = new ModelScorer(this, featureScorers, context);
+       return mscorer;
+     }
+ 
+@@ -507,22 +505,27 @@ public boolean isCacheable(LeafReaderContext ctx) {
+     public class ModelScorer extends Scorer {
+       private final DocInfo docInfo;
+       private final Scorer featureTraversalScorer;
++      protected boolean isLogging;
+ 
+       public DocInfo getDocInfo() {
+         return docInfo;
+       }
+ 
+-      public ModelScorer(Weight weight, List<Feature.FeatureWeight.FeatureScorer> featureScorers) {
++      public ModelScorer(
++          Weight weight,
++          List<Feature.FeatureWeight.FeatureScorer> featureScorers,
++          LeafReaderContext leafContext) {
+         super(weight);
++        isLogging = false;
+         docInfo = new DocInfo();
+         for (final Feature.FeatureWeight.FeatureScorer subScorer : featureScorers) {
+           subScorer.setDocInfo(docInfo);
+         }
+         if (featureScorers.size() <= 1) {
+           // future enhancement: allow the use of dense features in other cases
+-          featureTraversalScorer = new DenseModelScorer(weight, featureScorers);
++          featureTraversalScorer = new DenseModelScorer(weight, featureScorers, leafContext);
+         } else {
+-          featureTraversalScorer = new SparseModelScorer(weight, featureScorers);
++          featureTraversalScorer = new SparseModelScorer(weight, featureScorers, leafContext);
+         }
+       }
+ 
+@@ -551,16 +554,117 @@ public DocIdSetIterator iterator() {
+         return featureTraversalScorer.iterator();
+       }
+ 
+-      private class SparseModelScorer extends Scorer {
+-        private final DisiPriorityQueue subScorers;
+-        private final ScoringQuerySparseIterator itr;
++      public void setIsLogging(boolean isLogging) {
++        this.isLogging = isLogging;
++      }
+ 
+-        private int targetDoc = -1;
+-        private int activeDoc = -1;
++      abstract class FeatureTraversalScorer extends Scorer {
++        protected int targetDoc = -1;
++        protected int activeDoc = -1;
++        protected LeafReaderContext leafContext;
+ 
+-        private SparseModelScorer(
+-            Weight weight, List<Feature.FeatureWeight.FeatureScorer> featureScorers) {
++        protected FeatureTraversalScorer(Weight weight, LeafReaderContext leafContext) {
+           super(weight);
++          this.leafContext = leafContext;
++        }
++
++        @Override
++        public float score() throws IOException {
++          reset();
++          fillFeaturesInfo();
++          return makeNormalizedFeaturesAndScore();
++        }
++
++        @Override
++        public float getMaxScore(int upTo) throws IOException {
++          return Float.POSITIVE_INFINITY;
++        }
++
++        private void fillFeaturesInfo() throws IOException {
++          if (activeDoc == targetDoc) {
++            SolrCache<Integer, float[]> featureVectorCache = null;
++            float[] featureVector;
++
++            // Check added otherwise org.apache.solr.ltr.TestLTRScoringQuery.testLTRScoringQuery
++            // and org.apache.solr.ltr.TestSelectiveWeightCreation.testScoringQueryWeightCreation
++            // fail
++            if (request != null) {
++              featureVectorCache = request.getSearcher().getFeatureVectorCache();
++            }
++            if (featureVectorCache != null) {
++              int docId = activeDoc + leafContext.docBase;
++              int fvCacheKey = fvCacheKey(docId);
++              featureVector = featureVectorCache.get(fvCacheKey);
++              if (featureVector == null) {
++                featureVector = extractFeatureVector();
++                featureVectorCache.put(fvCacheKey, featureVector);
++              }
++            } else {
++              featureVector = extractFeatureVector();
++            }
++
++            for (int i = 0; i < extractedFeatureWeights.length; i++) {
++              int featureId = extractedFeatureWeights[i].getIndex();
++              float featureValue = featureVector[featureId];
++              if (!Float.isNaN(featureValue)
++                  && featureValue != extractedFeatureWeights[i].getDefaultValue()) {
++                featuresInfo[featureId].setValue(featureValue);
++                featuresInfo[featureId].setIsDefaultValue(false);
++              }
++            }
++          }
++        }
++
++        private int fvCacheKey(int docId) {
++          int prime = 31;
++          int result = docId;
++          if (Objects.equals(
++                  ltrScoringModel.getName(),
++                  LTRFeatureLoggerTransformerFactory.DEFAULT_LOGGING_MODEL_NAME)
++              || (isLogging && logger.isLoggingAll())) {
++            result = (prime * result) + ltrScoringModel.getFeatureStoreName().hashCode();
++          } else {
++            result = (prime * result) + ltrScoringModel.getName().hashCode();
++          }
++          result = (prime * result) + addEfisHash(result, prime);
++          return result;
++        }
++
++        private int addEfisHash(int result, int prime) {
++          if (efi != null) {
++            TreeMap<String, String[]> sorted = new TreeMap<>(efi);
++            for (final Map.Entry<String, String[]> entry : sorted.entrySet()) {
++              final String key = entry.getKey();
++              final String[] values = entry.getValue();
++              result = (prime * result) + key.hashCode();
++              result = (prime * result) + Arrays.hashCode(values);
++            }
++          }
++          return result;
++        }
++
++        protected float[] initFeatureVector(FeatureInfo[] featuresInfos) {
++          float[] featureVector = new float[featuresInfo.length];
++          for (int i = 0; i < featuresInfos.length; i++) {
++            if (featuresInfos[i] != null) {
++              featureVector[i] = featuresInfos[i].getValue();
++            }
++          }
++          return featureVector;
++        }
++
++        protected abstract float[] extractFeatureVector() throws IOException;
++      }
++
++      private class SparseModelScorer extends FeatureTraversalScorer {
++        private final DisiPriorityQueue subScorers;
++        private final ScoringQuerySparseIterator sparseIterator;
++
++        private SparseModelScorer(
++            Weight weight,
++            List<Feature.FeatureWeight.FeatureScorer> featureScorers,
++            LeafReaderContext leafContext) {
++          super(weight, leafContext);
+           if (featureScorers.size() <= 1) {
+             throw new IllegalArgumentException("There must be at least 2 subScorers");
+           }
+@@ -570,45 +674,30 @@ private SparseModelScorer(
+             subScorers.add(w);
+           }
+ 
+-          itr = new ScoringQuerySparseIterator(subScorers);
++          sparseIterator = new ScoringQuerySparseIterator(subScorers);
+         }
+ 
+         @Override
+         public int docID() {
+-          return itr.docID();
++          return sparseIterator.docID();
+         }
+ 
+-        @Override
+-        public float score() throws IOException {
++        protected float[] extractFeatureVector() throws IOException {
+           final DisiWrapper topList = subScorers.topList();
+-          // If target doc we wanted to advance to match the actual doc
+-          // the underlying features advanced to, perform the feature
+-          // calculations,
+-          // otherwise just continue with the model's scoring process with empty
+-          // features.
+-          reset();
+-          if (activeDoc == targetDoc) {
+-            for (DisiWrapper w = topList; w != null; w = w.next) {
+-              final Scorer subScorer = w.scorer;
+-              Feature.FeatureWeight scFW = (Feature.FeatureWeight) subScorer.getWeight();
+-              final int featureId = scFW.getIndex();
+-              featuresInfo[featureId].setValue(subScorer.score());
+-              if (featuresInfo[featureId].getValue() != scFW.getDefaultValue()) {
+-                featuresInfo[featureId].setIsDefaultValue(false);
+-              }
+-            }
++          float[] featureVector = initFeatureVector(featuresInfo);
++          for (DisiWrapper w = topList; w != null; w = w.next) {
++            final Scorer subScorer = w.scorer;
++            Feature.FeatureWeight feature = (Feature.FeatureWeight) subScorer.getWeight();
++            final int featureId = feature.getIndex();
++            float featureValue = subScorer.score();
++            featureVector[featureId] = featureValue;
+           }
+-          return makeNormalizedFeaturesAndScore();
+-        }
+-
+-        @Override
+-        public float getMaxScore(int upTo) throws IOException {
+-          return Float.POSITIVE_INFINITY;
++          return featureVector;
+         }
+ 
+         @Override
+         public DocIdSetIterator iterator() {
+-          return itr;
++          return sparseIterator;
+         }
+ 
+         @Override
+@@ -652,15 +741,14 @@ public final int advance(int target) throws IOException {
+         }
+       }
+ 
+-      private class DenseModelScorer extends Scorer {
+-        private int activeDoc = -1; // The doc that our scorer's are actually at
+-        private int targetDoc = -1; // The doc we were most recently told to go to
+-        private int freq = -1;
++      private class DenseModelScorer extends FeatureTraversalScorer {
+         private final List<Feature.FeatureWeight.FeatureScorer> featureScorers;
+ 
+         private DenseModelScorer(
+-            Weight weight, List<Feature.FeatureWeight.FeatureScorer> featureScorers) {
+-          super(weight);
++            Weight weight,
++            List<Feature.FeatureWeight.FeatureScorer> featureScorers,
++            LeafReaderContext leafContext) {
++          super(weight, leafContext);
+           this.featureScorers = featureScorers;
+         }
+ 
+@@ -669,24 +757,18 @@ public int docID() {
+           return targetDoc;
+         }
+ 
+-        @Override
+-        public float score() throws IOException {
+-          reset();
+-          freq = 0;
+-          if (targetDoc == activeDoc) {
+-            for (final Scorer scorer : featureScorers) {
+-              if (scorer.docID() == activeDoc) {
+-                freq++;
+-                Feature.FeatureWeight scFW = (Feature.FeatureWeight) scorer.getWeight();
+-                final int featureId = scFW.getIndex();
+-                featuresInfo[featureId].setValue(scorer.score());
+-                if (featuresInfo[featureId].getValue() != scFW.getDefaultValue()) {
+-                  featuresInfo[featureId].setIsDefaultValue(false);
+-                }
+-              }
++        protected float[] extractFeatureVector() throws IOException {
++          float[] featureVector = initFeatureVector(featuresInfo);
++          for (int i = 0; i < featureScorers.size(); i++) {
++            Scorer scorer = featureScorers.get(i);
++            if (scorer.docID() == activeDoc) {
++              Feature.FeatureWeight scFW = (Feature.FeatureWeight) scorer.getWeight();
++              final int featureId = scFW.getIndex();
++              float featureValue = scorer.score();
++              featureVector[featureId] = featureValue;
+             }
+           }
+-          return makeNormalizedFeaturesAndScore();
++          return featureVector;
+         }
+ 
+         @Override
+diff --git a/solr/modules/ltr/src/java/org/apache/solr/ltr/interleaving/LTRInterleavingRescorer.java b/solr/modules/ltr/src/java/org/apache/solr/ltr/interleaving/LTRInterleavingRescorer.java
+index f0c90558eeb..652f69e41ce 100644
+--- a/solr/modules/ltr/src/java/org/apache/solr/ltr/interleaving/LTRInterleavingRescorer.java
++++ b/solr/modules/ltr/src/java/org/apache/solr/ltr/interleaving/LTRInterleavingRescorer.java
+@@ -103,7 +103,7 @@ private ScoreDoc[][] rerank(IndexSearcher searcher, int topN, ScoreDoc[] firstPa
+                 searcher.createWeight(searcher.rewrite(rerankingQueries[i]), ScoreMode.COMPLETE, 1);
+       }
+     }
+-    scoreFeatures(searcher, topN, modelWeights, firstPassResults, leaves, reRankedPerModel);
++    scoreFeatures(topN, modelWeights, firstPassResults, leaves, reRankedPerModel);
+ 
+     for (int i = 0; i < rerankingQueries.length; i++) {
+       if (originalRankingIndex == null || originalRankingIndex != i) {
+@@ -115,7 +115,6 @@ private ScoreDoc[][] rerank(IndexSearcher searcher, int topN, ScoreDoc[] firstPa
+   }
+ 
+   public void scoreFeatures(
+-      IndexSearcher indexSearcher,
+       int topN,
+       LTRScoringQuery.ModelWeight[] modelWeights,
+       ScoreDoc[] hits,
+@@ -151,10 +150,7 @@ public void scoreFeatures(
+       for (int i = 0; i < rerankingQueries.length; i++) {
+         if (modelWeights[i] != null) {
+           final ScoreDoc hit_i = new ScoreDoc(hit.doc, hit.score, hit.shardIndex);
+-          if (scoreSingleHit(
+-              topN, docBase, hitUpto, hit_i, docID, scorers[i], rerankedPerModel[i])) {
+-            logSingleHit(indexSearcher, modelWeights[i], hit_i.doc, rerankingQueries[i]);
+-          }
++          scoreSingleHit(topN, docBase, hitUpto, hit_i, docID, scorers[i], rerankedPerModel[i]);
+         }
+       }
+       hitUpto++;
+diff --git a/solr/modules/ltr/src/java/org/apache/solr/ltr/response/transform/LTRFeatureLoggerTransformerFactory.java b/solr/modules/ltr/src/java/org/apache/solr/ltr/response/transform/LTRFeatureLoggerTransformerFactory.java
+index 21ead475609..26edda37bfa 100644
+--- a/solr/modules/ltr/src/java/org/apache/solr/ltr/response/transform/LTRFeatureLoggerTransformerFactory.java
++++ b/solr/modules/ltr/src/java/org/apache/solr/ltr/response/transform/LTRFeatureLoggerTransformerFactory.java
+@@ -75,11 +75,10 @@ public class LTRFeatureLoggerTransformerFactory extends TransformerFactory {
+   // used inside fl to specify to log (all|model only) features
+   private static final String FV_LOG_ALL = "logAll";
+ 
+-  private static final String DEFAULT_LOGGING_MODEL_NAME = "logging-model";
++  public static final String DEFAULT_LOGGING_MODEL_NAME = "logging-model";
+ 
+   private static final boolean DEFAULT_NO_RERANKING_LOGGING_ALL = true;
+ 
+-  private String fvCacheName;
+   private String loggingModelName = DEFAULT_LOGGING_MODEL_NAME;
+   private String defaultStore;
+   private FeatureLogger.FeatureFormat defaultFormat = FeatureLogger.FeatureFormat.DENSE;
+@@ -88,10 +87,6 @@ public class LTRFeatureLoggerTransformerFactory extends TransformerFactory {
+ 
+   private LTRThreadModule threadManager = null;
+ 
+-  public void setFvCacheName(String fvCacheName) {
+-    this.fvCacheName = fvCacheName;
+-  }
+-
+   public void setLoggingModelName(String loggingModelName) {
+     this.loggingModelName = loggingModelName;
+   }
+@@ -161,11 +156,7 @@ private FeatureLogger createFeatureLogger(String formatStr, Boolean logAll) {
+     } else {
+       format = this.defaultFormat;
+     }
+-    if (fvCacheName == null) {
+-      throw new IllegalArgumentException("a fvCacheName must be configured");
+-    }
+-    return new CSVFeatureLogger(
+-        fvCacheName, format, logAll, csvKeyValueDelimiter, csvFeatureSeparator);
++    return new CSVFeatureLogger(format, logAll, csvKeyValueDelimiter, csvFeatureSeparator);
+   }
+ 
+   class FeatureTransformer extends DocTransformer {
+@@ -373,6 +364,12 @@ private void setupRerankingQueriesForLogging(
+                         : rerankingQueries[i].getExternalFeatureInfo()),
+                     threadManager);
+           }
++        } else {
++          for (int i = 0; i < rerankingQueries.length; i++) {
++            if (!transformerExternalFeatureInfo.isEmpty()) {
++              rerankingQueries[i].setExternalFeatureInfo(transformerExternalFeatureInfo);
++            }
++          }
+         }
+       }
+     }
+@@ -423,16 +420,13 @@ private void implTransform(SolrDocument doc, int docid, DocIterationInfo docInfo
+         }
+       }
+       if (!(rerankingQuery instanceof OriginalRankingLTRScoringQuery) || hasExplicitFeatureStore) {
+-        Object featureVector = featureLogger.getFeatureVector(docid, rerankingQuery, searcher);
+-        if (featureVector == null) { // FV for this document was not in the cache
+-          featureVector =
+-              featureLogger.makeFeatureVector(
+-                  LTRRescorer.extractFeaturesInfo(
+-                      rerankingModelWeight,
+-                      docid,
+-                      (!docsWereReranked && docsHaveScores) ? docInfo.score() : null,
+-                      leafContexts));
+-        }
++        String featureVector =
++            featureLogger.printFeatureVector(
++                LTRRescorer.extractFeaturesInfo(
++                    rerankingModelWeight,
++                    docid,
++                    (!docsWereReranked && docsHaveScores) ? docInfo.score() : null,
++                    leafContexts));
+         doc.addField(name, featureVector);
+       }
+     }
+diff --git a/solr/modules/ltr/src/test-files/featureExamples/featurevectorcache_features.json b/solr/modules/ltr/src/test-files/featureExamples/featurevectorcache_features.json
+new file mode 100644
+index 00000000000..f65b0108bda
+--- /dev/null
++++ b/solr/modules/ltr/src/test-files/featureExamples/featurevectorcache_features.json
+@@ -0,0 +1,57 @@
++[
++  {
++    "name": "value_feature_1",
++    "class": "org.apache.solr.ltr.feature.ValueFeature",
++    "params": {
++      "value": 1
++    }
++  },
++  {
++    "name": "value_feature_3",
++    "class": "org.apache.solr.ltr.feature.ValueFeature",
++    "params": {
++      "value": 3
++    }
++  },
++  {
++    "name" : "efi_feature",
++    "class":"org.apache.solr.ltr.feature.ValueFeature",
++    "params" : {
++      "value": "${efi_feature}"
++    }
++  },
++  {
++    "name" : "match_w1_title",
++    "class":"org.apache.solr.ltr.feature.SolrFeature",
++    "params" : {
++      "fq": [
++        "{!terms f=title}w1"
++      ]
++    }
++  },
++  {
++    "name": "popularity_value",
++    "class": "org.apache.solr.ltr.feature.FieldValueFeature",
++    "params": {
++      "field": "popularity"
++    }
++  },
++  {
++    "name" : "match_w1_title",
++    "class":"org.apache.solr.ltr.feature.SolrFeature",
++    "store": "store1",
++    "params" : {
++      "fq": [
++        "{!terms f=title}w1"
++      ]
++    }
++  },
++  {
++    "name": "value_feature_2",
++    "class": "org.apache.solr.ltr.feature.ValueFeature",
++    "store": "store1",
++    "params": {
++      "value": 2
++    }
++  }
++]
+\ No newline at end of file
+diff --git a/solr/modules/ltr/src/test-files/modelExamples/featurevectorcache_linear_model.json b/solr/modules/ltr/src/test-files/modelExamples/featurevectorcache_linear_model.json
+new file mode 100644
+index 00000000000..c05acac90e3
+--- /dev/null
++++ b/solr/modules/ltr/src/test-files/modelExamples/featurevectorcache_linear_model.json
+@@ -0,0 +1,26 @@
++{
++  "class": "org.apache.solr.ltr.model.LinearModel",
++  "name": "featurevectorcache_linear_model",
++  "features": [
++    {
++      "name": "value_feature_1"
++    },
++    {
++      "name": "efi_feature"
++    },
++    {
++      "name": "match_w1_title"
++    },
++    {
++      "name": "popularity_value"
++    }
++  ],
++  "params": {
++    "weights": {
++      "value_feature_1": 1,
++      "efi_feature": 0.2,
++      "match_w1_title": 0.5,
++      "popularity_value": 0.8
++    }
++  }
++}
+\ No newline at end of file
+diff --git a/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr-featurevectorcache.xml b/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr-featurevectorcache.xml
+new file mode 100644
+index 00000000000..f78d5996d3d
+--- /dev/null
++++ b/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr-featurevectorcache.xml
+@@ -0,0 +1,76 @@
++<?xml version="1.0" ?>
++<!-- Licensed to the Apache Software Foundation (ASF) under one or more contributor
++ license agreements. See the NOTICE file distributed with this work for additional
++ information regarding copyright ownership. The ASF licenses this file to
++ You under the Apache License, Version 2.0 (the "License"); you may not use
++ this file except in compliance with the License. You may obtain a copy of
++ the License at http://www.apache.org/licenses/LICENSE-2.0 Unless required
++ by applicable law or agreed to in writing, software distributed under the
++ License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS
++ OF ANY KIND, either express or implied. See the License for the specific
++ language governing permissions and limitations under the License. -->
++
++<config>
++    <luceneMatchVersion>${tests.luceneMatchVersion:LATEST}</luceneMatchVersion>
++    <dataDir>${solr.data.dir:}</dataDir>
++    <directoryFactory name="DirectoryFactory"
++                      class="${solr.directoryFactory:solr.MockDirectoryFactory}" />
++
++    <schemaFactory class="ClassicIndexSchemaFactory" />
++
++    <requestDispatcher>
++        <requestParsers />
++    </requestDispatcher>
++
++    <!-- Query parser used to rerank top docs with a provided model -->
++    <queryParser name="ltr"
++                 class="org.apache.solr.ltr.search.LTRQParserPlugin" />
++
++    <query>
++        <filterCache class="solr.CaffeineCache" size="4096" initialSize="2048" autowarmCount="0" />
++        <featureVectorCache class="solr.CaffeineCache" size="4096" initialSize="2048" autowarmCount="0" />
++    </query>
++
++    <!-- add a transformer that will encode the document features in the response.
++     For each document the transformer will add the features as an extra field
++     in the response. The name of the field we will be the the name of the transformer
++     enclosed between brackets (in this case [fv]). In order to get the feature
++     vector you will have to specify that you want the field (e.g., fl="*,[fv]) -->
++    <transformer name="fv" class="org.apache.solr.ltr.response.transform.LTRFeatureLoggerTransformerFactory">
++        <str name="defaultFormat">${solr.ltr.transformer.fv.defaultFormat:dense}</str>
++    </transformer>
++
++    <!-- add a transformer that will encode the model the interleaving process chose the search result from.
++     For each document the transformer will add an extra field in the response with the model picked.
++     The name of the field will be the the name of the transformer
++     enclosed between brackets (in this case [interleaving]).
++     In order to get the model chosen for the search result
++     you will have to specify that you want the field (e.g., fl="*,[interleaving]) -->
++    <transformer name="interleaving" class="org.apache.solr.ltr.response.transform.LTRInterleavingTransformerFactory">
++    </transformer>
++
++    <updateHandler class="solr.DirectUpdateHandler2">
++        <autoCommit>
++            <maxTime>15000</maxTime>
++            <openSearcher>false</openSearcher>
++        </autoCommit>
++        <autoSoftCommit>
++            <maxTime>1000</maxTime>
++        </autoSoftCommit>
++        <updateLog>
++            <str name="dir">${solr.data.dir:}</str>
++        </updateLog>
++    </updateHandler>
++
++    <requestHandler name="/update" class="solr.UpdateRequestHandler" />
++    <!-- Query request handler managing models and features -->
++    <requestHandler name="/query" class="solr.SearchHandler">
++        <lst name="defaults">
++            <str name="echoParams">explicit</str>
++            <str name="wt">json</str>
++            <str name="indent">true</str>
++            <str name="df">id</str>
++        </lst>
++    </requestHandler>
++
++</config>
+\ No newline at end of file
+diff --git a/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr.xml b/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr.xml
+index c20ee2026f6..09808f9bcf3 100644
+--- a/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr.xml
++++ b/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr.xml
+@@ -11,7 +11,7 @@
+  language governing permissions and limitations under the License. -->
+ 
+ <config>
+-    <luceneMatchVersion>${tests.luceneMatchVersion:LATEST}</luceneMatchVersion>
++ <luceneMatchVersion>${tests.luceneMatchVersion:LATEST}</luceneMatchVersion>
+  <dataDir>${solr.data.dir:}</dataDir>
+  <directoryFactory name="DirectoryFactory"
+   class="${solr.directoryFactory:solr.MockDirectoryFactory}" />
+@@ -29,8 +29,6 @@
+  <query>
+   <filterCache class="solr.CaffeineCache" size="4096"
+    initialSize="2048" autowarmCount="0" />
+-  <cache name="QUERY_DOC_FV" class="solr.search.CaffeineCache" size="4096"
+-   initialSize="2048" autowarmCount="4096" regenerator="solr.search.NoOpRegenerator" />
+  </query>
+ 
+  <!-- add a transformer that will encode the document features in the response.
+@@ -40,7 +38,6 @@
+   vector you will have to specify that you want the field (e.g., fl="*,[fv]) -->
+  <transformer name="fv" class="org.apache.solr.ltr.response.transform.LTRFeatureLoggerTransformerFactory">
+    <str name="defaultFormat">${solr.ltr.transformer.fv.defaultFormat:dense}</str>
+-   <str name="fvCacheName">QUERY_DOC_FV</str>
+  </transformer>
+ 
+  <!-- add a transformer that will encode the model the interleaving process chose the search result from.
+diff --git a/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr_Th10_10.xml b/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr_Th10_10.xml
+index 37ae68a2580..32f8751a9f8 100644
+--- a/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr_Th10_10.xml
++++ b/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-ltr_Th10_10.xml
+@@ -33,8 +33,6 @@
+  <query>
+   <filterCache class="solr.CaffeineCache" size="4096"
+    initialSize="2048" autowarmCount="0" />
+-  <cache name="QUERY_DOC_FV" class="solr.search.CaffeineCache" size="4096"
+-   initialSize="2048" autowarmCount="4096" regenerator="solr.search.NoOpRegenerator" />
+  </query>
+ 
+  <!-- add a transformer that will encode the document features in the response.
+@@ -43,7 +41,6 @@
+   enclosed between brackets (in this case [fv]). In order to get the feature
+   vector you will have to specify that you want the field (e.g., fl="*,[fv]) -->
+  <transformer name="fv" class="org.apache.solr.ltr.response.transform.LTRFeatureLoggerTransformerFactory">
+-   <str name="fvCacheName">QUERY_DOC_FV</str>
+  </transformer>
+ 
+  <updateHandler class="solr.DirectUpdateHandler2">
+diff --git a/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-multiseg.xml b/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-multiseg.xml
+index 911db9a9f55..04ee42b3834 100644
+--- a/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-multiseg.xml
++++ b/solr/modules/ltr/src/test-files/solr/collection1/conf/solrconfig-multiseg.xml
+@@ -28,8 +28,6 @@
+  <query>
+   <filterCache class="solr.CaffeineCache" size="4096"
+    initialSize="2048" autowarmCount="0" />
+-  <cache name="QUERY_DOC_FV" class="solr.search.CaffeineCache" size="4096"
+-   initialSize="2048" autowarmCount="4096" regenerator="solr.search.NoOpRegenerator" />
+  </query>
+ 
+  <maxBufferedDocs>1</maxBufferedDocs>
+@@ -43,7 +41,6 @@
+   enclosed between brackets (in this case [fv]). In order to get the feature 
+   vector you will have to specify that you want the field (e.g., fl="*,[fv]) -->
+  <transformer name="features" class="org.apache.solr.ltr.response.transform.LTRFeatureLoggerTransformerFactory">
+-   <str name="fvCacheName">QUERY_DOC_FV</str>
+  </transformer>
+ 
+  <updateHandler class="solr.DirectUpdateHandler2">
+diff --git a/solr/modules/ltr/src/test/org/apache/solr/ltr/TestFeatureVectorCache.java b/solr/modules/ltr/src/test/org/apache/solr/ltr/TestFeatureVectorCache.java
+new file mode 100644
+index 00000000000..7c7db2ba961
+--- /dev/null
++++ b/solr/modules/ltr/src/test/org/apache/solr/ltr/TestFeatureVectorCache.java
+@@ -0,0 +1,369 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.
++ * The ASF licenses this file to You under the Apache License, Version 2.0
++ * (the "License"); you may not use this file except in compliance with
++ * the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.apache.solr.ltr;
++
++import java.util.Map;
++import org.apache.solr.client.solrj.SolrQuery;
++import org.apache.solr.core.SolrCore;
++import org.apache.solr.metrics.MetricsMap;
++import org.apache.solr.metrics.SolrMetricManager;
++import org.junit.After;
++import org.junit.Before;
++import org.junit.Test;
++
++public class TestFeatureVectorCache extends TestRerankBase {
++  SolrCore core = null;
++
++  @Before
++  public void before() throws Exception {
++    setupFeatureVectorCachetest(false);
++
++    assertU(adoc("id", "1", "title", "w2", "description", "w2", "popularity", "2"));
++    assertU(adoc("id", "2", "title", "w1", "description", "w1", "popularity", "0"));
++    assertU(commit());
++
++    loadFeatures("featurevectorcache_features.json");
++    loadModels("featurevectorcache_linear_model.json");
++
++    core = solrClientTestRule.getCoreContainer().getCore(DEFAULT_TEST_CORENAME);
++  }
++
++  @After
++  public void after() throws Exception {
++    core.close();
++    aftertest();
++  }
++
++  private static Map<String, Object> lookupFilterCacheMetrics(SolrCore core) {
++    return ((MetricsMap)
++            ((SolrMetricManager.GaugeWrapper<?>)
++                    core.getCoreMetricManager()
++                        .getRegistry()
++                        .getMetrics()
++                        .get("CACHE.searcher.featureVectorCache"))
++                .getGauge())
++        .getValue();
++  }
++
++  @Test
++  public void testFeatureVectorCache_loggingDefaultStoreNoReranking() throws Exception {
++    final String docs0fv_dense_csv =
++        FeatureLoggerTestUtils.toFeatureVector(
++            "value_feature_1",
++            "1.0",
++            "value_feature_3",
++            "3.0",
++            "efi_feature",
++            "3.0",
++            "match_w1_title",
++            "0.0",
++            "popularity_value",
++            "2.0");
++    final String docs0fv_sparse_csv =
++        FeatureLoggerTestUtils.toFeatureVector(
++            "value_feature_1",
++            "1.0",
++            "value_feature_3",
++            "3.0",
++            "efi_feature",
++            "3.0",
++            "popularity_value",
++            "2.0");
++
++    final String docs0fv_default_csv =
++        chooseDefaultFeatureVector(docs0fv_dense_csv, docs0fv_sparse_csv);
++
++    final SolrQuery query = new SolrQuery();
++    query.setQuery("*:*");
++    query.add("rows", "3");
++    query.add("fl", "[fv efi.efi_feature=3]");
++
++    // No caching, we want to see lookups, an insertions and no hits
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={'[fv]':'" + docs0fv_default_csv + "'}");
++    Map<String, Object> filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(2, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(2, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(0, (long) filterCacheMetrics.get("hits"));
++
++    query.add("sort", "popularity desc");
++    // Caching, we want to see hits
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={'[fv]':'" + docs0fv_default_csv + "'}");
++    filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(2, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(4, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(2, (long) filterCacheMetrics.get("hits"));
++  }
++
++  @Test
++  public void testFeatureVectorCache_loggingExplicitStoreNoReranking() throws Exception {
++    final String docs0fv_dense_csv =
++        FeatureLoggerTestUtils.toFeatureVector("match_w1_title", "0.0", "value_feature_2", "2.0");
++    final String docs0fv_sparse_csv =
++        FeatureLoggerTestUtils.toFeatureVector("value_feature_2", "2.0");
++
++    final String docs0fv_default_csv =
++        chooseDefaultFeatureVector(docs0fv_dense_csv, docs0fv_sparse_csv);
++
++    final SolrQuery query = new SolrQuery();
++    query.setQuery("*:*");
++    query.add("rows", "3");
++    query.add("fl", "[fv store=store1 efi.efi_feature=3]");
++
++    // No caching, we want to see lookups, an insertions and no hits
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={'[fv]':'" + docs0fv_default_csv + "'}");
++    Map<String, Object> filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(2, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(2, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(0, (long) filterCacheMetrics.get("hits"));
++
++    query.add("sort", "popularity desc");
++    // Caching, we want to see hits
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={'[fv]':'" + docs0fv_default_csv + "'}");
++    filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(2, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(4, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(2, (long) filterCacheMetrics.get("hits"));
++  }
++
++  @Test
++  public void testFeatureVectorCache_loggingModelStoreRerankingDifferentEfi() throws Exception {
++    final String docs0fv_dense_csv =
++        FeatureLoggerTestUtils.toFeatureVector(
++            "value_feature_1",
++            "1.0",
++            "efi_feature",
++            "3.0",
++            "match_w1_title",
++            "0.0",
++            "popularity_value",
++            "2.0");
++    final String docs0fv_sparse_csv =
++        FeatureLoggerTestUtils.toFeatureVector(
++            "value_feature_1", "1.0", "efi_feature", "3.0", "popularity_value", "2.0");
++
++    final String docs0fv_default_csv =
++        chooseDefaultFeatureVector(docs0fv_dense_csv, docs0fv_sparse_csv);
++
++    final SolrQuery query = new SolrQuery();
++    query.setQuery("*:*");
++    query.add("rows", "3");
++    query.add("fl", "id,score,fv:[fv efi.efi_feature=3]");
++    query.add("rq", "{!ltr reRankDocs=3 model=featurevectorcache_linear_model efi.efi_feature=4}");
++
++    // No caching, we want to see lookups, an insertions and no hits since the efi are different
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={"
++            + "'id':'1',"
++            + "'score':3.4,"
++            + "'fv':'"
++            + docs0fv_default_csv
++            + "'}");
++    Map<String, Object> filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(4, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(4, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(0, (long) filterCacheMetrics.get("hits"));
++
++    query.add("sort", "popularity desc");
++    // Caching, we want to see hits and same score
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={"
++            + "'id':'1',"
++            + "'score':3.4,"
++            + "'fv':'"
++            + docs0fv_default_csv
++            + "'}");
++    filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(4, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(8, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(4, (long) filterCacheMetrics.get("hits"));
++  }
++
++  @Test
++  public void testFeatureVectorCache_loggingModelStoreRerankingSameEfi() throws Exception {
++    final String docs0fv_dense_csv =
++        FeatureLoggerTestUtils.toFeatureVector(
++            "value_feature_1",
++            "1.0",
++            "efi_feature",
++            "4.0",
++            "match_w1_title",
++            "0.0",
++            "popularity_value",
++            "2.0");
++    final String docs0fv_sparse_csv =
++        FeatureLoggerTestUtils.toFeatureVector(
++            "value_feature_1", "1.0", "efi_feature", "4.0", "popularity_value", "2.0");
++
++    final String docs0fv_default_csv =
++        chooseDefaultFeatureVector(docs0fv_dense_csv, docs0fv_sparse_csv);
++
++    final SolrQuery query = new SolrQuery();
++    query.setQuery("*:*");
++    query.add("rows", "3");
++    query.add("fl", "id,score,fv:[fv efi.efi_feature=4]");
++    query.add("rq", "{!ltr reRankDocs=3 model=featurevectorcache_linear_model efi.efi_feature=4}");
++
++    // No caching for reranking but logging should hit since we have the same feature store and efis
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={"
++            + "'id':'1',"
++            + "'score':3.4,"
++            + "'fv':'"
++            + docs0fv_default_csv
++            + "'}");
++    Map<String, Object> filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(2, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(4, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(2, (long) filterCacheMetrics.get("hits"));
++
++    query.add("sort", "popularity desc");
++    // Caching, we want to see hits and same score
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={"
++            + "'id':'1',"
++            + "'score':3.4,"
++            + "'fv':'"
++            + docs0fv_default_csv
++            + "'}");
++    filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(2, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(8, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(6, (long) filterCacheMetrics.get("hits"));
++  }
++
++  @Test
++  public void testFeatureVectorCache_loggingAllStoreReranking() throws Exception {
++    final String docs0fv_dense_csv =
++        FeatureLoggerTestUtils.toFeatureVector(
++            "value_feature_1",
++            "1.0",
++            "value_feature_3",
++            "3.0",
++            "efi_feature",
++            "3.0",
++            "match_w1_title",
++            "0.0",
++            "popularity_value",
++            "2.0");
++    final String docs0fv_sparse_csv =
++        FeatureLoggerTestUtils.toFeatureVector(
++            "value_feature_1",
++            "1.0",
++            "value_feature_3",
++            "3.0",
++            "efi_feature",
++            "3.0",
++            "popularity_value",
++            "2.0");
++
++    final String docs0fv_default_csv =
++        chooseDefaultFeatureVector(docs0fv_dense_csv, docs0fv_sparse_csv);
++
++    final SolrQuery query = new SolrQuery();
++    query.setQuery("*:*");
++    query.add("rows", "3");
++    query.add("fl", "id,score,fv:[fv logAll=true efi.efi_feature=3]");
++    query.add("rq", "{!ltr reRankDocs=3 model=featurevectorcache_linear_model efi.efi_feature=4}");
++
++    // No caching, we want to see lookups, an insertions and no hits since the efi are different
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={"
++            + "'id':'1',"
++            + "'score':3.4,"
++            + "'fv':'"
++            + docs0fv_default_csv
++            + "'}");
++    Map<String, Object> filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(4, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(4, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(0, (long) filterCacheMetrics.get("hits"));
++
++    query.add("sort", "popularity desc");
++    // Caching, we want to see hits and same score
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={"
++            + "'id':'1',"
++            + "'score':3.4,"
++            + "'fv':'"
++            + docs0fv_default_csv
++            + "'}");
++    filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(4, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(8, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(4, (long) filterCacheMetrics.get("hits"));
++  }
++
++  @Test
++  public void testFeatureVectorCache_loggingExplicitStoreReranking() throws Exception {
++    final String docs0fv_dense_csv =
++        FeatureLoggerTestUtils.toFeatureVector("match_w1_title", "0.0", "value_feature_2", "2.0");
++    final String docs0fv_sparse_csv =
++        FeatureLoggerTestUtils.toFeatureVector("value_feature_2", "2.0");
++
++    final String docs0fv_default_csv =
++        chooseDefaultFeatureVector(docs0fv_dense_csv, docs0fv_sparse_csv);
++
++    final SolrQuery query = new SolrQuery();
++    query.setQuery("*:*");
++    query.add("rows", "3");
++    query.add("fl", "id,score,fv:[fv store=store1 efi.efi_feature=3]");
++    query.add("rq", "{!ltr reRankDocs=3 model=featurevectorcache_linear_model efi.efi_feature=4}");
++
++    // No caching, we want to see lookups, an insertions and no hits since the efi are different
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={"
++            + "'id':'1',"
++            + "'score':3.4,"
++            + "'fv':'"
++            + docs0fv_default_csv
++            + "'}");
++    Map<String, Object> filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(4, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(4, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(0, (long) filterCacheMetrics.get("hits"));
++
++    query.add("sort", "popularity desc");
++    // Caching, we want to see hits and same score
++    assertJQ(
++        "/query" + query.toQueryString(),
++        "/response/docs/[0]/=={"
++            + "'id':'1',"
++            + "'score':3.4,"
++            + "'fv':'"
++            + docs0fv_default_csv
++            + "'}");
++    filterCacheMetrics = lookupFilterCacheMetrics(core);
++    assertEquals(4, (long) filterCacheMetrics.get("inserts"));
++    assertEquals(8, (long) filterCacheMetrics.get("lookups"));
++    assertEquals(4, (long) filterCacheMetrics.get("hits"));
++  }
++}
+diff --git a/solr/modules/ltr/src/test/org/apache/solr/ltr/TestRerankBase.java b/solr/modules/ltr/src/test/org/apache/solr/ltr/TestRerankBase.java
+index 4ef87e35892..dd6280c582c 100644
+--- a/solr/modules/ltr/src/test/org/apache/solr/ltr/TestRerankBase.java
++++ b/solr/modules/ltr/src/test/org/apache/solr/ltr/TestRerankBase.java
+@@ -120,6 +120,12 @@ protected static void setupPersistenttest(boolean bulkIndex) throws Exception {
+     if (bulkIndex) bulkIndex();
+   }
+ 
++  protected static void setupFeatureVectorCachetest(boolean bulkIndex) throws Exception {
++    chooseDefaultFeatureFormat();
++    setuptest("solrconfig-ltr-featurevectorcache.xml", "schema.xml");
++    if (bulkIndex) bulkIndex();
++  }
++
+   public static ManagedFeatureStore getManagedFeatureStore() {
+     try (SolrCore core = solrClientTestRule.getCoreContainer().getCore(DEFAULT_TEST_CORENAME)) {
+       return ManagedFeatureStore.getManagedFeatureStore(core);
+diff --git a/solr/modules/ltr/src/test/org/apache/solr/ltr/TestSelectiveWeightCreation.java b/solr/modules/ltr/src/test/org/apache/solr/ltr/TestSelectiveWeightCreation.java
+index d96bcc61886..cb445ccc705 100644
+--- a/solr/modules/ltr/src/test/org/apache/solr/ltr/TestSelectiveWeightCreation.java
++++ b/solr/modules/ltr/src/test/org/apache/solr/ltr/TestSelectiveWeightCreation.java
+@@ -189,8 +189,7 @@ public void testScoringQueryWeightCreation() throws IOException, ModelException
+             TestLinearModel.makeFeatureWeights(features));
+     LTRScoringQuery ltrQuery2 = new LTRScoringQuery(ltrScoringModel2);
+     // features requested in response
+-    ltrQuery2.setFeatureLogger(
+-        new CSVFeatureLogger("test", FeatureLogger.FeatureFormat.DENSE, true));
++    ltrQuery2.setFeatureLogger(new CSVFeatureLogger(FeatureLogger.FeatureFormat.DENSE, true));
+     modelWeight = performQuery(hits, searcher, hits.scoreDocs[0].doc, ltrQuery2);
+     featuresInfo = modelWeight.getFeaturesInfo();
+ 
+diff --git a/solr/solr-ref-guide/modules/query-guide/pages/learning-to-rank.adoc b/solr/solr-ref-guide/modules/query-guide/pages/learning-to-rank.adoc
+index 22e3bcde95e..aeefd905175 100644
+--- a/solr/solr-ref-guide/modules/query-guide/pages/learning-to-rank.adoc
++++ b/solr/solr-ref-guide/modules/query-guide/pages/learning-to-rank.adoc
+@@ -131,16 +131,12 @@ See xref:configuration-guide:solr-modules.adoc[Solr Module] for more details.
+ <queryParser name="ltr" class="org.apache.solr.ltr.search.LTRQParserPlugin"/>
+ ----
+ 
+-* Configuration of the feature values cache.
++* Configuration of the feature values cache which is used for both reranking and feature logging.
++This needs to be added in the `<query>` section as follows.
+ +
+ [source,xml]
+ ----
+-<cache name="QUERY_DOC_FV"
+-       class="solr.search.CaffeineCache"
+-       size="4096"
+-       initialSize="2048"
+-       autowarmCount="4096"
+-       regenerator="solr.search.NoOpRegenerator" />
++<featureVectorCache class="solr.CaffeineCache" size="4096" initialSize="2048" autowarmCount="4096"/>
+ ----
+ 
+ * Declaration of the `[features]` transformer.

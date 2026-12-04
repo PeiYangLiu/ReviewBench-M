@@ -1,0 +1,447 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 3aad99e0..491b8031 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -86,6 +86,7 @@ target_sources(
+             kokkos-execution/impl/completion_signatures.hpp
+             kokkos-execution/impl/continues_on.hpp
+             kokkos-execution/impl/env.hpp
++            kokkos-execution/impl/sender_concepts.hpp
+             kokkos-execution/impl/sync_wait.hpp
+             kokkos-execution/utils/ignore_warnings.hpp
+ )
+diff --git a/kokkos-execution/execution_space/operation_state.hpp b/kokkos-execution/execution_space/operation_state.hpp
+index 40b4e12a..e07d6ba6 100644
+--- a/kokkos-execution/execution_space/operation_state.hpp
++++ b/kokkos-execution/execution_space/operation_state.hpp
+@@ -3,8 +3,10 @@
+ 
+ #include "kokkos-execution/stdexec.hpp"
+ 
++#include "kokkos-execution/execution_space/domain.hpp"
+ #include "kokkos-execution/execution_space/get_exec.hpp"
+ #include "kokkos-execution/impl/env.hpp"
++#include "kokkos-execution/impl/sender_concepts.hpp"
+ 
+ namespace Kokkos::Execution::ExecutionSpaceImpl {
+ 
+@@ -20,41 +22,57 @@ concept Closure = requires(const Clsr& clsr) {
+     requires std::same_as<std::remove_cvref_t<decltype(clsr.get_policy().space())>, typename Clsr::execution_space>;
+ };
+ 
+-template <stdexec::receiver Rcvr, Closure Clsr>
++template <stdexec::receiver Rcvr, Closure... Clsrs>
++requires(sizeof...(Clsrs) > 0)
+ struct OpStateBase : public stdexec::__immovable {
+-    using execution_space = typename Clsr::execution_space;
++    using execution_space = typename stdexec::__tuple_element_t<0, stdexec::__tuple<Clsrs...>>::execution_space;
++    static_assert((std::same_as<execution_space, typename Clsrs::execution_space> && ...));
+ 
+     using receiver_t = Rcvr;
++    using closures_t = stdexec::__tuple<Clsrs...>;
+ 
+     receiver_t rcvr;
+-    Clsr clsr;
++    closures_t clsrs;
+ 
+-    constexpr explicit OpStateBase(Rcvr rcvr_, Clsr clsr_)
+-        noexcept(std::is_nothrow_move_constructible_v<Rcvr> && std::is_nothrow_move_constructible_v<Clsr>)
++    constexpr explicit OpStateBase(Rcvr rcvr_, Clsrs... clsrs_)
++        noexcept(std::is_nothrow_move_constructible_v<Rcvr> && (std::is_nothrow_move_constructible_v<Clsrs> && ...))
+         : rcvr(std::move(rcvr_))
+-        , clsr(std::move(clsr_)) {
++        , clsrs(std::move(clsrs_)...) {
+     }
+ 
+     void propagate_completion_signal(stdexec::set_value_t) noexcept {
+         try {
+-            clsr.execute();
++            stdexec::__apply([](auto&... clsr) { (clsr.execute(), ...); }, clsrs);
+         } catch (...) {
+             this->propagate_completion_signal(stdexec::set_error, std::current_exception());
+             return;
+         }
+ 
+         /**
+-         * Sync at the boundary of the work enqueued on the execution space.
++         * Sync behavior is a design decision in progress.
+          *
+-         * If the receiver environment can be queried for @ref Kokkos::Execution::ExecutionSpaceImpl::get_exec_t,
+-         * and if the successor enqueues work on the same execution space instance, no fence is needed.
++         * We would like ``structured concurrency`` whereby ``child operations`` complete before their ``parents``.
++         * The question is what we consider a ``child operation`` and where we want to place the boundary
++         * of the work enqueued on an execution space.
+          *
+-         * Otherwise, synchronization must occur before invoking the downstream receiver. This situation may arise, for example,
+-         * when the execution space scheduler is used in a @c stdexec::when_all branch. In the default implementation of @c stdexec::when_all,
+-         * the branches are not terminated by a @c stdexec::schedule_from, so we'd be missing a synchronization.
++         * Currently, we consider that the ``child operation`` is the whole chain of work enqueued on the execution space.
++         * We fold this whole chain of work into a single operation state holding a tuple of closures. The operation state's
++         * downstream receiver is the synchronization boundary where we fence after enqueueing the work. It is either a
++         * @c stdexec::schedule_from receiver (fences if needed before transferring control to the subsequent
++         * @c stdexec::continues_on) or a @c stdexec::sync_wait receiver (fences before returning to the caller). There is
++         * thus a fence as we exit the composed operation. This approach is a ``compositional`` approach in which the functionalities
++         * of the operation state and those of the downstream receiver together ensure the structured concurrency.
+          *
+-         * @todo Explore event-based synchronization for cases in which the successor is still on the device,
+-         *       but on a different execution space. The objective would be to avoid occupying the current host thread.
++         * @note The default implementation of @c stdexec::when_all does not terminate branches by a @c stdexec::schedule_from,
++         * thus implying that there may not be a fence. It is to handle such a scenario that we may fence eagerly
++         * based on the @c skip conditional.
++         * 
++         * @todo Think of whether we should adopt a more ``local`` approach by moving the synchronization boundary
++         * from the downstream receiver into @c propagate_completion_signal(set_value) itself. This approach would
++         * entail fencing after the closures are enqueued, before calling @c set_value on the downstream receiver,
++         * unconditionally. This approach would rely only on functionalities of the operation state. It would relieve the downstream
++         * receiver from the responsibility to fence, and customization of @c stdexec::schedule_from and @c stdexec::sync_wait
++         * for the execution space domain may become unnecessary. However, this approach may introduce unnecessary fences.
+          */
+         const bool skip = [&]() {
+             if constexpr (
+@@ -93,7 +111,7 @@ struct OpStateBase : public stdexec::__immovable {
+ 
+     [[nodiscard]]
+     constexpr auto query(get_exec_t) const noexcept -> ExecutionSpaceRef<execution_space> {
+-        return ExecutionSpaceRef<execution_space>{clsr.get_policy().space()};
++        return ExecutionSpaceRef<execution_space>{stdexec::__get<0>(clsrs).get_policy().space()};
+     }
+ 
+     KOKKOS_EXECUTION_FORWARDING_GET_ENV(Rcvr, rcvr)
+@@ -125,23 +143,32 @@ struct OpStateReceiver {
+         parent_op->rcvr)
+ };
+ 
+-template <stdexec::sender Sndr, stdexec::receiver Rcvr, Closure Clsr>
+-struct OpState : public OpStateBase<Rcvr, Clsr> {
++template <typename...>
++struct OpState;
++
++template <stdexec::sender Sndr, stdexec::receiver Rcvr, Closure... Clsrs>
++requires(!Impl::dispatching_sender<Sndr>)
++struct OpState<Sndr, Rcvr, Clsrs...> : public OpStateBase<Rcvr, Clsrs...> {
+     using operation_state_concept = stdexec::operation_state_t;
+ 
+-    using inner_opstate_t = stdexec::connect_result_t<Sndr, OpStateReceiver<OpStateBase<Rcvr, Clsr>>>;
++    using base_t = OpStateBase<Rcvr, Clsrs...>;
++
++    using inner_opstate_t = stdexec::connect_result_t<Sndr, OpStateReceiver<base_t>>;
++
++    static constexpr bool opstate_base_is_nothrow_constructible =
++        std::is_nothrow_constructible_v<base_t, Rcvr&&, Clsrs&&...>;
++
++    static constexpr bool inner_opstate_is_nothrow_constructible =
++        stdexec::__nothrow_connectable<Sndr&&, OpStateReceiver<base_t>>;
+ 
+     inner_opstate_t inner_opstate;
+ 
+     constexpr explicit OpState(
+         Sndr&& sndr, // NOLINT(cppcoreguidelines-rvalue-reference-param-not-moved)
+         Rcvr rcvr_,
+-        Clsr clsr_)
+-        noexcept(
+-            std::is_nothrow_constructible_v<OpStateBase<Rcvr, Clsr>, Rcvr&&, Clsr&&>
+-            && stdexec::__nothrow_connectable<Sndr&&, OpStateReceiver<OpStateBase<Rcvr, Clsr>>>)
+-        : OpStateBase<Rcvr, Clsr>(std::move(rcvr_), std::move(clsr_))
+-        , inner_opstate(stdexec::connect(std::forward<Sndr>(sndr), OpStateReceiver<OpStateBase<Rcvr, Clsr>>{this})) {
++        Clsrs... clsrs_) noexcept(opstate_base_is_nothrow_constructible && inner_opstate_is_nothrow_constructible)
++        : base_t(std::move(rcvr_), std::move(clsrs_)...)
++        , inner_opstate(stdexec::connect(std::forward<Sndr>(sndr), OpStateReceiver<base_t>{this})) {
+     }
+ 
+     void start() & noexcept {
+@@ -149,6 +176,61 @@ struct OpState : public OpStateBase<Rcvr, Clsr> {
+     }
+ };
+ 
++/**
++ * Specialisation of @ref OpState that recursively folds a sequence of senders enqueueing work on the same execution space
++ * into a single operation state.
++ */
++template <Impl::dispatching_sender Sndr, stdexec::receiver Rcvr, typename... Clsrs>
++struct OpState<Sndr, Rcvr, Clsrs...>
++    : OpState<
++          stdexec::__child_of<Sndr>,
++          Rcvr,
++          typename stdexec::transform_sender_result_t<Sndr, stdexec::env_of_t<Rcvr>>::closure_t,
++          Clsrs...
++      > {
++
++    using child_of_sndr_t = stdexec::__child_of<Sndr>;
++    using clsr_of_sndr_t = typename stdexec::transform_sender_result_t<Sndr, stdexec::env_of_t<Rcvr>>::closure_t;
++
++    using base_t = OpState<child_of_sndr_t, Rcvr, clsr_of_sndr_t, Clsrs...>;
++
++    static constexpr bool sndr_has_nothrow_transform_sender = stdexec::__detail::__has_nothrow_transform_sender<
++        Kokkos::Execution::ExecutionSpaceImpl::Domain,
++        stdexec::set_value_t,
++        Sndr&&,
++        stdexec::env_of_t<Rcvr>
++    >;
++
++    static constexpr bool opstate_base_is_nothrow_constructible =
++        std::is_nothrow_constructible_v<base_t, child_of_sndr_t&&, Rcvr&&, clsr_of_sndr_t&&, Clsrs&&...>;
++
++    OpState(
++        Sndr&& sndr, // NOLINT(cppcoreguidelines-rvalue-reference-param-not-moved)
++        Rcvr rcvr_,  // NOLINT(performance-unnecessary-value-param)
++        Clsrs... clsrs)
++        noexcept(
++            sndr_has_nothrow_transform_sender
++            && std::is_nothrow_copy_constructible_v<Rcvr> && opstate_base_is_nothrow_constructible)
++        : OpState(
++              stdexec::transform_sender(std::forward<Sndr>(sndr), stdexec::get_env(rcvr_)),
++              rcvr_,
++              std::move(clsrs)...) {
++    }
++
++   private:
++    template <stdexec::sender TrnsfrmdSndr>
++    OpState(
++        TrnsfrmdSndr&& trnsfrmd_sndr, // NOLINT(cppcoreguidelines-missing-std-forward)
++        Rcvr rcvr_,
++        Clsrs... clsrs) noexcept(opstate_base_is_nothrow_constructible)
++        : base_t(
++              stdexec::__forward_like<TrnsfrmdSndr>(trnsfrmd_sndr.sndr),
++              std::move(rcvr_),
++              stdexec::__forward_like<TrnsfrmdSndr>(trnsfrmd_sndr.clsr),
++              std::move(clsrs)...) {
++    }
++};
++
+ } // namespace Kokkos::Execution::ExecutionSpaceImpl
+ 
+ #endif // KOKKOS_EXECUTION_EXECUTION_SPACE_OPERATION_STATE_HPP
+diff --git a/kokkos-execution/execution_space/parallel_for.hpp b/kokkos-execution/execution_space/parallel_for.hpp
+index 64d926a0..8bff1820 100644
+--- a/kokkos-execution/execution_space/parallel_for.hpp
++++ b/kokkos-execution/execution_space/parallel_for.hpp
+@@ -34,9 +34,18 @@ struct ParallelForSender {
+     using closure_t = ParallelForClosure<Functor, ExecPolicy>;
+     using execution_space = typename closure_t::execution_space;
+ 
++    parallel_for_t tag;
+     closure_t clsr;
+     Sndr sndr; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
+ 
++    ParallelForSender(
++        closure_t clsr_,
++        Sndr&& sndr_) // NOLINT(cppcoreguidelines-rvalue-reference-param-not-moved)
++        noexcept(std::is_nothrow_move_constructible_v<closure_t> && stdexec::__nothrow_decay_copyable<Sndr&&>)
++        : clsr(std::move(clsr_))
++        , sndr(std::forward<Sndr>(sndr_)) {
++    }
++
+     KOKKOS_EXECUTION_COMPL_SIGS_ADD(ParallelForSender, stdexec::set_error_t(std::exception_ptr))
+ 
+     template <stdexec::receiver Rcvr>
+@@ -76,4 +85,13 @@ struct TransformSenderFor<Kokkos::Execution::parallel_for_t> {
+ 
+ } // namespace Kokkos::Execution::ExecutionSpaceImpl
+ 
++namespace stdexec {
++
++template <stdexec::sender Sndr, typename Functor, Kokkos::ExecutionPolicy ExecPolicy>
++inline constexpr auto __structured_binding_size_v< // NOLINT(bugprone-reserved-identifier)
++    Kokkos::Execution::ExecutionSpaceImpl::ParallelForSender<Sndr, Functor, ExecPolicy>
++> = 3;
++
++} // namespace stdexec
++
+ #endif // KOKKOS_EXECUTION_EXECUTION_SPACE_PARALLEL_FOR_HPP
+diff --git a/kokkos-execution/impl/sender_concepts.hpp b/kokkos-execution/impl/sender_concepts.hpp
+new file mode 100644
+index 00000000..2cad4a8d
+--- /dev/null
++++ b/kokkos-execution/impl/sender_concepts.hpp
+@@ -0,0 +1,23 @@
++#ifndef KOKKOS_EXECUTION_IMPL_SENDER_CONCEPTS_HPP
++#define KOKKOS_EXECUTION_IMPL_SENDER_CONCEPTS_HPP
++
++#include "kokkos-execution/parallel_for.hpp"
++#include "kokkos-execution/stdexec.hpp"
++
++namespace Kokkos::Execution::Impl {
++
++//! @brief Concept that constrains the type of a sender that dispatches a functor for execution.
++template <typename Sndr>
++concept dispatching_sender = stdexec::sender<Sndr> && requires {
++    typename stdexec::tag_of_t<Sndr>;
++    requires stdexec::__one_of<
++        stdexec::tag_of_t<Sndr>,
++        stdexec::bulk_t,
++        stdexec::then_t,
++        Kokkos::Execution::parallel_for_t
++    >;
++};
++
++} // namespace Kokkos::Execution::Impl
++
++#endif // KOKKOS_EXECUTION_IMPL_SENDER_CONCEPTS_HPP
+diff --git a/tests/execution_space/test_operation_state.cpp b/tests/execution_space/test_operation_state.cpp
+index 14b6c4b9..7b3d38f8 100644
+--- a/tests/execution_space/test_operation_state.cpp
++++ b/tests/execution_space/test_operation_state.cpp
+@@ -1,4 +1,5 @@
+ #include "tests/utils/execution_space_context.hpp"
++#include "tests/utils/functors/labeled.hpp"
+ #include "tests/utils/functors/sum_indices.hpp"
+ #include "tests/utils/sink_receiver.hpp"
+ 
+@@ -60,8 +61,9 @@ TEST_F(OpStateTest, construct_query_and_start) {
+         "hello from pfor", Tests::Utils::Functors::SumIndices{.data = witness}, Kokkos::RangePolicy(exec, 2, size)};
+     Kokkos::Execution::ExecutionSpaceImpl::ParallelForClosure clsr{.data = std::move(pfor_data)};
+ 
+-    auto op_state = Kokkos::Execution::ExecutionSpaceImpl::OpState{
+-        stdexec::schedule(esc.get_scheduler()), Tests::Utils::SinkReceiver{}, std::move(clsr)};
++    auto op_state =
++        Kokkos::Execution::ExecutionSpaceImpl::OpState<schedule_sender_t, Tests::Utils::SinkReceiver, decltype(clsr)>{
++            stdexec::schedule(esc.get_scheduler()), Tests::Utils::SinkReceiver{}, std::move(clsr)};
+ 
+     ASSERT_EQ(Kokkos::Execution::ExecutionSpaceImpl::get_exec(op_state).get(), exec);
+ 
+@@ -71,4 +73,117 @@ TEST_F(OpStateTest, construct_query_and_start) {
+     ASSERT_EQ(witness(), size / 2 * (size - 1) - 1);
+ }
+ 
++//! @test Check construction of flattened operation state from two parallel for senders.
++TEST_F(OpStateTest, flattened_from_two) {
++    constexpr size_t size = 10;
++
++    const view_s_t witness(Kokkos::view_alloc(exec, "witness - shared space"));
++
++    const context_t esc{exec};
++
++    using functor_t = Tests::Utils::Functors::SumIndices<view_s_t>;
++
++    auto sndr = stdexec::schedule(esc.get_scheduler())
++              | Kokkos::Execution::parallel_for(
++                    "hello from pfor", Kokkos::RangePolicy<TEST_EXECUTION_SPACE>(0, size), functor_t{.data = witness})
++              | Kokkos::Execution::parallel_for(
++                    "hello again from pfor",
++                    Kokkos::RangePolicy<TEST_EXECUTION_SPACE>(0, size),
++                    functor_t{.data = witness});
++
++    auto op_state = stdexec::connect(std::move(sndr), Tests::Utils::SinkReceiver{});
++
++    static_assert(std::same_as<
++                  decltype(op_state),
++                  Kokkos::Execution::ExecutionSpaceImpl::OpState<
++                      Kokkos::Execution::Impl::ParallelForSender<
++                          schedule_sender_t,
++                          functor_t,
++                          Kokkos::RangePolicy<TEST_EXECUTION_SPACE>
++                      >,
++                      Tests::Utils::SinkReceiver,
++                      Kokkos::Execution::ExecutionSpaceImpl::ParallelForClosure<
++                          functor_t,
++                          Kokkos::RangePolicy<TEST_EXECUTION_SPACE>
++                      >
++                  >
++    >);
++
++    static_assert(std::derived_from<
++                  decltype(op_state),
++                  Kokkos::Execution::ExecutionSpaceImpl::OpState<
++                      schedule_sender_t,
++                      Tests::Utils::SinkReceiver,
++                      Kokkos::Execution::ExecutionSpaceImpl::ParallelForClosure<
++                          functor_t,
++                          Kokkos::RangePolicy<TEST_EXECUTION_SPACE>
++                      >,
++                      Kokkos::Execution::ExecutionSpaceImpl::ParallelForClosure<
++                          functor_t,
++                          Kokkos::RangePolicy<TEST_EXECUTION_SPACE>
++                      >
++                  >
++    >);
++
++    static_assert(stdexec::__tuple_size_v<typename decltype(op_state)::closures_t> == 2);
++
++    op_state.start();
++    exec.fence();
++
++    ASSERT_EQ(witness(), 2 * size / 2 * (size - 1));
++}
++
++//! @test Check construction of flattened operation state from three parallel for senders.
++TEST_F(OpStateTest, flattened_from_three) {
++    constexpr size_t size = 10;
++
++    const view_s_t witness(Kokkos::view_alloc(exec, "witness - shared space"));
++
++    const context_t esc{exec};
++
++    auto sndr =
++        stdexec::schedule(esc.get_scheduler())
++        | Kokkos::Execution::parallel_for(
++            Kokkos::RangePolicy<TEST_EXECUTION_SPACE>(0, size), Tests::Utils::Functors::SumIndices{.data = witness})
++        | Kokkos::Execution::parallel_for(
++            Kokkos::RangePolicy<TEST_EXECUTION_SPACE>(0, size), Tests::Utils::Functors::SumIndices{.data = witness})
++        | Kokkos::Execution::parallel_for(
++            Kokkos::RangePolicy<TEST_EXECUTION_SPACE>(0, size), Tests::Utils::Functors::SumIndices{.data = witness});
++
++    auto op_state = stdexec::connect(std::move(sndr), Tests::Utils::SinkReceiver{});
++
++    static_assert(stdexec::__tuple_size_v<typename decltype(op_state)::closures_t> == 3);
++
++    op_state.start();
++    exec.fence();
++
++    ASSERT_EQ(witness(), 3 * size / 2 * (size - 1));
++}
++
++//! @test Check construction of flattened operation state from three parallel for senders with mixed tags.
++TEST_F(OpStateTest, flattened_from_three_mixed_tags) {
++    constexpr size_t size = 10;
++
++    const view_s_t witness(Kokkos::view_alloc(exec, "witness - shared space"));
++
++    const context_t esc{exec};
++
++    using functor_t = Tests::Utils::Functors::SumIndices<view_s_t>;
++
++    auto sndr = stdexec::schedule(esc.get_scheduler())
++              | Kokkos::Execution::parallel_for(
++                    Kokkos::RangePolicy<TEST_EXECUTION_SPACE>(0, size), functor_t{.data = witness})
++              | stdexec::bulk(stdexec::par, size, functor_t{.data = witness})
++              | stdexec::then(Tests::Utils::Functors::Labeled<'s'>{});
++
++    auto op_state = stdexec::connect(std::move(sndr), Tests::Utils::SinkReceiver{});
++
++    static_assert(stdexec::__tuple_size_v<typename decltype(op_state)::closures_t> == 3);
++
++    op_state.start();
++    exec.fence();
++
++    ASSERT_EQ(witness(), 2 * size / 2 * (size - 1));
++}
++
+ } // namespace Tests::ExecutionSpaceImpl
+diff --git a/tests/execution_space/test_parallel_for.cpp b/tests/execution_space/test_parallel_for.cpp
+index bbdd51ee..b1ddfe12 100644
+--- a/tests/execution_space/test_parallel_for.cpp
++++ b/tests/execution_space/test_parallel_for.cpp
+@@ -51,6 +51,9 @@ consteval bool test_sndr_traits() {
+     //! Models the sender concept.
+     static_assert(stdexec::sender<pfor_sndr_t>);
+ 
++    //! Models the dispatching sender concept.
++    static_assert(Kokkos::Execution::Impl::dispatching_sender<pfor_sndr_t>);
++
+     //! Has the expected completion signatures.
+     using completion_signatures_t = stdexec::__completion_signatures_of_t<pfor_sndr_t, stdexec::env<>>;
+ 
+diff --git a/tests/execution_space/test_then.cpp b/tests/execution_space/test_then.cpp
+index 6da0e061..b459413c 100644
+--- a/tests/execution_space/test_then.cpp
++++ b/tests/execution_space/test_then.cpp
+@@ -45,6 +45,9 @@ consteval bool test_sndr_traits() {
+         stdexec::env<>
+     >;
+ 
++    //! Models the dispatching sender concept.
++    static_assert(Kokkos::Execution::Impl::dispatching_sender<then_sndr_t>);
++
+     //! The policy used in the parallel for created by the @c then sender has the expected launch bounds.
+     using policy_t = typename then_sndr_t::closure_t::policy_t;
+     static_assert(std::same_as<typename policy_t::launch_bounds, Kokkos::LaunchBounds<1>>);

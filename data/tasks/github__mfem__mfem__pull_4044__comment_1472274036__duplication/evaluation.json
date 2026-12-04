@@ -1,0 +1,26 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "mesh/**",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\ncmake -S . -B build-oracle -GNinja -DMFEM_ENABLE_TESTING=OFF -DMFEM_USE_MPI=OFF -DMFEM_USE_METIS=OFF -DMFEM_USE_ZLIB=OFF -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_FLAGS='-O0 -g --coverage' -DCMAKE_EXE_LINKER_FLAGS=--coverage && cmake --build build-oracle --target mfem -j12 && g++-11 -std=c++11 -O0 -g --coverage -Ibuild-oracle -Ibuild-oracle/config -I. '/opt/oracle/harnesses/mfem_compass_mesh.cpp' build-oracle/libmfem.a -pthread -o build-oracle/mfem-compass-oracle\n./build-oracle/mfem-compass-oracle",
+  "test_timeout_seconds": 3600,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++/gcov 11.4, CMake, Ninja, ccache; repository is /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

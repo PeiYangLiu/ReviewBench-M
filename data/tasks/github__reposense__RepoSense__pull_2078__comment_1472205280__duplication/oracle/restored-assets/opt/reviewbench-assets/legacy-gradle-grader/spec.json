@@ -1,0 +1,16 @@
+{
+  "expected_tests": [
+    "oracle.RepoConfigurationBehaviorOracleTest#csvParsingPreservesPublicConfigurationValues()"
+  ],
+  "fixture_sha256": "a32290dd2f3b1806dbdeb2aab1afd8cf9361fd0ade714cbe5c2ad4f6057ca1ef",
+  "fresh_private_compile": true,
+  "id": "github__reposense__RepoSense__pull_2078__comment_1472205280__duplication",
+  "jacoco_agent_sha256": "47e700ccb0fdb9e27c5241353f8161938f4e53c3561dd35e063c5fe88dc3349b",
+  "mirror": "/opt/reviewbench-assets/legacy-gradle-mirror",
+  "original_command": "bash ./gradlew --no-daemon --console=plain test --tests 'oracle.RepoConfigurationBehaviorOracleTest' -I /oracle-cache/oracle.init.gradle --rerun-tasks -x compileTestJava",
+  "original_expected_count": 1,
+  "original_fixture": "original.java",
+  "original_init_sha256": "d1e1ffee7439e1144bcf571918be80ba5d6798ff9b530466056089229e501f65",
+  "schema_version": "reviewbench-original-legacy-gradle-execution/v1",
+  "source_relative_path": "src/test/java/oracle/RepoConfigurationBehaviorOracleTest.java"
+}

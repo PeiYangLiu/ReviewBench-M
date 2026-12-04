@@ -1,0 +1,23 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**",
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "test_command": "bash /opt/oracle/run-restored.sh",
+  "test_timeout_seconds": 900,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Original task toolchains/dependencies restored into this self-contained image; original complete oracle inputs are grader-only.",
+  "apply_oracle_repairs": true
+}

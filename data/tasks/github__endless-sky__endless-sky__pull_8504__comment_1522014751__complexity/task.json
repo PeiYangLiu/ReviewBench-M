@@ -1,0 +1,14 @@
+{
+  "id": "github__endless-sky__endless-sky__pull_8504__comment_1522014751__complexity",
+  "repo": "endless-sky/endless-sky",
+  "start_sha": "43a8dcf2456754b6c3c5e526c4ef626db78ff90d",
+  "locality": {
+    "diff_hunk": "@@ -41,6 +44,11 @@ class UI;\n // In addition to performing a GameAction, a MissionAction can gate the task on\n // the ownership of specific outfits and also display dialogs or conversations.\n class MissionAction {\n+public:\n+\tusing DialogItem = std::pair<std::string, std::shared_ptr<ConditionSet>>;\n+\tusing DialogList = std::vector<DialogItem>;\n+\n+",
+    "line": 51,
+    "path": "source/MissionAction.h",
+    "start_line": 47
+  },
+  "category": "complexity",
+  "task_instruction": "These should not be public. I'm not sure they are even necessary. `DialogItem` only appears in these two lines. `DialogList` appears in 6 places: - here; - in the name of the method `MissionAction::GetDialogList`, in both the declaration and definition; - the return type in the declaration and definition of `MissionAction::GetDialogList`; - the type of the field `MissionAction::dialog`. Given that `MissionAction::GetDialogList` doesn't appear to ever be used, that only leaves this line and the line: Not really much point having the aliases. These lines can just be removed and the field declaration changed to: But, I don't think there is much value to using shared pointers here. Whatever reduction in runtime memory usage it might provide isn't worth the increased complexity of the code here. And, in my testing, it doesn't provide a meaningful reduction in memory usage at all. Memory usage actually appears lower when I don't have it using shared pointers at all.",
+  "inferred_language": "C/C++"
+}

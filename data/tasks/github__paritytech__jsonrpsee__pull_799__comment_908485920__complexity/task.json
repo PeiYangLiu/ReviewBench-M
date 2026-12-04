@@ -1,0 +1,14 @@
+{
+  "id": "github__paritytech__jsonrpsee__pull_799__comment_908485920__complexity",
+  "repo": "paritytech/jsonrpsee",
+  "start_sha": "45cfdf0819f9989426e442fae655057c51e6ec0e",
+  "locality": {
+    "diff_hunk": "@@ -851,25 +832,69 @@ pub struct SubscriptionSink {\n \tclose_notify: Option<SubscriptionPermit>,\n \t/// MethodCallback.\n \tmethod: &'static str,\n-\t/// Unique subscription.\n-\tuniq_sub: SubscriptionKey,\n \t/// Shared Mutex of subscriptions for this method.\n \tsubscribers: Subscribers,\n-\t/// Future that returns when the unsubscribe method has been called.\n-\tunsubscribe: watch::Receiver<()>,\n+\t/// Unique subscription.\n+\tuniq_sub: SubscriptionKey,\n+\t/// The state of the subscription sink.\n+\tstate: SubscriptionSinkState,\n \t/// Claimed resources.\n \t_claimed: Option<ResourceGuard>,\n }\n \n impl SubscriptionSink {\n-\t/// Send a message back to subscribers.\n+\t/// Reject the subscription call from [`ErrorObject`].\n+\tpub fn reject(&mut self, err: impl Into<ErrorObjectOwned>) -> Result<(), SubscriptionEmptyError> {\n+\t\tlet id = self.state.id()?;\n+\n+\t\tif self.inner.send_error(id, err.into()) {\n+\t\t\tself.state = self.state.reject()?;\n+\t\t\tOk(())\n+\t\t} else {\n+\t\t\tErr(SubscriptionEmptyError)\n+\t\t}\n+\t}\n+\n+\t/// Attempt to accept the subscription and respond the subscription method call.\n \t///\n-\t/// Returns `Ok(true)` if the message could be send\n-\t/// Returns `Ok(false)` if the sink was closed (either because the subscription was closed or the connection was terminated)\n-\t/// Return `Err(err)` if the message could not be serialized.\n+\t/// Fails if the connection was closed, or if called multiple times.\n+\tpub fn accept(&mut self) -> Result<(), SubscriptionEmptyError> {",
+    "line": 861,
+    "path": "core/src/server/rpc_module.rs",
+    "start_line": 861
+  },
+  "category": "complexity",
+  "task_instruction": "I'm not really sure what the value of having `accept()` and `maybe_accept()` is, especially given both have the same return type and the error is not informative; I think there is potential for confusion over when to use each. Is it worth returning a more informative error here (all errors convert into `SubscriptionEmptyError` anyway, which I view as a bit of a hack to help ergonomics in the common case, and don't think we should be using ourselves unless we really do have no information to return)? I guess I'd go for something like just having `accept(&mut self) -> Result<(), AcceptError>` where `AcceptError` can be something like: (all names and such up for grabs, and should this be nested in a larger error type?) That way, people can just call it and ignore the error if they want, or pay attention to the error to know why it didn't work out, and no need for a separate `maybe_accept`? WDYT?",
+  "inferred_language": "Rust"
+}

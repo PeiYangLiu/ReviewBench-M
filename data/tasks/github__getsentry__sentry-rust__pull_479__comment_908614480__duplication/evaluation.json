@@ -1,0 +1,32 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "sentry-core/Cargo.toml",
+    "sentry-core/build.rs",
+    "sentry-core/src/**",
+    "sentry-types/Cargo.toml",
+    "sentry-types/build.rs",
+    "sentry-types/src/**",
+    "sentry/Cargo.toml",
+    "sentry/build.rs",
+    "sentry/src/**"
+  ],
+  "test_files": [
+    "**/fixtures/**",
+    "**/test/**",
+    "**/tests/**",
+    "fixtures/**",
+    "test/**",
+    "tests/**",
+    "tests/oracle-session/Cargo.golden.lock",
+    "tests/oracle-session/Cargo.lock",
+    "tests/oracle-session/Cargo.toml",
+    "tests/oracle-session/src/lib.rs"
+  ],
+  "test_command": "bash /opt/oracle/run-restored.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Original task toolchains/dependencies restored into this self-contained image; original complete oracle inputs are grader-only.",
+  "apply_oracle_repairs": true
+}

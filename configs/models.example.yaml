@@ -1,0 +1,29 @@
+# Example endpoint configuration for candidate solvers and the official 3-family judge panel.
+# Supports any OpenAI-compatible API (OpenAI, Anthropic, Google, xAI, DeepSeek, LiteLLM, vLLM, SGLang).
+endpoints:
+  # Official 3-family judge panel (also usable as candidate models)
+  gpt-6-astra:
+    base_url: "https://api.openai.com/v1"
+    api_model: "gpt-6-astra"
+    reasoning_effort: "max"
+    max_tokens: 128000
+  claude-fable-5.2:
+    base_url: "https://api.anthropic.com/v1"
+    api_model: "claude-fable-5.2"
+    reasoning_effort: "max"
+    max_tokens: 128000
+  gemini-4-carbon:
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_model: "gemini-4-carbon"
+    reasoning_effort: "high"
+    max_tokens: 64000
+  # Example additional candidate models
+  grok-4.7:
+    base_url: "https://api.x.ai/v1"
+    api_model: "grok-4.7"
+    reasoning_effort: "xhigh"
+    max_tokens: 128000
+  local-vllm-qwen:
+    base_url: "http://127.0.0.1:8000/v1"
+    api_key: "EMPTY"
+    api_model: "Qwen/Qwen3.8-27B"

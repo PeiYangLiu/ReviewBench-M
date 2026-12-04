@@ -1,0 +1,14 @@
+{
+  "id": "github__apache__solr__pull_3433__comment_2231064740__modularity",
+  "repo": "apache/solr",
+  "start_sha": "d016c35b96936e77d15f3f8a99ae543ca111e38e",
+  "locality": {
+    "diff_hunk": "@@ -551,16 +554,117 @@ public DocIdSetIterator iterator() {\n         return featureTraversalScorer.iterator();\n       }\n \n-      private class SparseModelScorer extends Scorer {\n-        private final DisiPriorityQueue subScorers;\n-        private final ScoringQuerySparseIterator itr;\n+      public void setIsLogging(boolean isLogging) {\n+        this.isLogging = isLogging;\n+      }\n \n-        private int targetDoc = -1;\n-        private int activeDoc = -1;\n+      abstract class FeatureTraversalScorer extends Scorer {\n+        protected int targetDoc = -1;\n+        protected int activeDoc = -1;\n+        protected LeafReaderContext leafContext;\n \n-        private SparseModelScorer(\n-            Weight weight, List<Feature.FeatureWeight.FeatureScorer> featureScorers) {\n+        protected FeatureTraversalScorer(Weight weight, LeafReaderContext leafContext) {\n           super(weight);\n+          this.leafContext = leafContext;\n+        }\n+\n+        @Override\n+        public float score() throws IOException {\n+          reset();\n+          fillFeaturesInfo();\n+          return makeNormalizedFeaturesAndScore();\n+        }\n+\n+        @Override\n+        public float getMaxScore(int upTo) throws IOException {\n+          return Float.POSITIVE_INFINITY;\n+        }\n+\n+        private void fillFeaturesInfo() throws IOException {",
+    "line": 583,
+    "path": "solr/modules/ltr/src/java/org/apache/solr/ltr/LTRScoringQuery.java",
+    "start_line": 583
+  },
+  "category": "modularity",
+  "task_instruction": "not sure this is a 'scorer' responsibility, it feels more like 'FeatureExtractor' kind of responsibility, please investigate a new class that can be used by both the scorer and logger",
+  "inferred_language": "Java"
+}

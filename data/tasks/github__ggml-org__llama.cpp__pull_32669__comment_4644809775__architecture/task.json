@@ -1,0 +1,16 @@
+{
+  "id": "github__ggml-org__llama.cpp__pull_32669__comment_4644809775__architecture",
+  "repo": "ggml-org/llama.cpp",
+  "start_sha": "c173c1442951fe49e6d70af3e7683add33c9cc50",
+  "locality": {
+    "diff_hunk": "@@ -3631,16 +3571,9 @@ ggml_tensor * llm_graph_context::build_attn(\n     cb(cur, \"kqv_out\", il);\n \n     if (wo) {\n-        if (arch == LLM_ARCH_GLM4 || arch == LLM_ARCH_GLM4_MOE) {\n-            // GLM4 and GLM4_MOE have numerical issues with F16 accumulators\n-            cur = build_lora_mm(wo, cur);\n-            ggml_prec_set_acc(cur, GGML_PREC_BF16);\n-            if (wo_s) {\n-                cur = ggml_mul(ctx0, cur, wo_s);\n-            }\n-        } else {\n-            cur = build_lora_mm(wo, cur, wo_s);\n-        }\n+        // GLM4 and GLM4_MOE have numerical issues with F16 accumulators\n+        const bool acc_bf16 = arch == LLM_ARCH_GLM4 || arch == LLM_ARCH_GLM4_MOE;\n+        cur = build_lora_mm(wo, cur, wo_s, acc_bf16 ? GGML_PREC_BF16 : GGML_PREC_UNDEFINED);",
+    "line": 3576,
+    "path": "src/llama-graph.cpp",
+    "start_line": 3575,
+    "comment_scope": "line",
+    "comment_side": "RIGHT"
+  },
+  "category": "modularity",
+  "task_instruction": "Instead of doing it like this, I was thinking we can now utilize the `llama_prec_policy`:\n\nhttps://github.com/ggml-org/llama.cpp/blob/e626db7caadee98c6174b1c2dc69f3f43075faa0/src/llama-model.h#L739-L742\n\nWDYT?",
+  "inferred_language": "C++"
+}

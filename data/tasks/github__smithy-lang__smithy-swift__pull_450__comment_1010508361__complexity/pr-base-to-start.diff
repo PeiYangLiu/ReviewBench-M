@@ -1,0 +1,1091 @@
+diff --git a/Packages/.swiftlint.yml b/Packages/.swiftlint.yml
+index eac319e2e..987f3ce45 100644
+--- a/Packages/.swiftlint.yml
++++ b/Packages/.swiftlint.yml
+@@ -18,6 +18,8 @@ disabled_rules:
+   - file_length
+   - syntactic_sugar
+   - unused_capture_list
++  - nesting
++  - large_tuple
+ 
+ opt_in_rules:
+   - empty_count
+diff --git a/Packages/ClientRuntime/Sources/Waiters/Acceptor.swift b/Packages/ClientRuntime/Sources/Waiters/Acceptor.swift
+new file mode 100644
+index 000000000..f6ad6310e
+--- /dev/null
++++ b/Packages/ClientRuntime/Sources/Waiters/Acceptor.swift
+@@ -0,0 +1,72 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++extension WaiterConfiguration {
++    /// `Acceptor` is a Swift-native equivalent of Smithy acceptors:
++    /// https://awslabs.github.io/smithy/2.0/additional-specs/waiters.html#acceptor-structure
++    /// An `Acceptor` defines a condition (its `matcher`) that will cause the wait operation to transition to
++    /// a given state (its `state`).
++    public struct Acceptor {
++
++        public typealias Matcher = (Input, Result<Output, Error>) -> Bool
++
++        /// The possible states of a Smithy waiter during the waiting process.
++        public enum State {
++            /// The waiter has succeeded if this state is reached, and should conclude waiting.
++            case success
++            /// The waiter should repeat the operation after a delay if this state is reached.
++            case retry
++            /// The waiter has failed if this state is reached, and should conclude waiting.
++            case failure
++        }
++
++        /// The state that the `Waiter` enters when this `Acceptor` matches the operation response.
++        public let state: State
++
++        /// A closure that determines if this `Acceptor` matches the operation response.
++        public let matcher: Matcher
++
++        /// Creates a new `Acceptor` that will cause the waiter to enter `state` when `Matcher` is true.
++        public init(
++            state: State,
++            matcher: @escaping Matcher
++        ) {
++            self.state = state
++            self.matcher = matcher
++        }
++
++        /// Determines if the `Acceptor` matches for the supplied parameters, and returns a
++        /// `Acceptor.Match` value which can be used to conclude the wait or initiate retry.
++        func evaluate(
++            input: Input,
++            result: Result<Output, Error>
++        ) -> Match? {
++            guard matcher(input, result) else { return nil }
++            switch (state, result) {
++            case (.retry, _):
++                return .retry
++            case (.success, let result):
++                return .success(result)
++            case (.failure, let result):
++                return .failure(result)
++            }
++        }
++
++        /// `Acceptor.Match` encapsulates the action required by an `Acceptor` that matches the
++        /// operation's response.
++        public enum Match {
++            /// An `Acceptor` with `success` state matched an operation, and the associated value
++            /// is that operation's result.
++            case success(Result<Output, Error>)
++            /// An `Acceptor` with `retry` state matched an operation.
++            case retry
++            /// An `Acceptor` with `failure` state matched an operation, and the associated value
++            /// is that operation's result.
++            case failure(Result<Output, Error>)
++        }
++    }
++}
+diff --git a/Packages/ClientRuntime/Sources/Waiters/Waiter.swift b/Packages/ClientRuntime/Sources/Waiters/Waiter.swift
+new file mode 100644
+index 000000000..6c5df1c8b
+--- /dev/null
++++ b/Packages/ClientRuntime/Sources/Waiters/Waiter.swift
+@@ -0,0 +1,79 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++
++/// An object used to wait on an operation until a desired state is reached, or until it is determined that
++/// the desired state will never be reached.
++/// Intended to be a generic type for use when waiting on any Smithy `operation`.
++/// May be reused for multiple waits, including concurrent operations.
++public class Waiter<Input, Output> {
++
++    /// The configuration this waiter was created with.
++    public let config: WaiterConfiguration<Input, Output>
++
++    /// The operation that this waiter will call one or more times while waiting on the success condition.
++    public let operation: (Input) async throws -> Output
++
++    /// Creates a `waiter` object with the supplied config and operation.
++    /// - Parameters:
++    ///   - config: An instance of `WaiterConfiguration` that defines the default behavior of this waiter.
++    ///   - operation: A closure that is called one or more times to perform the waiting operation;
++    ///   takes an `Input` as its sole param & returns an `Output` asynchronously.
++    ///   The `operation` closure throws an error if the operation cannot be performed or the
++    ///   operation completes with an error.
++    public init(
++        config: WaiterConfiguration<Input, Output>,
++        operation: @escaping (Input) async throws -> Output
++    ) {
++        self.config = config
++        self.operation = operation
++    }
++
++    /// Initiates waiting, retrying the operation if necessary until the wait succeeds, fails, or times out.
++    /// Returns a `WaiterOutcome` asynchronously on waiter success, throws an error asynchronously on
++    /// waiter failure or timeout.
++    /// - Parameters:
++    ///   - options: `WaiterOptions` to be used to configure this wait.
++    ///   - input: The `Input` object to be used as a parameter when performing the operation.
++    /// - Returns: A `WaiterOutcome` with the result of the final, successful performance of the operation.
++    /// - Throws: `WaiterFailureError` if the waiter fails due to matching an `Acceptor` with state `failure`
++    /// or there is an error not handled by any `Acceptor.`
++    ///
++    /// `WaiterTimeoutError` if the waiter times out.
++    @discardableResult
++    public func waitUntil(
++        options: WaiterOptions,
++        input: Input
++    ) async throws -> WaiterOutcome<Output> {
++        let retryer = WaiterRetryer<Input, Output>()
++        let retryerContainer = WaiterRetryerContainer(retryer)
++        return try await waitUntil(options: options, input: input, retryerContainer: retryerContainer)
++    }
++
++    func waitUntil(
++        options: WaiterOptions,
++        input: Input,
++        retryerContainer: WaiterRetryerContainer<Input, Output>
++    ) async throws -> WaiterOutcome<Output> {
++        let minDelay = options.minDelay ?? config.minDelay
++        let maxDelay = options.maxDelay ?? config.maxDelay
++        let maxWaitTime = options.maxWaitTime
++        let scheduler = WaiterScheduler(minDelay: minDelay, maxDelay: maxDelay, maxWaitTime: maxWaitTime)
++
++        while !scheduler.isExpired {
++            if let result = try await retryerContainer.waitThenRequest(scheduler: scheduler,
++                                                                       input: input,
++                                                                       config: config,
++                                                                       operation: operation) {
++                return result
++            }
++        }
++        // Waiting has expired, throw an error back to the caller
++        throw WaiterTimeoutError(attempts: scheduler.attempt)
++    }
++}
+diff --git a/Packages/ClientRuntime/Sources/Waiters/WaiterConfiguration.swift b/Packages/ClientRuntime/Sources/Waiters/WaiterConfiguration.swift
+new file mode 100644
+index 000000000..0265956ef
+--- /dev/null
++++ b/Packages/ClientRuntime/Sources/Waiters/WaiterConfiguration.swift
+@@ -0,0 +1,43 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++
++/// `WaiterConfiguration` contains the parameters for a predefined waiter on a given operation.
++/// `WaiterConfiguration` will usually be code-generated from a Smithy definition for a Smithy
++/// waiter defined on an operation.
++public struct WaiterConfiguration<Input, Output> {
++
++    /// The minimum delay before a retry may be sent.  Defaults to `2.0` if not supplied.
++    public let minDelay: TimeInterval
++    /// The maximum delay before a retry may be sent.  Defaults to `120.0` if not supplied.
++    public let maxDelay: TimeInterval
++    /// The acceptors for this waiter.  Acceptors are evaluated in the order they are supplied.
++    /// At least one `Acceptor` with the `success` state must be supplied.
++    public let acceptors: [Acceptor]
++
++    /// Creates a new `WaiterConfiguration` with the supplied parameters.
++    /// - Parameters:
++    ///   - minDelay: The minimum delay before a retry may be sent.  Defaults to `2.0` if not supplied.
++    ///   - maxDelay: The maximum delay before a retry may be sent.  Defaults to `120.0` if not supplied.
++    ///   - acceptors: The acceptors for this waiter.  Acceptors are evaluated in the order they are supplied.
++    /// At least one `Acceptor` with the `success` state must be supplied.
++    /// - Throws: `WaiterConfigurationError` if the `acceptors` do not include at least one member with state `success`.
++    public init(
++        minDelay: TimeInterval?,
++        maxDelay: TimeInterval?,
++        acceptors: [Acceptor]
++    ) throws {
++        guard acceptors.filter({ $0.state == .success }).count >= 1 else {
++            let localizedDescription = "There must be at least one Acceptor with a success state"
++            throw WaiterConfigurationError(localizedDescription: localizedDescription)
++        }
++        self.minDelay = minDelay ?? 2.0
++        self.maxDelay = maxDelay ?? 120.0
++        self.acceptors = acceptors
++    }
++}
+diff --git a/Packages/ClientRuntime/Sources/Waiters/WaiterErrors.swift b/Packages/ClientRuntime/Sources/Waiters/WaiterErrors.swift
+new file mode 100644
+index 000000000..528bd759e
+--- /dev/null
++++ b/Packages/ClientRuntime/Sources/Waiters/WaiterErrors.swift
+@@ -0,0 +1,30 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++/// Thrown when a `WaiterConfiguration` is constructed with invalid parameters.
++struct WaiterConfigurationError: Error {
++    var localizedDescription: String?
++}
++
++/// Thrown when a waiter matches a failure acceptor on an attempt to call the waited operation.
++public struct WaiterFailureError<Output>: Error {
++    /// The number of attempts at the operation that were made while waiting.
++    public let attempts: Int
++
++    /// `true` if the failure was due to an `Acceptor` with state `failure` being matched,
++    /// `false` if the failure was due to an operation error not matched by any `Acceptor`.
++    public let failedOnMatch: Bool
++
++    /// The result of the final (and necessarily successful) operation performed while waiting.
++    public let result: Result<Output, Error>
++}
++
++/// Thrown when a waiter timeouts.
++public struct WaiterTimeoutError: Error {
++    /// The number of attempts at the operation that were made while waiting.
++    public let attempts: Int
++}
+diff --git a/Packages/ClientRuntime/Sources/Waiters/WaiterOptions.swift b/Packages/ClientRuntime/Sources/Waiters/WaiterOptions.swift
+new file mode 100644
+index 000000000..0b3a41f33
+--- /dev/null
++++ b/Packages/ClientRuntime/Sources/Waiters/WaiterOptions.swift
+@@ -0,0 +1,37 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++
++/// The parameters to be used for an individual wait.  Used when calling a `waitUntil` method.
++/// Parameters supplied by these options override those in the `Waiter` object's `WaiterConfig`.
++public struct WaiterOptions {
++
++    /// The minimum delay between retries while waiting.  If `nil`, the default for the `Waiter` is used.
++    let minDelay: TimeInterval?
++
++    /// The maximum delay between retries while waiting.  If `nil`, the default for the `Waiter` is used.
++    let maxDelay: TimeInterval?
++
++    /// The maximum time to spend waiting for the retry to succeed, before a timeout error is thrown.
++    let maxWaitTime: TimeInterval
++
++    /// Creates a new set of `WaiterOptions`
++    /// - Parameters:
++    ///   - minDelay: The minimum delay between retries while waiting.  If `nil`, the default for the `Waiter` is used.
++    ///   - maxDelay: The maximum delay between retries while waiting.  If `nil`, the default for the `Waiter` is used.
++    ///   - maxWaitTime: The maximum time to spend waiting for the retry to succeed, before a timeout error is thrown.
++    public init(
++        minDelay: TimeInterval? = nil,
++        maxDelay: TimeInterval? = nil,
++        maxWaitTime: TimeInterval
++    ) {
++        self.maxWaitTime = maxWaitTime
++        self.minDelay = minDelay
++        self.maxDelay = maxDelay
++    }
++}
+diff --git a/Packages/ClientRuntime/Sources/Waiters/WaiterOutcome.swift b/Packages/ClientRuntime/Sources/Waiters/WaiterOutcome.swift
+new file mode 100644
+index 000000000..f804724de
+--- /dev/null
++++ b/Packages/ClientRuntime/Sources/Waiters/WaiterOutcome.swift
+@@ -0,0 +1,22 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++/// `WaiterOutcome` is returned after waiting ends successfully.  The `attempts`
++/// field indicates how many attempts to poll the resource were needed for the wait to succeed, and
++/// the `result` field contains the result of the operation that caused the wait
++/// to succeed.  Note that a waiter can succeed on an error if its is configured that way.
++///
++/// In the case of an failed wait, waiting ends by throwing an error instead of
++/// returning a `WaiterOutcome`.
++public struct WaiterOutcome<Output> {
++
++    /// The number of operation attempts that were required for the wait to succeed.
++    public let attempts: Int
++
++    /// The result (output object or error) that caused an `Acceptor` to match.
++    public let result: Result<Output, Error>
++}
+diff --git a/Packages/ClientRuntime/Sources/Waiters/WaiterRetryer.swift b/Packages/ClientRuntime/Sources/Waiters/WaiterRetryer.swift
+new file mode 100644
+index 000000000..1ffd50b87
+--- /dev/null
++++ b/Packages/ClientRuntime/Sources/Waiters/WaiterRetryer.swift
+@@ -0,0 +1,112 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++
++/// The interface for the type which delays per the wait schedule, performs the request, and evaluates the result.
++/// Called by the `Waiter` to make the initial request, then called again for an additional request when retry
++/// is needed.
++/// Having a retryer protocol allows `WaiterRetryer` to be mocked for testing.
++protocol WaiterRetryerInterface {
++    associatedtype RetryerInput
++    associatedtype RetryerOutput
++
++    ///
++    func waitThenRequest(
++        scheduler: WaiterScheduler,
++        input: RetryerInput,
++        config: WaiterConfiguration<RetryerInput, RetryerOutput>,
++        operation: (RetryerInput) async throws -> RetryerOutput
++    ) async throws -> WaiterOutcome<RetryerOutput>?
++}
++
++/// Container used to type-erase the retryer which implements `WaiterRetryerInterface`
++/// Used to permit injection of a `WaiterRetryerMock` when testing `Waiter`.
++class WaiterRetryerContainer<Input, Output>: WaiterRetryerInterface {
++    typealias RetryerInput = Input
++    typealias RetryerOutput = Output
++
++    let closure: (WaiterScheduler,
++                  RetryerInput,
++                  WaiterConfiguration<RetryerInput, RetryerOutput>,
++                  (RetryerInput) async throws -> RetryerOutput
++    ) async throws -> WaiterOutcome<RetryerOutput>?
++
++    init<T: WaiterRetryerInterface>(
++        _ inner: T
++    ) where T.RetryerInput == RetryerInput, T.RetryerOutput == RetryerOutput {
++        self.closure = inner.waitThenRequest(scheduler:input:config:operation:)
++    }
++
++    func waitThenRequest(
++        scheduler: WaiterScheduler,
++        input: Input,
++        config: WaiterConfiguration<Input, Output>,
++        operation: (Input) async throws -> Output
++    ) async throws -> WaiterOutcome<Output>? {
++        try await closure(scheduler, input, config, operation)
++    }
++}
++
++/// A type which tries the waited operation after a delay, then returns or throws the result.
++class WaiterRetryer<Input, Output>: WaiterRetryerInterface {
++    typealias RetryerInput = Input
++    typealias RetryerOutput = Output
++
++    func waitThenRequest(
++        scheduler: WaiterScheduler,
++        input: Input,
++        config: WaiterConfiguration<Input, Output>,
++        operation: (Input) async throws -> Output
++    ) async throws -> WaiterOutcome<Output>? {
++        // Find the required delay from the scheduler, and wait if required.
++        if scheduler.currentDelay > 0.0 {
++            try await Task.sleep(nanoseconds: UInt64(scheduler.currentDelay * 1_000_000_000.0))
++        }
++
++        // Try the operation, collect the result & update the scheduler (for test use only) for this attempt.
++        let result = await Result<Output, Error>(catching: { try await operation(input) })
++        scheduler.updateAfterRetry()
++
++        // Test the acceptors, to see if one matches.  Take the first match if there is one.
++        // If a match is found, take action as required.
++        if let match = config.acceptors.compactMap({ $0.evaluate(input: input, result: result) }).first {
++            switch match {
++            case .success(let lastResult):
++                return WaiterOutcome(attempts: scheduler.attempt, result: lastResult)
++            case .failure(let lastResult):
++                throw WaiterFailureError<Output>(attempts: scheduler.attempt, failedOnMatch: true, result: lastResult)
++            case .retry:
++                return nil  // Returning nil causes retry, if time remains
++            }
++        // If no matching acceptor is found, fail if the result was an error.
++        } else if case .failure(let error) = result {
++            throw WaiterFailureError<Output>(
++                attempts: scheduler.attempt,
++                failedOnMatch: false,
++                result: .failure(error)
++            )
++        }
++        // Since no acceptor matched and the response was not an unhandled error,
++        // return nil to cause retry, if time remains
++        return nil
++    }
++}
++
++// MARK: - Helper methods
++
++fileprivate extension Result where Failure == Error {
++
++    /// The `Swift.Result` type has a similar initializer, but it is not asynchronous.
++    init(catching body: () async throws -> Success) async {
++        do {
++            self = .success(try await body())
++        } catch {
++            self = .failure(error)
++        }
++    }
++}
+diff --git a/Packages/ClientRuntime/Sources/Waiters/WaiterScheduler.swift b/Packages/ClientRuntime/Sources/Waiters/WaiterScheduler.swift
+new file mode 100644
+index 000000000..fafccbd00
+--- /dev/null
++++ b/Packages/ClientRuntime/Sources/Waiters/WaiterScheduler.swift
+@@ -0,0 +1,85 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++
++/// Calculates the time for the next retry, and whether waiting should continue.
++/// Upon creation, the scheduler will allow an immediate request.
++/// After the first request, further requests are scheduled per the retry strategy formula
++/// published in the Smithy specification:
++/// https://awslabs.github.io/smithy/2.0/additional-specs/waiters.html#waiter-retries
++class WaiterScheduler {
++    /// The minimum delay between retries while waiting.
++    let minDelay: TimeInterval
++    /// The maximum delay between retries while waiting.
++    let maxDelay: TimeInterval
++    /// The maximum time to spend waiting for the retry to succeed, before a timeout error is thrown.
++    let maxWaitTime: TimeInterval
++
++    /// Returns the current Date.  For testing, this closure may be replaced to provide simulated time.
++    var now: () -> Date = { Date() }
++
++    /// The Date when the next request should take place after a retry.
++    var nextRequestDate = Date.distantPast
++    
++    /// The number of requests ("attempts") that have been made by this waiter.
++    private(set) var attempt = 0
++
++    /// Set to true once waiting has expired and no further attempts should be made.
++    private(set) var isExpired = false
++
++    /// Set to the Date of the start of the first request.
++    /// Used to track the total time elapsed when waiting.
++    private var startDate = Date.distantPast
++
++    init(
++        minDelay: TimeInterval,
++        maxDelay: TimeInterval,
++        maxWaitTime: TimeInterval
++    ) {
++        self.minDelay = minDelay
++        self.maxDelay = maxDelay
++        self.maxWaitTime = maxWaitTime
++    }
++
++    var currentDelay: TimeInterval {
++        max(0.0, nextRequestDate.timeIntervalSince(now()))
++    }
++
++    private var remainingTime: TimeInterval {
++        let totalElapsedTime = now().timeIntervalSince(startDate)
++        return maxWaitTime - totalElapsedTime
++    }
++
++    func updateAfterRetry() {
++        // Update attempt number; the first request is 1.
++        attempt += 1
++
++        // The first time this method is called, set startDate
++        // which is used to determine total elapsed time.
++        if attempt == 1 {
++            startDate = now()
++        }
++
++        // Calculate & set the delay using the formula in the Smithy retry strategy:
++        var delay: TimeInterval
++        let attemptCeiling = Int(((log(maxDelay / minDelay) / log(2.0)) + 1.0).rounded(.towardZero))
++        if attempt > attemptCeiling {
++            delay = maxDelay
++        } else {
++            delay = minDelay * pow(2.0, Double(attempt - 1))
++        }
++        delay = TimeInterval.random(in: minDelay...delay)
++        if remainingTime - delay <= minDelay {
++            delay = remainingTime - minDelay
++            isExpired = true
++        }
++
++        // Determine & store the "wall clock date" of the next request.
++        nextRequestDate = now().addingTimeInterval(delay)
++    }
++}
+diff --git a/Packages/ClientRuntime/Tests/WaiterTests/AcceptorTests.swift b/Packages/ClientRuntime/Tests/WaiterTests/AcceptorTests.swift
+new file mode 100644
+index 000000000..f3d864bae
+--- /dev/null
++++ b/Packages/ClientRuntime/Tests/WaiterTests/AcceptorTests.swift
+@@ -0,0 +1,78 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++import XCTest
++@testable import ClientRuntime
++
++fileprivate typealias Acceptor = WaiterConfiguration<String, String>.Acceptor
++
++class AcceptorTests: XCTestCase {
++    let input = "input"
++    let output = "output"
++    let error = ClientError.unknownError("XCTestError")
++
++    // MARK: - .success state
++
++    func test_evaluate_success_returnsSuccessWithOutputOnMatch() throws {
++        let subject = Acceptor(state: .success, matcher: { _, _ in return true })
++        let match = subject.evaluate(input: input, result: .success(output))
++        XCTAssertEqual(match, .success(.success(output)))
++    }
++
++    func test_evaluate_success_returnsSuccessWithErrorOnMatch() throws {
++        let subject = Acceptor(state: .success, matcher: { _, _ in return true })
++        let match = subject.evaluate(input: input, result: .failure(error))
++        XCTAssertEqual(match, .success(.failure(error)))
++    }
++
++    func test_evaluate_success_returnsNilOnNoMatch() throws {
++        let subject = Acceptor(state: .success, matcher: { _, _ in return false })
++        let match = subject.evaluate(input: input, result: .success(output))
++        XCTAssertNil(match)
++    }
++
++    // MARK: - .retry state
++
++    func test_evaluate_retry_returnsRetryOnOutputMatch() throws {
++        let subject = Acceptor(state: .retry, matcher: { _, _ in return true })
++        let match = subject.evaluate(input: input, result: .success(output))
++        XCTAssertEqual(match, .retry)
++    }
++
++    func test_evaluate_retry_returnsRetryOnErrorMatch() throws {
++        let subject = Acceptor(state: .retry, matcher: { _, _ in return true })
++        let match = subject.evaluate(input: input, result: .failure(error))
++        XCTAssertEqual(match, .retry)
++    }
++
++    func test_evaluate_retry_returnsNilOnNoMatch() throws {
++        let subject = Acceptor(state: .retry, matcher: { _, _ in return false })
++        let match = subject.evaluate(input: input, result: .success(output))
++        XCTAssertNil(match)
++    }
++
++    // MARK: - .failure state
++
++    func test_evaluate_failure_returnsFailureWithOutputOnMatch() throws {
++        let subject = Acceptor(state: .failure, matcher: { _, _ in return true })
++        let match = subject.evaluate(input: input, result: .success(output))
++        XCTAssertEqual(match, .failure(.success(output)))
++    }
++
++    func test_evaluate_failure_returnsFailureWithErrorOnMatch() throws {
++        let subject = Acceptor(state: .failure, matcher: { _, _ in return true })
++        let match = subject.evaluate(input: input, result: .failure(error))
++        XCTAssertEqual(match, .failure(.failure(error)))
++    }
++
++    func test_evaluate_failure_returnsNilOnNoMatch() throws {
++        let subject = Acceptor(state: .failure, matcher: { _, _ in return false })
++        let match = subject.evaluate(input: input, result: .success(output))
++        XCTAssertNil(match)
++    }
++}
+diff --git a/Packages/ClientRuntime/Tests/WaiterTests/WaiterConfigurationTests.swift b/Packages/ClientRuntime/Tests/WaiterTests/WaiterConfigurationTests.swift
+new file mode 100644
+index 000000000..b0763c63c
+--- /dev/null
++++ b/Packages/ClientRuntime/Tests/WaiterTests/WaiterConfigurationTests.swift
+@@ -0,0 +1,40 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++import XCTest
++@testable import ClientRuntime
++
++fileprivate typealias Acceptor = WaiterConfiguration<String, String>.Acceptor
++
++class WaiterConfigurationTests: XCTestCase {
++    private let acceptors = [Acceptor(state: .success, matcher: { _, _ in return true })]
++
++    func test_init_minDelayDefaultsTo2WhenNotGiven() async throws {
++        let subject = try WaiterConfiguration(minDelay: nil, maxDelay: nil, acceptors: acceptors)
++        XCTAssertEqual(subject.minDelay, 2.0)
++    }
++
++    func test_init_maxDelayDefaultsTo120WhenNotGiven() async throws {
++        let subject = try WaiterConfiguration(minDelay: nil, maxDelay: nil, acceptors: acceptors)
++        XCTAssertEqual(subject.maxDelay, 120.0)
++    }
++
++    func test_init_throwsWhenAcceptorsDoesNotContainSuccessState() async throws {
++        let badAcceptors = [Acceptor(state: .retry, matcher: { _, _ in return true })]
++        XCTAssertThrowsError(try WaiterConfiguration(minDelay: nil, maxDelay: nil, acceptors: badAcceptors)) { error in
++            XCTAssert(error is WaiterConfigurationError)
++        }
++    }
++
++    func test_init_throwsWhenAcceptorsIsEmpty() async throws {
++        let noAcceptors = [Acceptor]()
++        XCTAssertThrowsError(try WaiterConfiguration(minDelay: nil, maxDelay: nil, acceptors: noAcceptors)) { error in
++            XCTAssert(error is WaiterConfigurationError)
++        }
++    }
++}
+diff --git a/Packages/ClientRuntime/Tests/WaiterTests/WaiterRetryerTests.swift b/Packages/ClientRuntime/Tests/WaiterTests/WaiterRetryerTests.swift
+new file mode 100644
+index 000000000..1e6d9773f
+--- /dev/null
++++ b/Packages/ClientRuntime/Tests/WaiterTests/WaiterRetryerTests.swift
+@@ -0,0 +1,86 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++import XCTest
++@testable import ClientRuntime
++
++fileprivate typealias Acceptor = WaiterConfiguration<String, String>.Acceptor
++
++class WaiterRetryerTests: XCTestCase {
++
++    fileprivate class Mock {
++        var attempt = 0
++        var throwsOnOperation = false
++
++        /// Returns or throws "1" the first time it is called, then "2", "3", etc.
++        func operation(input: String) async throws -> String {
++            attempt += 1
++            if throwsOnOperation {
++                throw ClientError.unknownError("\(attempt)")
++            } else {
++                return "\(attempt)"
++            }
++        }
++    }
++
++    func test_waitUntil_throwsWhenFailureIsMatched() async throws {
++        let config = try config(failOn: .success("3"))
++        let subject = Waiter(config: config, operation: Mock().operation(input:))
++        let options = WaiterOptions(maxWaitTime: 120.0)
++        await XCTAssertThrowsErrorAsync(_ = try await subject.waitUntil(options: options, input: "input")) { error in
++            guard let waiterFailureError = error as? WaiterFailureError<String> else {
++                XCTFail("Error is not of expected type"); return
++            }
++            let expectedError = WaiterFailureError<String>(attempts: 3, failedOnMatch: true, result: .success("3"))
++            XCTAssertEqual(waiterFailureError, expectedError)
++        }
++    }
++
++    func test_waitUntil_throwsWhenUnmatchedErrorIsThrownByOperation() async throws {
++        let config = try config()
++        let mockThatThrows = Mock()
++        mockThatThrows.throwsOnOperation = true
++        let subject = Waiter(config: config, operation: mockThatThrows.operation(input:))
++        let options = WaiterOptions(maxWaitTime: 120.0)
++        await XCTAssertThrowsErrorAsync(_ = try await subject.waitUntil(options: options, input: "input")) { error in
++            guard let waiterFailureError = error as? WaiterFailureError<String> else {
++                XCTFail("Error is not of expected type"); return
++            }
++            let expectedError = WaiterFailureError<String>(attempts: 1, failedOnMatch: false, result: .failure(ClientError.unknownError("1")))
++            XCTAssertEqual(waiterFailureError, expectedError)
++        }
++    }
++}
++
++// MARK: - Helper functions
++
++/// Returns a `WaiterConfig` with acceptors suitable for use in the test being performed.
++private func config(
++    succeedOn succeedResult: Result<String, Error>? = nil,
++    retryOn retryResult: Result<String, Error>? = nil,
++    failOn failureResult: Result<String, Error>? = nil
++) throws -> WaiterConfiguration<String, String> {
++    var acceptors = [Acceptor]()
++
++    // Add acceptors for the specified conditions
++    if let succeedResult = succeedResult {
++        acceptors.append(Acceptor(state: .success, matcher: { $1 == succeedResult }))
++    }
++    if let retryResult = retryResult {
++        acceptors.append(Acceptor(state: .retry, matcher: { $1 == retryResult }))
++    }
++    if let failureResult = failureResult {
++        acceptors.append(Acceptor(state: .failure, matcher: { $1 == failureResult }))
++    }
++
++    // This acceptor satisfies the "one success" requirement even though it never matches
++    acceptors.append(Acceptor(state: .success, matcher: { _, _ in return false }))
++
++    return try WaiterConfiguration(minDelay: 2.0, maxDelay: 10.0, acceptors: acceptors)
++}
++
+diff --git a/Packages/ClientRuntime/Tests/WaiterTests/WaiterSchedulerTests.swift b/Packages/ClientRuntime/Tests/WaiterTests/WaiterSchedulerTests.swift
+new file mode 100644
+index 000000000..7475dc0ba
+--- /dev/null
++++ b/Packages/ClientRuntime/Tests/WaiterTests/WaiterSchedulerTests.swift
+@@ -0,0 +1,80 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++import XCTest
++@testable import ClientRuntime
++
++class WaiterSchedulerTests: XCTestCase {
++
++    func test_immediateRequestToBeMadeOnCreation() async throws {
++        let subject = WaiterScheduler(minDelay: 2.0, maxDelay: 120.0, maxWaitTime: 360.0)
++        XCTAssertEqual(subject.currentDelay, 0.0)
++        XCTAssertFalse(subject.isExpired)
++    }
++
++    func test_updateAfterRetry_updatesAttemptAfterCall() async throws {
++        let subject = WaiterScheduler(minDelay: 2.0, maxDelay: 120.0, maxWaitTime: 360.0)
++        let base = Date()
++        subject.now = { base }
++        XCTAssertEqual(subject.attempt, 0)
++        subject.updateAfterRetry()
++        XCTAssertEqual(subject.attempt, 1)
++        subject.updateAfterRetry()
++        XCTAssertEqual(subject.attempt, 2)
++    }
++
++    func test_updateAfterRetry_setsExpiredWhenCalledAfterMaxTime() async throws {
++        let subject = WaiterScheduler(minDelay: 2.0, maxDelay: 120.0, maxWaitTime: 360.0)
++        let base = Date()
++        subject.now = { base }
++        subject.updateAfterRetry()
++        subject.now = { base + 361.0 }
++        XCTAssertFalse(subject.isExpired)
++        subject.updateAfterRetry()
++        XCTAssertTrue(subject.isExpired)
++    }
++
++    func test_updateAfterRetry_proceedsToExpirationAndStops() async throws {
++        // Perform this test 1000 times with random time settings
++        // This helps to account for randomness in the subject under test
++        (1...1000).forEach { _ in
++            // Generate random settings for the scheduler
++            let minDelay = TimeInterval.random(in: 5.0...10.0)
++            let maxDelay = TimeInterval.random(in: 10.0...20.0)
++            let maxWaitTime = TimeInterval.random(in: 20.0...240.0)
++
++            // Create a test subject, and mock its current time
++            let subject = WaiterScheduler(minDelay: minDelay, maxDelay: maxDelay, maxWaitTime: maxWaitTime)
++
++            // Simulate the passage of time by replacing the now() closure on subject
++            let base = Date()
++            var elapsed: TimeInterval = 0.0
++            subject.now = { base + elapsed }
++
++            var iteration = 0
++
++            // Simulate the making of multiple requests at the prescribed times, until timeout
++            while !subject.isExpired {
++                iteration += 1
++
++                // Update the scheduler to indicate time of the next retry
++                subject.updateAfterRetry()
++
++                // Read the currentDelay from the subject
++                let delay = subject.currentDelay
++                // Add in a little extra random time to account for time to complete a request
++                let requestInflightTime = TimeInterval.random(in: 0.0...2.0)
++                // Add these two times to the total elapsed time as if it's now time for the next request
++                elapsed += delay + requestInflightTime
++
++                // Ensure a request never takes place after the max wait time expires
++                XCTAssert(elapsed < subject.maxWaitTime)
++            }
++        }
++    }
++}
+diff --git a/Packages/ClientRuntime/Tests/WaiterTests/WaiterTestUtils.swift b/Packages/ClientRuntime/Tests/WaiterTests/WaiterTestUtils.swift
+new file mode 100644
+index 000000000..6b1019e50
+--- /dev/null
++++ b/Packages/ClientRuntime/Tests/WaiterTests/WaiterTestUtils.swift
+@@ -0,0 +1,71 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++import XCTest
++@testable import ClientRuntime
++
++// In tests, waiters are used with String as Input & String as Output
++// to makes tests as simple as possible.
++// These Equatable conformances make the tests easier to read (and write).
++
++extension WaiterConfiguration.Acceptor.Match: Equatable where Output: Equatable {
++
++    public static func ==(lhs: Self, rhs: Self) -> Bool {
++        switch (lhs, rhs) {
++        case (.success(let lhs), .success(let rhs)):
++            return lhs == rhs
++        case (.failure(let lhs), .failure(let rhs)):
++            return lhs == rhs
++        case (.retry, .retry):
++            return true
++        default:
++            return false
++        }
++    }
++}
++
++extension WaiterOutcome: Equatable where Output: Equatable {
++
++    public static func ==(lhs: WaiterOutcome, rhs: WaiterOutcome) -> Bool {
++        lhs.attempts == rhs.attempts && lhs.result == rhs.result
++    }
++}
++
++extension Result where Success: Equatable, Failure == Error {
++
++    public static func ==(lhs: Result, rhs: Result) -> Bool {
++        switch (lhs, rhs) {
++        case (.success(let lhs), .success(let rhs)):
++            return lhs == rhs
++        case (.failure(let lhs), .failure(let rhs)):
++            return lhs.localizedDescription == rhs.localizedDescription
++        default:
++            return false
++        }
++    }
++}
++
++extension WaiterFailureError: Equatable where Output == String {
++
++    public static func ==(lhs: WaiterFailureError, rhs: WaiterFailureError) -> Bool {
++        lhs.attempts == rhs.attempts && lhs.failedOnMatch == rhs.failedOnMatch && lhs.result == rhs.result
++    }
++}
++
++/// An async version of `XCTAssertThrowsError`.
++func XCTAssertThrowsErrorAsync(
++    _ exp: @autoclosure () async throws -> Void,
++    _ block: (Error) -> Void
++) async {
++    do {
++        try await exp()
++        XCTFail("Should have thrown error")
++    } catch {
++        block(error)
++    }
++}
+diff --git a/Packages/ClientRuntime/Tests/WaiterTests/WaiterTests.swift b/Packages/ClientRuntime/Tests/WaiterTests/WaiterTests.swift
+new file mode 100644
+index 000000000..f3b86678f
+--- /dev/null
++++ b/Packages/ClientRuntime/Tests/WaiterTests/WaiterTests.swift
+@@ -0,0 +1,159 @@
++//
++// Copyright Amazon.com Inc. or its affiliates.
++// All Rights Reserved.
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++import Foundation
++import XCTest
++@testable import ClientRuntime
++
++fileprivate typealias Acceptor = WaiterConfiguration<String, String>.Acceptor
++
++class WaiterTests: XCTestCase {
++
++    fileprivate class WaiterRetryerMock: WaiterRetryerInterface {
++        typealias Input = String
++        typealias Output = String
++
++        let returnVals: [WaiterOutcome<String>?]
++        var callCounter = 0
++        var scheduler: WaiterScheduler!
++        var errorToThrow: Error?
++
++        init(returnVals: [WaiterOutcome<String>?]) {
++            self.returnVals = returnVals
++        }
++
++        func waitThenRequest(
++            scheduler: WaiterScheduler,
++            input: Input, config: ClientRuntime.WaiterConfiguration<String, String>,
++            operation: (Input) async throws -> Output
++        ) async throws -> ClientRuntime.WaiterOutcome<String>? {
++            defer {
++                scheduler.updateAfterRetry()
++                callCounter += 1
++            }
++
++            // Save the scheduler so it can be tested for proper config
++            self.scheduler = scheduler
++
++            // Advance the scheduler clock to the time for the next request,
++            // so tests proceed with no delay
++            let now = scheduler.now()
++            let offset = scheduler.currentDelay
++            scheduler.now = { now + offset }
++
++            // Return or throw as needed
++            if let errorToThrow = errorToThrow {
++                throw errorToThrow
++            } else if callCounter < returnVals.count {
++                return returnVals[callCounter]
++            } else {
++                return nil
++            }
++        }
++    }
++
++    // MARK: - waitUntil()
++
++    // MARK: - scheduler config
++
++    func test_scheduler_isConfiguredFromTheWaiterConfig() async throws {
++        let minDelay = TimeInterval.random(in: 2.0...10.0)
++        let maxDelay = TimeInterval.random(in: 20.0...30.0)
++        let maxWaitTime = TimeInterval.random(in: 60.0...120.0)
++        let mock = WaiterRetryerMock(returnVals: [WaiterOutcome.init(attempts: 1, result: .success("output"))])
++        let mockContainer = WaiterRetryerContainer(mock)
++        let config = config(minDelay: minDelay, maxDelay: maxDelay)
++        let options = WaiterOptions(maxWaitTime: maxWaitTime)
++        let subject = Waiter(config: config, operation: {_ in return "output" })
++        _ = try await subject.waitUntil(options: options, input: "input", retryerContainer: mockContainer)
++        XCTAssertEqual(mock.scheduler.minDelay, minDelay)
++        XCTAssertEqual(mock.scheduler.maxDelay, maxDelay)
++        XCTAssertEqual(mock.scheduler.maxWaitTime, maxWaitTime)
++    }
++
++    func test_scheduler_isConfiguredWithOverridesFromOptionsWhenProvided() async throws {
++        let minDelay = TimeInterval.random(in: 2.0...10.0)
++        let maxDelay = TimeInterval.random(in: 20.0...30.0)
++        let maxWaitTime = TimeInterval.random(in: 60.0...120.0)
++        let mock = WaiterRetryerMock(returnVals: [WaiterOutcome.init(attempts: 1, result: .success("output"))])
++        let mockContainer = WaiterRetryerContainer(mock)
++        let config = config(minDelay: minDelay, maxDelay: maxDelay)
++        let optionsMinDelay = TimeInterval.random(in: 2.0...10.0)
++        let optionsMaxDelay = TimeInterval.random(in: 20.0...30.0)
++        let options = WaiterOptions(minDelay: optionsMinDelay, maxDelay: optionsMaxDelay, maxWaitTime: maxWaitTime)
++        let subject = Waiter(config: config, operation: {_ in return "output" })
++        _ = try await subject.waitUntil(options: options, input: "input", retryerContainer: mockContainer)
++        XCTAssertEqual(mock.scheduler.minDelay, optionsMinDelay)
++        XCTAssertEqual(mock.scheduler.maxDelay, optionsMaxDelay)
++        XCTAssertEqual(mock.scheduler.maxWaitTime, maxWaitTime)
++    }
++
++    // MARK: success
++
++    func test_waitUntil_returnsSuccessWhenRetryerSignalsSuccess() async throws {
++        let success = WaiterOutcome(attempts: 1, result: .success("output"))
++        let mockContainer = mockContainer(returnVals: [success])
++        let subject = Waiter<String, String>(config: config(), operation: { _ in return "output" })
++        let result = try await subject.waitUntil(options: options, input: "input", retryerContainer: mockContainer)
++        XCTAssertEqual(result, success)
++    }
++
++    // MARK: retry
++
++    func test_waitUntil_retriesWhenRetryerSignalsRetry() async throws {
++        let outcomes: [WaiterOutcome<String>?] = [
++            nil,
++            nil,
++            WaiterOutcome(attempts: 3, result: .success("output"))
++        ]
++        let mock = WaiterRetryerMock(returnVals: outcomes)
++        let mockContainer = WaiterRetryerContainer(mock)
++        let subject = Waiter<String, String>(config: config(), operation: { _ in return "output" })
++        let result = try await subject.waitUntil(options: options, input: "input", retryerContainer: mockContainer)
++        XCTAssertEqual(result, outcomes.last!)
++    }
++
++    // MARK: - failure
++
++    func test_waitUntil_failsWhenRetryerReturnsAnError() async throws {
++        let mock = WaiterRetryerMock(returnVals: [nil])
++        mock.errorToThrow = ClientError.unknownError(UUID().uuidString)
++        let mockContainer = WaiterRetryerContainer(mock)
++        let subject = Waiter<String, String>(config: config(), operation: { _ in return "output" })
++        await XCTAssertThrowsErrorAsync(_ = try await subject.waitUntil(options: options, input: "input", retryerContainer: mockContainer)) {
++            XCTAssertEqual($0.localizedDescription, mock.errorToThrow?.localizedDescription)
++        }
++    }
++    // MARK: - timeout
++
++    func test_waitUntil_throwsATimeoutErrorOnTimeout() async throws {
++        let mock = WaiterRetryerMock(returnVals: [nil])
++        let mockContainer = WaiterRetryerContainer(mock)
++        let subject = Waiter<String, String>(config: config(), operation: { _ in return "output" })
++        let closure: () async throws -> Void = {
++            while true {
++                _ = try await subject.waitUntil(options: self.options, input: "input", retryerContainer: mockContainer)
++            }
++        }
++        await XCTAssertThrowsErrorAsync(try await closure()) {
++            XCTAssert($0 is WaiterTimeoutError)
++        }
++    }
++
++    // MARK: - Helpers
++
++    func config(minDelay: TimeInterval = 1.0, maxDelay: TimeInterval = 4.0) -> WaiterConfiguration<String, String> {
++        let acceptor = Acceptor(state: .success, matcher: { _, _ in return true })
++        return try! WaiterConfiguration<String, String>(minDelay: minDelay, maxDelay: maxDelay, acceptors: [acceptor])
++    }
++
++    let options = WaiterOptions(maxWaitTime: 8.0)
++
++    func mockContainer(returnVals: [WaiterOutcome<String>?]) -> WaiterRetryerContainer<String, String> {
++        WaiterRetryerContainer(WaiterRetryerMock(returnVals: returnVals))
++    }
++}

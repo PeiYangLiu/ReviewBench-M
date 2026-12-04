@@ -1,0 +1,14 @@
+{
+  "id": "github__hyperledger-iroha__iroha__pull_2582__comment_943262264__duplication",
+  "repo": "hyperledger-iroha/iroha",
+  "start_sha": "0d8ad32b1ef967eea553620eb627c1bcf729245c",
+  "locality": {
+    "diff_hunk": "@@ -49,12 +49,9 @@ pub struct EvaluatesTo<V: TryFrom<Value>> {\n     _value_type: PhantomData<V>,",
+    "line": 185,
+    "path": "data_model/src/expression.rs",
+    "start_line": 185
+  },
+  "category": "duplication",
+  "task_instruction": "Consider adding a trait (or derive macro) for generating the imeplementations for binary operations. There's a lot of repeated boilerplate.",
+  "inferred_language": "Rust"
+}

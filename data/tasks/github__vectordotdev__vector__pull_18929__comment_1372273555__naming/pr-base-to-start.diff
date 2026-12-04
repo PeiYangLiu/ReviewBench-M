@@ -1,0 +1,1019 @@
+diff --git a/src/config/builder.rs b/src/config/builder.rs
+index 3645ef3755987..0901cf80952b5 100644
+--- a/src/config/builder.rs
++++ b/src/config/builder.rs
+@@ -12,6 +12,12 @@ use crate::{enrichment_tables::EnrichmentTables, providers::Providers, secrets::
+ 
+ #[cfg(feature = "api")]
+ use super::api;
++#[cfg(any(
++    feature = "sinks-datadog_logs",
++    feature = "sinks-datadog_metrics",
++    feature = "sinks-datadog_traces",
++))]
++use super::datadog;
+ #[cfg(feature = "enterprise")]
+ use super::enterprise;
+ use super::{
+@@ -33,6 +39,15 @@ pub struct ConfigBuilder {
+     #[serde(default)]
+     pub api: api::Options,
+ 
++    #[cfg(any(
++        feature = "sinks-datadog_logs",
++        feature = "sinks-datadog_metrics",
++        feature = "sinks-datadog_traces",
++    ))]
++    #[configurable(derived)]
++    #[serde(default)]
++    pub datadog: datadog::Options,
++
+     #[configurable(derived)]
+     #[configurable(metadata(docs::hidden))]
+     #[serde(default)]
+@@ -92,6 +107,12 @@ struct ConfigBuilderHash<'a> {
+     #[cfg(feature = "api")]
+     api: &'a api::Options,
+     schema: &'a schema::Options,
++    #[cfg(any(
++        feature = "sinks-datadog_logs",
++        feature = "sinks-datadog_metrics",
++        feature = "sinks-datadog_traces",
++    ))]
++    datadog: &'a datadog::Options,
+     global: &'a GlobalOptions,
+     healthchecks: &'a HealthcheckOptions,
+     enrichment_tables: BTreeMap<&'a ComponentKey, &'a EnrichmentTableOuter>,
+@@ -171,6 +192,12 @@ impl<'a> From<&'a ConfigBuilder> for ConfigBuilderHash<'a> {
+             #[cfg(feature = "api")]
+             api: &value.api,
+             schema: &value.schema,
++            #[cfg(any(
++                feature = "sinks-datadog_logs",
++                feature = "sinks-datadog_metrics",
++                feature = "sinks-datadog_traces",
++            ))]
++            datadog: &value.datadog,
+             global: &value.global,
+             healthchecks: &value.healthchecks,
+             enrichment_tables: value.enrichment_tables.iter().collect(),
+@@ -190,6 +217,12 @@ impl From<Config> for ConfigBuilder {
+             global,
+             #[cfg(feature = "api")]
+             api,
++            #[cfg(any(
++                feature = "sinks-datadog_logs",
++                feature = "sinks-datadog_metrics",
++                feature = "sinks-datadog_traces",
++            ))]
++            datadog,
+             schema,
+             #[cfg(feature = "enterprise")]
+             enterprise,
+@@ -220,6 +253,12 @@ impl From<Config> for ConfigBuilder {
+             global,
+             #[cfg(feature = "api")]
+             api,
++            #[cfg(any(
++                feature = "sinks-datadog_logs",
++                feature = "sinks-datadog_metrics",
++                feature = "sinks-datadog_traces",
++            ))]
++            datadog,
+             schema,
+             #[cfg(feature = "enterprise")]
+             enterprise,
+@@ -434,6 +473,7 @@ mod tests {
+         // reproducible across versions.
+         let expected_keys = [
+             "api",
++            "datadog",
+             "enrichment_tables",
+             "global",
+             "healthchecks",
+@@ -467,7 +507,7 @@ mod tests {
+     /// the `ConfigBuilder` has changed what it serializes, or the implementation of `serde_json` has changed.
+     /// If this test fails, we should ideally be able to fix so that the original hash passes!
+     fn version_hash_match() {
+-        let expected_hash = "6c98bea9d9e2f3133e2d39ba04592d17f96340a9bc4c8d697b09f5af388a76bd";
++        let expected_hash = "2c0ee2dfb8789e09dd953316fdef8b30b10fce3e259d44ca9461cf84ff63d12d";
+         let builder = ConfigBuilder::default();
+         let mut hash_builder = ConfigBuilderHash::from(&builder);
+         hash_builder.version = "1.2.3".into();
+diff --git a/src/config/compiler.rs b/src/config/compiler.rs
+index 32465a479ab44..dcff32cfc5bc9 100644
+--- a/src/config/compiler.rs
++++ b/src/config/compiler.rs
+@@ -45,6 +45,12 @@ pub fn compile(mut builder: ConfigBuilder) -> Result<(Config, Vec<String>), Vec<
+         global,
+         #[cfg(feature = "api")]
+         api,
++        #[cfg(any(
++            feature = "sinks-datadog_logs",
++            feature = "sinks-datadog_metrics",
++            feature = "sinks-datadog_traces",
++        ))]
++        datadog,
+         schema,
+         #[cfg(feature = "enterprise")]
+         enterprise,
+@@ -102,6 +108,12 @@ pub fn compile(mut builder: ConfigBuilder) -> Result<(Config, Vec<String>), Vec<
+             #[cfg(feature = "api")]
+             api,
+             schema,
++            #[cfg(any(
++                feature = "sinks-datadog_logs",
++                feature = "sinks-datadog_metrics",
++                feature = "sinks-datadog_traces",
++            ))]
++            datadog,
+             #[cfg(feature = "enterprise")]
+             enterprise,
+             hash,
+diff --git a/src/config/datadog.rs b/src/config/datadog.rs
+new file mode 100644
+index 0000000000000..efac3af294b85
+--- /dev/null
++++ b/src/config/datadog.rs
+@@ -0,0 +1,38 @@
++//! Datadog global options.
++//! This is used to allow settings (api_key and site) to be specified in the configuration file
++//! globally which will apply to all datadog components. Each component can override the settings
++//! specified here if necessary.
++//!
++use vector_common::sensitive_string::SensitiveString;
++use vector_config::configurable_component;
++
++use crate::common::datadog::DD_US_SITE;
++
++/// Default settings to use for Datadog components.
++#[configurable_component]
++#[derive(Clone, Debug, Derivative)]
++#[derivative(Default)]
++#[serde(default, deny_unknown_fields)]
++pub struct Options {
++    /// Default Datadog API key to use for Datadog components.
++    #[serde(default = "default_api_key")]
++    #[derivative(Default(value = "default_api_key()"))]
++    #[configurable(metadata(docs::examples = "${DATADOG_API_KEY_ENV_VAR}"))]
++    #[configurable(metadata(docs::examples = "ef8d5de700e7989468166c40fc8a0ccd"))]
++    pub api_key: Option<SensitiveString>,
++
++    /// Default site to use for DataDog components.
++    #[serde(default = "default_site")]
++    #[derivative(Default(value = "default_site()"))]
++    #[configurable(metadata(docs::examples = "us3.datadoghq.com"))]
++    #[configurable(metadata(docs::examples = "datadoghq.eu"))]
++    pub site: String,
++}
++
++fn default_api_key() -> Option<SensitiveString> {
++    std::env::var("DD_API_KEY").ok().map(Into::into)
++}
++
++pub fn default_site() -> String {
++    std::env::var("DD_SITE").unwrap_or(DD_US_SITE.to_string())
++}
+diff --git a/src/config/enterprise.rs b/src/config/enterprise.rs
+index bce787aa7d183..ce63758f9e315 100644
+--- a/src/config/enterprise.rs
++++ b/src/config/enterprise.rs
+@@ -17,18 +17,15 @@ use url::{ParseError, Url};
+ use vector_core::config::proxy::ProxyConfig;
+ 
+ use super::{
+-    load_source_from_paths, process_paths, ComponentKey, Config, ConfigPath, OutputId, SinkOuter,
+-    SourceOuter, TransformOuter,
++    datadog::default_site, load_source_from_paths, process_paths, ComponentKey, Config, ConfigPath,
++    OutputId, SinkOuter, SourceOuter, TransformOuter,
+ };
+ use crate::{
+     common::datadog::{get_api_base_endpoint, get_base_domain_region, Region},
+     conditions::AnyCondition,
+     http::{HttpClient, HttpError},
+     sinks::{
+-        datadog::{
+-            default_site, logs::DatadogLogsConfig, metrics::DatadogMetricsConfig,
+-            DatadogCommonConfig,
+-        },
++        datadog::{logs::DatadogLogsConfig, metrics::DatadogMetricsConfig, DatadogCommonConfig},
+         util::{http::RequestConfig, retries::ExponentialBackoff},
+     },
+     sources::{
+@@ -481,12 +478,11 @@ fn setup_logs_reporting(
+ 
+     // Create a Datadog logs sink to consume and emit internal logs.
+     let datadog_logs = DatadogLogsConfig {
+-        dd_common: DatadogCommonConfig {
+-            endpoint: datadog.endpoint.clone(),
+-            site: datadog.site.clone(),
+-            default_api_key: api_key.into(),
+-            ..Default::default()
+-        },
++        dd_common: DatadogCommonConfig::new(
++            datadog.endpoint.clone(),
++            Some(datadog.site.clone()),
++            Some(api_key.into()),
++        ),
+         region: datadog.region,
+         request: RequestConfig {
+             headers: IndexMap::from([(
+@@ -589,12 +585,11 @@ fn setup_metrics_reporting(
+ 
+     // Create a Datadog metrics sink to consume and emit internal + host metrics.
+     let datadog_metrics = DatadogMetricsConfig {
+-        dd_common: DatadogCommonConfig {
+-            endpoint: datadog.endpoint.clone(),
+-            site: datadog.site.clone(),
+-            default_api_key: api_key.into(),
+-            ..Default::default()
+-        },
++        dd_common: DatadogCommonConfig::new(
++            datadog.endpoint.clone(),
++            Some(datadog.site.clone()),
++            Some(api_key.into()),
++        ),
+         region: datadog.region,
+         ..Default::default()
+     };
+diff --git a/src/config/mod.rs b/src/config/mod.rs
+index c65de18da77d4..335b6fedbc764 100644
+--- a/src/config/mod.rs
++++ b/src/config/mod.rs
+@@ -23,6 +23,12 @@ pub mod api;
+ mod builder;
+ mod cmd;
+ mod compiler;
++#[cfg(any(
++    feature = "sinks-datadog_logs",
++    feature = "sinks-datadog_metrics",
++    feature = "sinks-datadog_traces",
++))]
++pub mod datadog;
+ mod diff;
+ mod enrichment_table;
+ #[cfg(feature = "enterprise")]
+@@ -106,6 +112,12 @@ pub struct Config {
+     #[cfg(feature = "api")]
+     pub api: api::Options,
+     pub schema: schema::Options,
++    #[cfg(any(
++        feature = "sinks-datadog_logs",
++        feature = "sinks-datadog_metrics",
++        feature = "sinks-datadog_traces",
++    ))]
++    pub datadog: datadog::Options,
+     pub hash: Option<String>,
+     #[cfg(feature = "enterprise")]
+     pub enterprise: Option<enterprise::Options>,
+diff --git a/src/config/sink.rs b/src/config/sink.rs
+index 050e437f87a77..cda0f706bfa56 100644
+--- a/src/config/sink.rs
++++ b/src/config/sink.rs
+@@ -14,6 +14,7 @@ use vector_core::{
+     sink::VectorSink,
+ };
+ 
++use super::datadog;
+ use super::{id::Inputs, schema, ComponentKey, ProxyConfig, Resource};
+ use crate::sinks::{util::UriSerde, Healthcheck};
+ 
+@@ -239,6 +240,12 @@ dyn_clone::clone_trait_object!(SinkConfig);
+ pub struct SinkContext {
+     pub healthcheck: SinkHealthcheckOptions,
+     pub globals: GlobalOptions,
++    #[cfg(any(
++        feature = "sinks-datadog_logs",
++        feature = "sinks-datadog_metrics",
++        feature = "sinks-datadog_traces",
++    ))]
++    pub datadog: datadog::Options,
+     pub proxy: ProxyConfig,
+     pub schema: schema::Options,
+     pub app_name: String,
+@@ -250,6 +257,7 @@ impl Default for SinkContext {
+         Self {
+             healthcheck: Default::default(),
+             globals: Default::default(),
++            datadog: Default::default(),
+             proxy: Default::default(),
+             schema: Default::default(),
+             app_name: crate::get_app_name().to_string(),
+diff --git a/src/sinks/datadog/events/config.rs b/src/sinks/datadog/events/config.rs
+index 606d364b32ec8..db337aa595f8e 100644
+--- a/src/sinks/datadog/events/config.rs
++++ b/src/sinks/datadog/events/config.rs
+@@ -7,7 +7,7 @@ use vrl::value::Kind;
+ 
+ use crate::{
+     common::datadog::{get_base_domain_region, Region},
+-    config::{AcknowledgementsConfig, GenerateConfig, Input, SinkConfig, SinkContext},
++    config::{datadog, AcknowledgementsConfig, GenerateConfig, Input, SinkConfig, SinkContext},
+     http::HttpClient,
+     sinks::{
+         datadog::{
+@@ -54,10 +54,10 @@ impl GenerateConfig for DatadogEventsConfig {
+ }
+ 
+ impl DatadogEventsConfig {
+-    fn get_api_events_endpoint(&self) -> http::Uri {
++    fn get_api_events_endpoint(&self, global: &datadog::Options) -> http::Uri {
+         let api_base_endpoint = get_api_base_endpoint(
+             self.dd_common.endpoint.as_ref(),
+-            get_base_domain_region(self.dd_common.site.as_str(), self.region.as_ref()),
++            get_base_domain_region(self.dd_common.site(global), self.region.as_ref()),
+         );
+ 
+         // We know this URI will be valid since we have just built it up ourselves.
+@@ -70,10 +70,14 @@ impl DatadogEventsConfig {
+         Ok(client)
+     }
+ 
+-    fn build_sink(&self, client: HttpClient) -> crate::Result<VectorSink> {
++    fn build_sink(
++        &self,
++        global: &datadog::Options,
++        client: HttpClient,
++    ) -> crate::Result<VectorSink> {
+         let service = DatadogEventsService::new(
+-            self.get_api_events_endpoint(),
+-            self.dd_common.default_api_key.clone().into(),
++            self.get_api_events_endpoint(global),
++            self.dd_common.default_api_key(global),
+             client,
+         );
+ 
+@@ -96,10 +100,10 @@ impl DatadogEventsConfig {
+ impl SinkConfig for DatadogEventsConfig {
+     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
+         let client = self.build_client(cx.proxy())?;
+-        let healthcheck = self
+-            .dd_common
+-            .build_healthcheck(client.clone(), self.region.as_ref())?;
+-        let sink = self.build_sink(client)?;
++        let healthcheck =
++            self.dd_common
++                .build_healthcheck(&cx.datadog, client.clone(), self.region.as_ref())?;
++        let sink = self.build_sink(&cx.datadog, client)?;
+ 
+         Ok((sink, healthcheck))
+     }
+diff --git a/src/sinks/datadog/events/service.rs b/src/sinks/datadog/events/service.rs
+index 89035116390db..1fb9766c48e3f 100644
+--- a/src/sinks/datadog/events/service.rs
++++ b/src/sinks/datadog/events/service.rs
+@@ -8,7 +8,10 @@ use futures::{
+ use http::Request;
+ use hyper::Body;
+ use tower::{Service, ServiceExt};
+-use vector_common::request_metadata::{GroupedCountByteSize, MetaDescriptive};
++use vector_common::{
++    request_metadata::{GroupedCountByteSize, MetaDescriptive},
++    sensitive_string::SensitiveString,
++};
+ use vector_stream::DriverResponse;
+ 
+ use crate::{
+@@ -53,7 +56,7 @@ pub struct DatadogEventsService {
+ impl DatadogEventsService {
+     pub fn new(
+         endpoint: http::Uri,
+-        default_api_key: String,
++        default_api_key: SensitiveString,
+         http_client: HttpClient<Body>,
+     ) -> Self {
+         let batch_http_service = HttpBatchService::new(http_client, move |req| {
+@@ -61,7 +64,7 @@ impl DatadogEventsService {
+ 
+             let api_key = match req.metadata.api_key.as_ref() {
+                 Some(x) => x.as_ref(),
+-                None => default_api_key.as_str(),
++                None => default_api_key.inner(),
+             };
+ 
+             let request = Request::post(&endpoint)
+diff --git a/src/sinks/datadog/logs/config.rs b/src/sinks/datadog/logs/config.rs
+index 13050d3a87da8..b24e0c2712d2c 100644
+--- a/src/sinks/datadog/logs/config.rs
++++ b/src/sinks/datadog/logs/config.rs
+@@ -10,7 +10,7 @@ use super::{service::LogApiRetry, sink::LogSinkBuilder};
+ use crate::{
+     codecs::Transformer,
+     common::datadog::Region,
+-    config::{AcknowledgementsConfig, GenerateConfig, Input, SinkConfig, SinkContext},
++    config::{datadog, AcknowledgementsConfig, GenerateConfig, Input, SinkConfig, SinkContext},
+     http::HttpClient,
+     schema,
+     sinks::{
+@@ -90,7 +90,7 @@ impl GenerateConfig for DatadogLogsConfig {
+ impl DatadogLogsConfig {
+     // TODO: We should probably hoist this type of base URI generation so that all DD sinks can
+     // utilize it, since it all follows the same pattern.
+-    fn get_uri(&self) -> http::Uri {
++    fn get_uri(&self, global: &datadog::Options) -> http::Uri {
+         let base_url = self.dd_common.endpoint.clone().unwrap_or_else(|| {
+             if let Some(region) = self.region {
+                 match region {
+@@ -98,23 +98,27 @@ impl DatadogLogsConfig {
+                     Region::Us => "https://http-intake.logs.datadoghq.com".to_string(),
+                 }
+             } else {
+-                format!("https://http-intake.logs.{}", self.dd_common.site)
++                format!("https://http-intake.logs.{}", self.dd_common.site(global))
+             }
+         });
+ 
+         http::Uri::try_from(format!("{}/api/v2/logs", base_url)).expect("URI not valid")
+     }
+ 
+-    fn get_protocol(&self) -> String {
+-        self.get_uri().scheme_str().unwrap_or("http").to_string()
++    fn get_protocol(&self, global: &datadog::Options) -> String {
++        self.get_uri(global)
++            .scheme_str()
++            .unwrap_or("http")
++            .to_string()
+     }
+ 
+     pub fn build_processor(
+         &self,
++        global: &datadog::Options,
+         client: HttpClient,
+         dd_evp_origin: String,
+     ) -> crate::Result<VectorSink> {
+-        let default_api_key: Arc<str> = Arc::from(self.dd_common.default_api_key.inner());
++        let default_api_key: Arc<str> = Arc::from(self.dd_common.default_api_key(global).inner());
+         let request_limits = self.request.tower.unwrap_with(&Default::default());
+ 
+         // We forcefully cap the provided batch configuration to the size/log line limits imposed by
+@@ -130,13 +134,13 @@ impl DatadogLogsConfig {
+             .settings(request_limits, LogApiRetry)
+             .service(LogApiService::new(
+                 client,
+-                self.get_uri(),
++                self.get_uri(global),
+                 self.request.headers.clone(),
+                 dd_evp_origin,
+             )?);
+ 
+         let encoding = self.encoding.clone();
+-        let protocol = self.get_protocol();
++        let protocol = self.get_protocol(global);
+ 
+         let sink = LogSinkBuilder::new(encoding, service, default_api_key, batch, protocol)
+             .compression(self.compression.unwrap_or_default())
+@@ -165,11 +169,11 @@ impl SinkConfig for DatadogLogsConfig {
+     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
+         let client = self.create_client(&cx.proxy)?;
+ 
+-        let healthcheck = self
+-            .dd_common
+-            .build_healthcheck(client.clone(), self.region.as_ref())?;
++        let healthcheck =
++            self.dd_common
++                .build_healthcheck(&cx.datadog, client.clone(), self.region.as_ref())?;
+ 
+-        let sink = self.build_processor(client, cx.app_name_slug)?;
++        let sink = self.build_processor(&cx.datadog, client, cx.app_name_slug)?;
+ 
+         Ok((sink, healthcheck))
+     }
+diff --git a/src/sinks/datadog/logs/tests.rs b/src/sinks/datadog/logs/tests.rs
+index ce2a828bd84f9..b0bc9516af302 100644
+--- a/src/sinks/datadog/logs/tests.rs
++++ b/src/sinks/datadog/logs/tests.rs
+@@ -17,11 +17,11 @@ use vector_core::{
+ };
+ 
+ use crate::{
+-    config::SinkConfig,
++    config::{SinkConfig, SinkContext},
+     http::HttpError,
+     sinks::{
+         util::retries::RetryLogic,
+-        util::test::{build_test_server_status, load_sink},
++        util::test::{build_test_server_status, load_sink, load_sink_with_context},
+     },
+     test_util::{
+         components::{
+@@ -533,3 +533,82 @@ async fn error_is_retriable() {
+     //       but are not straightforward to instantiate due to the design of
+     //       the crates they originate from.
+ }
++
++#[tokio::test]
++async fn global_options() {
++    let config = indoc! {r#"
++            compression = "none"
++        "#};
++    let mut cx = SinkContext::default();
++    cx.datadog.api_key = Some("global-key".to_string().into());
++    let (mut config, cx) = load_sink_with_context::<DatadogLogsConfig>(config, cx).unwrap();
++
++    let addr = next_addr();
++    // Swap out the endpoint so we can force send it
++    // to our local server
++    let endpoint = format!("http://{}", addr);
++    config.dd_common.endpoint = Some(endpoint.clone());
++
++    let (sink, _) = config.build(cx).await.unwrap();
++
++    let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
++    tokio::spawn(server);
++
++    let (batch, receiver) = BatchNotifier::new_with_receiver();
++    let (_expected, events) = random_lines_with_stream(100, 10, Some(batch));
++
++    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
++
++    assert_eq!(receiver.await, BatchStatus::Delivered);
++
++    let keys = rx
++        .take(1)
++        .map(|r| r.0.headers.get("DD-API-KEY").unwrap().clone())
++        .collect::<Vec<_>>()
++        .await;
++
++    assert!(keys
++        .iter()
++        .all(|value| value.to_str().unwrap() == "global-key"));
++}
++
++#[tokio::test]
++async fn override_global_options() {
++    let config = indoc! {r#"
++            default_api_key = "local-key"
++            compression = "none"
++        "#};
++
++    // Set a global key option, which should be overridden by the option in the component configuration.
++    let mut cx = SinkContext::default();
++    cx.datadog.api_key = Some("global-key".to_string().into());
++    let (mut config, cx) = load_sink_with_context::<DatadogLogsConfig>(config, cx).unwrap();
++
++    let addr = next_addr();
++    // Swap out the endpoint so we can force send it
++    // to our local server
++    let endpoint = format!("http://{}", addr);
++    config.dd_common.endpoint = Some(endpoint.clone());
++
++    let (sink, _) = config.build(cx).await.unwrap();
++
++    let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
++    tokio::spawn(server);
++
++    let (batch, receiver) = BatchNotifier::new_with_receiver();
++    let (_expected, events) = random_lines_with_stream(100, 10, Some(batch));
++
++    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
++
++    assert_eq!(receiver.await, BatchStatus::Delivered);
++
++    let keys = rx
++        .take(1)
++        .map(|r| r.0.headers.get("DD-API-KEY").unwrap().clone())
++        .collect::<Vec<_>>()
++        .await;
++
++    assert!(keys
++        .iter()
++        .all(|value| value.to_str().unwrap() == "local-key"));
++}
+diff --git a/src/sinks/datadog/metrics/config.rs b/src/sinks/datadog/metrics/config.rs
+index bfddadd64d6d9..dfb5a244be702 100644
+--- a/src/sinks/datadog/metrics/config.rs
++++ b/src/sinks/datadog/metrics/config.rs
+@@ -13,7 +13,7 @@ use super::{
+ };
+ use crate::{
+     common::datadog::{get_base_domain_region, Region},
+-    config::{AcknowledgementsConfig, Input, SinkConfig, SinkContext},
++    config::{datadog, AcknowledgementsConfig, Input, SinkConfig, SinkContext},
+     http::HttpClient,
+     sinks::{
+         datadog::DatadogCommonConfig,
+@@ -165,10 +165,10 @@ impl_generate_config_from_default!(DatadogMetricsConfig);
+ impl SinkConfig for DatadogMetricsConfig {
+     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
+         let client = self.build_client(&cx.proxy)?;
+-        let healthcheck = self
+-            .dd_common
+-            .build_healthcheck(client.clone(), self.region.as_ref())?;
+-        let sink = self.build_sink(client)?;
++        let healthcheck =
++            self.dd_common
++                .build_healthcheck(&cx.datadog, client.clone(), self.region.as_ref())?;
++        let sink = self.build_sink(&cx.datadog, client)?;
+ 
+         Ok((sink, healthcheck))
+     }
+@@ -191,13 +191,13 @@ impl DatadogMetricsConfig {
+     /// doing something wrong, for understanding issues from the API side.
+     ///
+     /// The `endpoint` configuration field will be used here if it is present.
+-    fn get_base_agent_endpoint(&self) -> String {
++    fn get_base_agent_endpoint(&self, global: &datadog::Options) -> String {
+         self.dd_common.endpoint.clone().unwrap_or_else(|| {
+             let version = str::replace(crate::built_info::PKG_VERSION, ".", "-");
+             format!(
+                 "https://{}-vector.agent.{}",
+                 version,
+-                get_base_domain_region(self.dd_common.site.as_str(), self.region.as_ref())
++                get_base_domain_region(self.dd_common.site(global), self.region.as_ref())
+             )
+         })
+     }
+@@ -205,8 +205,9 @@ impl DatadogMetricsConfig {
+     /// Generates the `DatadogMetricsEndpointConfiguration`, used for mapping endpoints to their URI.
+     fn generate_metrics_endpoint_configuration(
+         &self,
++        global: &datadog::Options,
+     ) -> crate::Result<DatadogMetricsEndpointConfiguration> {
+-        let base_uri = self.get_base_agent_endpoint();
++        let base_uri = self.get_base_agent_endpoint(global);
+ 
+         // TODO: the V1 endpoint support is considered deprecated and should be removed in a future release.
+         // At that time, the get_api_version_backwards_compatible() should be replaced with statically using the v2.
+@@ -236,7 +237,11 @@ impl DatadogMetricsConfig {
+         Ok(client)
+     }
+ 
+-    fn build_sink(&self, client: HttpClient) -> crate::Result<VectorSink> {
++    fn build_sink(
++        &self,
++        global: &datadog::Options,
++        client: HttpClient,
++    ) -> crate::Result<VectorSink> {
+         let batcher_settings = self.batch.into_batcher_settings()?;
+ 
+         // TODO: revisit our concurrency and batching defaults
+@@ -244,12 +249,12 @@ impl DatadogMetricsConfig {
+             &TowerRequestConfig::default().retry_attempts(DEFAULT_REQUEST_RETRY_ATTEMPTS),
+         );
+ 
+-        let endpoint_configuration = self.generate_metrics_endpoint_configuration()?;
++        let endpoint_configuration = self.generate_metrics_endpoint_configuration(global)?;
+         let service = ServiceBuilder::new()
+             .settings(request_limits, DatadogMetricsRetryLogic)
+             .service(DatadogMetricsService::new(
+                 client,
+-                self.dd_common.default_api_key.inner(),
++                self.dd_common.default_api_key(global).inner(),
+             ));
+ 
+         let request_builder = DatadogMetricsRequestBuilder::new(
+@@ -257,14 +262,14 @@ impl DatadogMetricsConfig {
+             self.default_namespace.clone(),
+         )?;
+ 
+-        let protocol = self.get_protocol();
++        let protocol = self.get_protocol(global);
+         let sink = DatadogMetricsSink::new(service, request_builder, batcher_settings, protocol);
+ 
+         Ok(VectorSink::from_event_streamsink(sink))
+     }
+ 
+-    fn get_protocol(&self) -> String {
+-        self.get_base_agent_endpoint()
++    fn get_protocol(&self, global: &datadog::Options) -> String {
++        self.get_base_agent_endpoint(global)
+             .parse::<Uri>()
+             .unwrap()
+             .scheme_str()
+diff --git a/src/sinks/datadog/mod.rs b/src/sinks/datadog/mod.rs
+index 40dbc42428ffa..064256d1ecaa0 100644
+--- a/src/sinks/datadog/mod.rs
++++ b/src/sinks/datadog/mod.rs
+@@ -7,7 +7,8 @@ use vector_config::configurable_component;
+ use vector_core::{config::AcknowledgementsConfig, tls::TlsEnableableConfig};
+ 
+ use crate::{
+-    common::datadog::{get_api_base_endpoint, get_base_domain_region, Region, DD_US_SITE},
++    common::datadog::{get_api_base_endpoint, get_base_domain_region, Region},
++    config::datadog,
+     http::{HttpClient, HttpError},
+     sinks::HealthcheckError,
+ };
+@@ -23,15 +24,10 @@ pub mod metrics;
+ #[cfg(feature = "sinks-datadog_traces")]
+ pub mod traces;
+ 
+-/// Get the default Datadog site, which is the US site.
+-pub(crate) fn default_site() -> String {
+-    DD_US_SITE.to_owned()
+-}
+-
+ /// Shared configuration for Datadog sinks.
+ /// Contains the maximum set of common settings that applies to all DD sink components.
+ #[configurable_component]
+-#[derive(Clone, Debug)]
++#[derive(Clone, Debug, Default)]
+ #[serde(deny_unknown_fields)]
+ pub struct DatadogCommonConfig {
+     /// The endpoint to send observability data to.
+@@ -52,8 +48,7 @@ pub struct DatadogCommonConfig {
+     /// [dd_site]: https://docs.datadoghq.com/getting_started/site
+     #[configurable(metadata(docs::examples = "us3.datadoghq.com"))]
+     #[configurable(metadata(docs::examples = "datadoghq.eu"))]
+-    #[serde(default = "default_site")]
+-    pub site: String,
++    site: Option<String>,
+ 
+     /// The default Datadog [API key][api_key] to use in authentication of HTTP requests.
+     ///
+@@ -63,7 +58,7 @@ pub struct DatadogCommonConfig {
+     /// [api_key]: https://docs.datadoghq.com/api/?lang=bash#authentication
+     #[configurable(metadata(docs::examples = "${DATADOG_API_KEY_ENV_VAR}"))]
+     #[configurable(metadata(docs::examples = "ef8d5de700e7989468166c40fc8a0ccd"))]
+-    pub default_api_key: SensitiveString,
++    default_api_key: Option<SensitiveString>,
+ 
+     #[configurable(derived)]
+     #[serde(default)]
+@@ -78,35 +73,48 @@ pub struct DatadogCommonConfig {
+     pub acknowledgements: AcknowledgementsConfig,
+ }
+ 
+-impl Default for DatadogCommonConfig {
+-    fn default() -> Self {
++impl DatadogCommonConfig {
++    pub fn new(
++        endpoint: Option<String>,
++        site: Option<String>,
++        default_api_key: Option<SensitiveString>,
++    ) -> Self {
+         Self {
+-            endpoint: None,
+-            site: default_site(),
+-            default_api_key: SensitiveString::default(),
+-            tls: None,
+-            acknowledgements: AcknowledgementsConfig::default(),
++            endpoint,
++            site,
++            default_api_key,
++            ..Default::default()
+         }
+     }
+-}
+ 
+-impl DatadogCommonConfig {
+     /// Returns a `Healthcheck` which is a future that will be used to ensure the
+     /// `<site>/api/v1/validate` endpoint is reachable.
+     fn build_healthcheck(
+         &self,
++        global: &datadog::Options,
+         client: HttpClient,
+         region: Option<&Region>,
+     ) -> crate::Result<Healthcheck> {
+         let validate_endpoint = get_api_validate_endpoint(
+             self.endpoint.as_ref(),
+-            get_base_domain_region(self.site.as_str(), region),
++            get_base_domain_region(self.site(global), region),
+         )?;
+ 
+-        let api_key: String = self.default_api_key.clone().into();
++        let api_key: String = self.default_api_key(global).clone().into();
+ 
+         Ok(build_healthcheck_future(client, validate_endpoint, api_key).boxed())
+     }
++
++    pub fn site<'a>(&'a self, config: &'a datadog::Options) -> &'a str {
++        self.site.as_ref().unwrap_or(&config.site).as_str()
++    }
++
++    pub fn default_api_key(&self, config: &datadog::Options) -> SensitiveString {
++        self.default_api_key
++            .clone()
++            .or(config.api_key.clone())
++            .unwrap_or_default()
++    }
+ }
+ 
+ /// Makes a GET HTTP request to `<site>/api/v1/validate` using the provided client and API key.
+diff --git a/src/sinks/datadog/traces/config.rs b/src/sinks/datadog/traces/config.rs
+index bb8f4d183d63d..4988ad60932ce 100644
+--- a/src/sinks/datadog/traces/config.rs
++++ b/src/sinks/datadog/traces/config.rs
+@@ -13,7 +13,7 @@ use super::{
+     service::TraceApiRetry,
+ };
+ use crate::{
+-    config::{GenerateConfig, Input, SinkConfig, SinkContext},
++    config::{datadog, GenerateConfig, Input, SinkConfig, SinkContext},
+     http::HttpClient,
+     sinks::{
+         datadog::{
+@@ -108,17 +108,18 @@ impl DatadogTracesEndpointConfiguration {
+ }
+ 
+ impl DatadogTracesConfig {
+-    fn get_base_uri(&self) -> String {
++    fn get_base_uri(&self, global: &datadog::Options) -> String {
+         self.dd_common
+             .endpoint
+             .clone()
+-            .unwrap_or_else(|| format!("https://trace.agent.{}", self.dd_common.site))
++            .unwrap_or_else(|| format!("https://trace.agent.{}", self.dd_common.site(global)))
+     }
+ 
+     fn generate_traces_endpoint_configuration(
+         &self,
++        global: &datadog::Options,
+     ) -> crate::Result<DatadogTracesEndpointConfiguration> {
+-        let base_uri = self.get_base_uri();
++        let base_uri = self.get_base_uri(global);
+         let traces_endpoint = build_uri(&base_uri, "/api/v0.2/traces")?;
+         let stats_endpoint = build_uri(&base_uri, "/api/v0.2/stats")?;
+ 
+@@ -128,14 +129,18 @@ impl DatadogTracesConfig {
+         })
+     }
+ 
+-    pub fn build_sink(&self, client: HttpClient) -> crate::Result<VectorSink> {
+-        let default_api_key: Arc<str> = Arc::from(self.dd_common.default_api_key.inner());
++    pub fn build_sink(
++        &self,
++        global: &datadog::Options,
++        client: HttpClient,
++    ) -> crate::Result<VectorSink> {
++        let default_api_key: Arc<str> = Arc::from(self.dd_common.default_api_key(global).inner());
+         let request_limits = self.request.unwrap_with(
+             &TowerRequestConfig::default()
+                 .retry_attempts(DEFAULT_REQUEST_RETRY_ATTEMPTS)
+                 .retry_max_duration_secs(DEFAULT_REQUEST_RETRY_MAX_DURATION_SECS),
+         );
+-        let endpoints = self.generate_traces_endpoint_configuration()?;
++        let endpoints = self.generate_traces_endpoint_configuration(global)?;
+ 
+         let batcher_settings = self
+             .batch
+@@ -171,7 +176,7 @@ impl DatadogTracesConfig {
+             request_builder,
+             batcher_settings,
+             shutdown,
+-            self.get_protocol(),
++            self.get_protocol(global),
+         );
+ 
+         // Send the APM stats payloads independently of the sink framework.
+@@ -201,8 +206,8 @@ impl DatadogTracesConfig {
+         Ok(HttpClient::new(tls_settings, proxy)?)
+     }
+ 
+-    fn get_protocol(&self) -> String {
+-        build_uri(&self.get_base_uri(), "")
++    fn get_protocol(&self, global: &datadog::Options) -> String {
++        build_uri(&self.get_base_uri(global), "")
+             .unwrap()
+             .scheme_str()
+             .unwrap_or("http")
+@@ -215,8 +220,10 @@ impl DatadogTracesConfig {
+ impl SinkConfig for DatadogTracesConfig {
+     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
+         let client = self.build_client(&cx.proxy)?;
+-        let healthcheck = self.dd_common.build_healthcheck(client.clone(), None)?;
+-        let sink = self.build_sink(client)?;
++        let healthcheck = self
++            .dd_common
++            .build_healthcheck(&cx.datadog, client.clone(), None)?;
++        let sink = self.build_sink(&cx.datadog, client)?;
+ 
+         Ok((sink, healthcheck))
+     }
+diff --git a/src/sinks/util/test.rs b/src/sinks/util/test.rs
+index 9f19903f954be..ed8a4bbd5adca 100644
+--- a/src/sinks/util/test.rs
++++ b/src/sinks/util/test.rs
+@@ -25,6 +25,15 @@ where
+     Ok((sink_config, cx))
+ }
+ 
++pub fn load_sink_with_context<T>(config: &str, cx: SinkContext) -> crate::Result<(T, SinkContext)>
++where
++    for<'a> T: Deserialize<'a> + SinkConfig,
++{
++    let sink_config: T = toml::from_str(config)?;
++
++    Ok((sink_config, cx))
++}
++
+ pub fn build_test_server(
+     addr: SocketAddr,
+ ) -> (
+diff --git a/src/topology/builder.rs b/src/topology/builder.rs
+index 9215848d6c224..f1d8e6adac061 100644
+--- a/src/topology/builder.rs
++++ b/src/topology/builder.rs
+@@ -568,6 +568,12 @@ impl<'a> Builder<'a> {
+             let cx = SinkContext {
+                 healthcheck,
+                 globals: self.config.global.clone(),
++                #[cfg(any(
++                    feature = "sinks-datadog_logs",
++                    feature = "sinks-datadog_metrics",
++                    feature = "sinks-datadog_traces",
++                ))]
++                datadog: self.config.datadog.clone(),
+                 proxy: ProxyConfig::merge_with_env(&self.config.global.proxy, sink.proxy()),
+                 schema: self.config.schema,
+                 app_name: crate::get_app_name().to_string(),
+diff --git a/website/cue/reference/components/sinks/base/datadog_events.cue b/website/cue/reference/components/sinks/base/datadog_events.cue
+index 217dbd481ce38..437369cddc880 100644
+--- a/website/cue/reference/components/sinks/base/datadog_events.cue
++++ b/website/cue/reference/components/sinks/base/datadog_events.cue
+@@ -36,7 +36,7 @@ base: components: sinks: datadog_events: configuration: {
+ 
+ 			[api_key]: https://docs.datadoghq.com/api/?lang=bash#authentication
+ 			"""
+-		required: true
++		required: false
+ 		type: string: examples: ["${DATADOG_API_KEY_ENV_VAR}", "ef8d5de700e7989468166c40fc8a0ccd"]
+ 	}
+ 	endpoint: {
+@@ -228,10 +228,7 @@ base: components: sinks: datadog_events: configuration: {
+ 			[dd_site]: https://docs.datadoghq.com/getting_started/site
+ 			"""
+ 		required: false
+-		type: string: {
+-			default: "datadoghq.com"
+-			examples: ["us3.datadoghq.com", "datadoghq.eu"]
+-		}
++		type: string: examples: ["us3.datadoghq.com", "datadoghq.eu"]
+ 	}
+ 	tls: {
+ 		description: "Configures the TLS options for incoming/outgoing connections."
+diff --git a/website/cue/reference/components/sinks/base/datadog_logs.cue b/website/cue/reference/components/sinks/base/datadog_logs.cue
+index 6e2961f8b39af..099471939e895 100644
+--- a/website/cue/reference/components/sinks/base/datadog_logs.cue
++++ b/website/cue/reference/components/sinks/base/datadog_logs.cue
+@@ -102,7 +102,7 @@ base: components: sinks: datadog_logs: configuration: {
+ 
+ 			[api_key]: https://docs.datadoghq.com/api/?lang=bash#authentication
+ 			"""
+-		required: true
++		required: false
+ 		type: string: examples: ["${DATADOG_API_KEY_ENV_VAR}", "ef8d5de700e7989468166c40fc8a0ccd"]
+ 	}
+ 	encoding: {
+@@ -333,10 +333,7 @@ base: components: sinks: datadog_logs: configuration: {
+ 			[dd_site]: https://docs.datadoghq.com/getting_started/site
+ 			"""
+ 		required: false
+-		type: string: {
+-			default: "datadoghq.com"
+-			examples: ["us3.datadoghq.com", "datadoghq.eu"]
+-		}
++		type: string: examples: ["us3.datadoghq.com", "datadoghq.eu"]
+ 	}
+ 	tls: {
+ 		description: "Configures the TLS options for incoming/outgoing connections."
+diff --git a/website/cue/reference/components/sinks/base/datadog_metrics.cue b/website/cue/reference/components/sinks/base/datadog_metrics.cue
+index f4cf4efa19500..81439bf8c6b3d 100644
+--- a/website/cue/reference/components/sinks/base/datadog_metrics.cue
++++ b/website/cue/reference/components/sinks/base/datadog_metrics.cue
+@@ -68,7 +68,7 @@ base: components: sinks: datadog_metrics: configuration: {
+ 
+ 			[api_key]: https://docs.datadoghq.com/api/?lang=bash#authentication
+ 			"""
+-		required: true
++		required: false
+ 		type: string: examples: ["${DATADOG_API_KEY_ENV_VAR}", "ef8d5de700e7989468166c40fc8a0ccd"]
+ 	}
+ 	default_namespace: {
+@@ -270,10 +270,7 @@ base: components: sinks: datadog_metrics: configuration: {
+ 			[dd_site]: https://docs.datadoghq.com/getting_started/site
+ 			"""
+ 		required: false
+-		type: string: {
+-			default: "datadoghq.com"
+-			examples: ["us3.datadoghq.com", "datadoghq.eu"]
+-		}
++		type: string: examples: ["us3.datadoghq.com", "datadoghq.eu"]
+ 	}
+ 	tls: {
+ 		description: "Configures the TLS options for incoming/outgoing connections."
+diff --git a/website/cue/reference/components/sinks/base/datadog_traces.cue b/website/cue/reference/components/sinks/base/datadog_traces.cue
+index 1564e8f720f2d..b327fcffb0add 100644
+--- a/website/cue/reference/components/sinks/base/datadog_traces.cue
++++ b/website/cue/reference/components/sinks/base/datadog_traces.cue
+@@ -102,7 +102,7 @@ base: components: sinks: datadog_traces: configuration: {
+ 
+ 			[api_key]: https://docs.datadoghq.com/api/?lang=bash#authentication
+ 			"""
+-		required: true
++		required: false
+ 		type: string: examples: ["${DATADOG_API_KEY_ENV_VAR}", "ef8d5de700e7989468166c40fc8a0ccd"]
+ 	}
+ 	endpoint: {
+@@ -284,10 +284,7 @@ base: components: sinks: datadog_traces: configuration: {
+ 			[dd_site]: https://docs.datadoghq.com/getting_started/site
+ 			"""
+ 		required: false
+-		type: string: {
+-			default: "datadoghq.com"
+-			examples: ["us3.datadoghq.com", "datadoghq.eu"]
+-		}
++		type: string: examples: ["us3.datadoghq.com", "datadoghq.eu"]
+ 	}
+ 	tls: {
+ 		description: "Configures the TLS options for incoming/outgoing connections."

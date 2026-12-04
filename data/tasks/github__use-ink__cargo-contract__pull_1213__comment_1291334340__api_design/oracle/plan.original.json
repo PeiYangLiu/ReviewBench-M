@@ -1,0 +1,9 @@
+{
+  "session_files": [
+    {
+      "path": "crates/cargo-contract/tests/oracle.rs",
+      "purpose": "Public-CLI behavior test: `cargo-contract contract instantiate --suri //Alice --salt 0x00 /nonexistent.contract` must exit non-zero with a metadata/artifact error. Parsing `--salt 0x00` drives the reviewed contract-extrinsics::instantiate::parse_hex_bytes value_parser (deleted OLD lines in the locality) during clap parsing, offline and before any node RPC; the command then fails opening the missing metadata file. Identical observable behavior at start and target (where parse_hex_bytes was moved/rewritten and the CLI struct relocated to cmd/instantiate.rs).",
+      "content": "use std::process::Command;\n\n#[test]\nfn instantiate_salt_is_parsed_then_reports_error() {\n    let exe = env!(\"CARGO_BIN_EXE_cargo-contract\");\n    let output = Command::new(exe)\n        .args([\"contract\", \"instantiate\", \"--suri\", \"//Alice\", \"--salt\", \"0x00\", \"/nonexistent.contract\"])\n        .output()\n        .expect(\"spawn cargo-contract\");\n    assert!(!output.status.success(), \"instantiate with a missing artifact must fail\");\n    let combined = format!(\n        \"{}{}\",\n        String::from_utf8_lossy(&output.stdout),\n        String::from_utf8_lossy(&output.stderr)\n    );\n    assert!(\n        combined.contains(\"nonexistent.contract\") || combined.to_lowercase().contains(\"metadata\"),\n        \"expected an artifact/metadata error, got: {combined}\"\n    );\n}\n"
+    }
+  ]
+}

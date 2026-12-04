@@ -1,0 +1,1127 @@
+diff --git a/internal/report/constants.go b/internal/report/constants.go
+index 75664a7a..09034d3d 100644
+--- a/internal/report/constants.go
++++ b/internal/report/constants.go
+@@ -4,4 +4,5 @@ const (
+ 	PrefixNameClusterPolicyReport = "polr-"
+ 	PrefixNamePolicyReport        = "polr-ns-"
+ 	PolicyReportSource            = "kubewarden"
++	PropertyPolicyResourceVersion = "policy-resource-version"
+ )
+diff --git a/internal/report/report.go b/internal/report/report.go
+index 08ad01c7..3a4d6627 100644
+--- a/internal/report/report.go
++++ b/internal/report/report.go
+@@ -2,6 +2,7 @@ package report
+ 
+ import (
+ 	"encoding/json"
++	"fmt"
+ 
+ 	v1 "k8s.io/api/core/v1"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+@@ -46,13 +47,13 @@ const (
+ 	LabelApp          = "kubewarden"
+ )
+ 
+-func NewClusterPolicyReport(name string) ClusterPolicyReport {
++func NewClusterPolicyReport() ClusterPolicyReport {
+ 	labels := map[string]string{}
+ 	labels[LabelAppManagedBy] = LabelApp
+ 	return ClusterPolicyReport{
+ 		ClusterPolicyReport: v1alpha2.ClusterPolicyReport{
+ 			ObjectMeta: metav1.ObjectMeta{
+-				Name:              PrefixNameClusterPolicyReport + name,
++				Name:              getClusterReportName(),
+ 				CreationTimestamp: metav1.Now(),
+ 				Labels:            labels,
+ 			},
+@@ -74,7 +75,7 @@ func NewPolicyReport(namespace *v1.Namespace) PolicyReport {
+ 	return PolicyReport{
+ 		PolicyReport: v1alpha2.PolicyReport{
+ 			ObjectMeta: metav1.ObjectMeta{
+-				Name:              PrefixNamePolicyReport + namespace.Name,
++				Name:              getNamespacedReportName(namespace.Name),
+ 				Namespace:         namespace.Name,
+ 				CreationTimestamp: metav1.Now(),
+ 				Labels:            labels,
+@@ -99,6 +100,14 @@ func NewPolicyReport(namespace *v1.Namespace) PolicyReport {
+ 	}
+ }
+ 
++func getClusterReportName() string {
++	return PrefixNameClusterPolicyReport + "clusterwide"
++}
++
++func getNamespacedReportName(namespace string) string {
++	return PrefixNamePolicyReport + namespace
++}
++
+ func (r *PolicyReport) AddResult(policy policiesv1.Policy, resource unstructured.Unstructured, auditResponse *admv1.AdmissionReview, responseErr error) {
+ 	result := newPolicyReportResult(policy, resource, auditResponse, responseErr)
+ 	switch result.Result {
+@@ -120,6 +129,18 @@ func (r *PolicyReport) AddResult(policy policiesv1.Policy, resource unstructured
+ 		).Msg("added result to report")
+ }
+ 
++func (r *PolicyReport) CopyResult(result *v1alpha2.PolicyReportResult) {
++	switch result.Result {
++	case StatusFail:
++		r.Summary.Fail++
++	case StatusError:
++		r.Summary.Error++
++	case StatusPass:
++		r.Summary.Pass++
++	}
++	r.Results = append(r.Results, result)
++}
++
+ // GetSummaryJSON gets the report.Summary formatted in JSON. Useful for logging
+ func (r *PolicyReport) GetSummaryJSON() (string, error) {
+ 	marshaled, err := json.Marshal(r.Summary)
+@@ -138,6 +159,10 @@ func (r *ClusterPolicyReport) GetSummaryJSON() (string, error) {
+ 	return string(marshaled), nil
+ }
+ 
++func (r *PolicyReport) GetResult(policy policiesv1.Policy, resource unstructured.Unstructured) (*v1alpha2.PolicyReportResult, bool) {
++	return findResult(r.Results, policy, resource)
++}
++
+ func (r *ClusterPolicyReport) AddResult(
+ 	policy policiesv1.Policy, resource unstructured.Unstructured,
+ 	auditResponse *admv1.AdmissionReview, responseErr error,
+@@ -162,7 +187,73 @@ func (r *ClusterPolicyReport) AddResult(
+ 		).Msg("added result to report")
+ }
+ 
+-func newPolicyReportResult( //nolint:funlen
++func (r *ClusterPolicyReport) CopyResult(result *v1alpha2.PolicyReportResult) {
++	switch result.Result {
++	case StatusFail:
++		r.Summary.Fail++
++	case StatusError:
++		r.Summary.Error++
++	case StatusPass:
++		r.Summary.Pass++
++	}
++	r.Results = append(r.Results, result)
++}
++
++func (r *ClusterPolicyReport) GetResult(policy policiesv1.Policy, resource unstructured.Unstructured) (*v1alpha2.PolicyReportResult, bool) {
++	return findResult(r.Results, policy, resource)
++}
++
++func findResult(results []*v1alpha2.PolicyReportResult, policy policiesv1.Policy, resource unstructured.Unstructured) (*v1alpha2.PolicyReportResult, bool) {
++	policyName, err := getPolicyName(policy)
++	if err != nil {
++		return nil, false
++	}
++	for _, result := range results {
++		if result.Policy == policyName {
++			resourceObjReference := getResourceObjectReference(resource)
++			for _, objReference := range result.Subjects {
++				if resourceObjReference == *objReference {
++					return result, true
++				}
++			}
++		}
++	}
++	return nil, false
++}
++
++func getPolicyName(policy policiesv1.Policy) (string, error) {
++	switch policy.GetObjectKind().GroupVersionKind() {
++	case schema.GroupVersionKind{
++		Group:   constants.KubewardenPoliciesGroup,
++		Version: constants.KubewardenPoliciesVersion,
++		Kind:    constants.KubewardenKindClusterAdmissionPolicy,
++	}:
++		return "cap-" + policy.GetName(), nil
++	case schema.GroupVersionKind{
++		Group:   constants.KubewardenPoliciesGroup,
++		Version: constants.KubewardenPoliciesVersion,
++		Kind:    constants.KubewardenKindAdmissionPolicy,
++	}:
++		return "ap-" + policy.GetName(), nil
++	default:
++		// this should never happens
++		log.Fatal().Msg("cannot generate policy name")
++		return "", fmt.Errorf("cannot generate policy name")
++	}
++}
++
++func getResourceObjectReference(resource unstructured.Unstructured) v1.ObjectReference {
++	return v1.ObjectReference{
++		Kind:            resource.GetKind(),
++		Namespace:       resource.GetNamespace(),
++		Name:            resource.GetName(),
++		UID:             resource.GetUID(),
++		APIVersion:      resource.GetAPIVersion(),
++		ResourceVersion: resource.GetResourceVersion(),
++	}
++}
++
++func newPolicyReportResult(
+ 	policy policiesv1.Policy, resource unstructured.Unstructured,
+ 	auditResponse *admv1.AdmissionReview, responseErr error,
+ ) *v1alpha2.PolicyReportResult {
+@@ -180,23 +271,7 @@ func newPolicyReportResult( //nolint:funlen
+ 		}
+ 	}
+ 
+-	var name string
+-	switch policy.GetObjectKind().GroupVersionKind() {
+-	case schema.GroupVersionKind{
+-		Group:   constants.KubewardenPoliciesGroup,
+-		Version: constants.KubewardenPoliciesVersion,
+-		Kind:    constants.KubewardenKindClusterAdmissionPolicy,
+-	}:
+-		name = "cap-" + policy.GetName()
+-	case schema.GroupVersionKind{
+-		Group:   constants.KubewardenPoliciesGroup,
+-		Version: constants.KubewardenPoliciesVersion,
+-		Kind:    constants.KubewardenKindAdmissionPolicy,
+-	}:
+-		name = "ap-" + policy.GetName()
+-	default: // this never happens
+-		log.Fatal().Msg("no policy found when creating PolicyReportResult")
+-	}
++	name, _ := getPolicyName(policy)
+ 
+ 	time := metav1.Now()
+ 	timestamp := *time.ProtoTime()
+@@ -217,14 +292,7 @@ func newPolicyReportResult( //nolint:funlen
+ 
+ 	rule := policy.GetName()
+ 
+-	resourceObjectReference := &v1.ObjectReference{
+-		Kind:            resource.GetKind(),
+-		Namespace:       resource.GetNamespace(),
+-		Name:            resource.GetName(),
+-		UID:             resource.GetUID(),
+-		APIVersion:      resource.GetAPIVersion(),
+-		ResourceVersion: resource.GetResourceVersion(),
+-	}
++	resourceObjectReference := getResourceObjectReference(resource)
+ 
+ 	return &v1alpha2.PolicyReportResult{
+ 		Source:   PolicyReportSource,
+@@ -237,9 +305,12 @@ func newPolicyReportResult( //nolint:funlen
+ 		Timestamp:       timestamp, // time the result was computed
+ 		Result:          result,    // pass, fail, error
+ 		Scored:          scored,
+-		Subjects:        []*v1.ObjectReference{resourceObjectReference}, // reference to object evaluated
++		Subjects:        []*v1.ObjectReference{&resourceObjectReference}, // reference to object evaluated
+ 		SubjectSelector: &metav1.LabelSelector{},
+ 		Description:     description, // output message of the policy
+-		Properties:      map[string]string{},
++		// The policy resource version is used to check if the same result can used
++		// in the next scan
++		// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
++		Properties: map[string]string{PropertyPolicyResourceVersion: policy.GetResourceVersion()},
+ 	}
+ }
+diff --git a/internal/report/report_test.go b/internal/report/report_test.go
+index 6e327444..30565205 100644
+--- a/internal/report/report_test.go
++++ b/internal/report/report_test.go
+@@ -2,18 +2,23 @@ package report
+ 
+ import (
+ 	"errors"
++	"fmt"
+ 	"testing"
+ 
++	"github.com/google/go-cmp/cmp"
+ 	"github.com/kubewarden/audit-scanner/internal/constants"
+ 	policiesv1 "github.com/kubewarden/kubewarden-controller/pkg/apis/policies/v1"
+ 	admv1 "k8s.io/api/admission/v1"
++	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
++	v1 "k8s.io/api/core/v1"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+ 	"k8s.io/apimachinery/pkg/runtime/schema"
++	"sigs.k8s.io/wg-policy-prototypes/policy-report/pkg/api/wgpolicyk8s.io/v1alpha2"
+ )
+ 
+ func TestAddResult(t *testing.T) {
+-	report := NewClusterPolicyReport("clusterwide")
++	report := NewClusterPolicyReport()
+ 	admReviewPass := admv1.AdmissionReview{
+ 		Request: &admv1.AdmissionRequest{},
+ 		Response: &admv1.AdmissionResponse{
+@@ -51,3 +56,252 @@ func TestAddResult(t *testing.T) {
+ 		t.Errorf("expected Summary.Error == 1")
+ 	}
+ }
++
++func TestFindClusterPolicyReportResult(t *testing.T) {
++	report := NewClusterPolicyReport()
++	admReviewPass := admv1.AdmissionReview{
++		Request: &admv1.AdmissionRequest{},
++		Response: &admv1.AdmissionResponse{
++			UID:     "4264aa6a-2d4a-49e6-aed8-156d74678dde",
++			Allowed: true,
++		},
++	}
++	policy := policiesv1.ClusterAdmissionPolicy{
++		ObjectMeta: metav1.ObjectMeta{
++			Name: "cluster-policy",
++		},
++		Spec: policiesv1.ClusterAdmissionPolicySpec{
++			PolicySpec: policiesv1.PolicySpec{
++				BackgroundAudit: true,
++				Rules: []admissionregistrationv1.RuleWithOperations{{
++					Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create},
++					Rule: admissionregistrationv1.Rule{
++						APIGroups:   []string{""},
++						APIVersions: []string{"v1"},
++						Resources:   []string{"namespaces"},
++					},
++				},
++				},
++			},
++		},
++	}
++	policy.SetGroupVersionKind(schema.GroupVersionKind{
++		Group:   constants.KubewardenPoliciesGroup,
++		Version: constants.KubewardenPoliciesVersion,
++		Kind:    constants.KubewardenKindClusterAdmissionPolicy,
++	})
++
++	var expectedResource unstructured.Unstructured
++	for i := 0; i < 5; i++ {
++		namespaceResource := unstructured.Unstructured{Object: map[string]interface{}{
++			"apiVersion": "v1",
++			"kind":       "Namespace",
++			"metadata": map[string]interface{}{
++				"name":              "testingns" + fmt.Sprint(i),
++				"creationTimestamp": nil,
++			},
++			"spec":   map[string]interface{}{},
++			"status": map[string]interface{}{},
++		},
++		}
++		report.AddResult(&policy, namespaceResource, &admReviewPass, nil)
++		expectedResource = namespaceResource
++	}
++
++	result, ok := report.GetResult(&policy, expectedResource)
++	if !ok {
++		t.Errorf("Policy result not found")
++	}
++	if result == nil {
++		t.Fatal("Result cannot be nil")
++	}
++	expectedPolicy := "cap-" + policy.GetName()
++	if result.Policy != expectedPolicy {
++		t.Errorf("Wrong policy. Expected %s, got %s", expectedPolicy, result.Policy)
++	}
++	expectedObjectReference := &v1.ObjectReference{
++		Kind:            expectedResource.GetKind(),
++		Namespace:       expectedResource.GetNamespace(),
++		Name:            expectedResource.GetName(),
++		UID:             expectedResource.GetUID(),
++		APIVersion:      expectedResource.GetAPIVersion(),
++		ResourceVersion: expectedResource.GetResourceVersion(),
++	}
++	if !cmp.Equal(result.Subjects[0], expectedObjectReference) {
++		diff := cmp.Diff(expectedObjectReference, result.Subjects[0])
++		t.Errorf("Result ObjectReference differs from the expected value: %s", diff)
++	}
++}
++
++func TestFindPolicyReportResult(t *testing.T) {
++	namespace := &v1.Namespace{}
++	report := NewPolicyReport(namespace)
++	admReviewPass := admv1.AdmissionReview{
++		Request: &admv1.AdmissionRequest{},
++		Response: &admv1.AdmissionResponse{
++			UID:     "4264aa6a-2d4a-49e6-aed8-156d74678dde",
++			Allowed: true,
++		},
++	}
++	policy := policiesv1.AdmissionPolicy{
++		ObjectMeta: metav1.ObjectMeta{
++			Name: "namespace-policy",
++		},
++		Spec: policiesv1.AdmissionPolicySpec{
++			PolicySpec: policiesv1.PolicySpec{
++				BackgroundAudit: true,
++				Rules: []admissionregistrationv1.RuleWithOperations{{
++					Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create},
++					Rule: admissionregistrationv1.Rule{
++						APIGroups:   []string{""},
++						APIVersions: []string{"v1"},
++						Resources:   []string{"pods"},
++					},
++				},
++				},
++			},
++		},
++	}
++	policy.SetGroupVersionKind(schema.GroupVersionKind{
++		Group:   constants.KubewardenPoliciesGroup,
++		Version: constants.KubewardenPoliciesVersion,
++		Kind:    constants.KubewardenKindClusterAdmissionPolicy,
++	})
++
++	var expectedResource unstructured.Unstructured
++	for i := 0; i < 5; i++ {
++		namespaceResource := unstructured.Unstructured{Object: map[string]interface{}{
++			"apiVersion": "v1",
++			"kind":       "Pod",
++			"metadata": map[string]interface{}{
++				"name":              "testingns" + fmt.Sprint(i),
++				"creationTimestamp": nil,
++			},
++			"spec":   map[string]interface{}{},
++			"status": map[string]interface{}{},
++		},
++		}
++		report.AddResult(&policy, namespaceResource, &admReviewPass, nil)
++		expectedResource = namespaceResource
++	}
++
++	result, ok := report.GetResult(&policy, expectedResource)
++	if !ok {
++		t.Errorf("Policy result not found")
++	}
++	if result == nil {
++		t.Fatal("Result cannot be nil")
++	}
++	expectedPolicy := "cap-" + policy.GetName()
++	if result.Policy != expectedPolicy {
++		t.Errorf("Wrong policy. Expected %s, got %s", expectedPolicy, result.Policy)
++	}
++	expectedObjectReference := &v1.ObjectReference{
++		Kind:            expectedResource.GetKind(),
++		Namespace:       expectedResource.GetNamespace(),
++		Name:            expectedResource.GetName(),
++		UID:             expectedResource.GetUID(),
++		APIVersion:      expectedResource.GetAPIVersion(),
++		ResourceVersion: expectedResource.GetResourceVersion(),
++	}
++	if !cmp.Equal(result.Subjects[0], expectedObjectReference) {
++		diff := cmp.Diff(expectedObjectReference, result.Subjects[0])
++		t.Errorf("Result ObjectReference differs from the expected value: %s", diff)
++	}
++}
++
++func TestCopyPolicyReportResults(t *testing.T) {
++	time := metav1.Now()
++	timestamp := *time.ProtoTime()
++	tests := []struct {
++		name          string
++		result        *v1alpha2.PolicyReportResult
++		expectedPass  int
++		expectedFail  int
++		expectedError int
++	}{
++		{"pass", &v1alpha2.PolicyReportResult{
++			Source:   PolicyReportSource,
++			Policy:   "",           // either cap-policy_name or ap-policy_name
++			Rule:     "",           // policy name
++			Category: "validating", // either validating, or mutating and validating
++			Severity: "info",       // either info for monitor or empty
++			// Timestamp shouldn't be used in go structs, and only gives seconds
++			// https://github.com/kubernetes/apimachinery/blob/v0.27.2/pkg/apis/meta/v1/time_proto.go#LL48C9-L48C9
++			Timestamp:       timestamp,  // time the result was computed
++			Result:          StatusPass, // pass, fail, error
++			Scored:          false,
++			Subjects:        []*v1.ObjectReference{}, // reference to object evaluated
++			SubjectSelector: &metav1.LabelSelector{},
++			Description:     "", // output message of the policy
++			// The policy resource version is used to check if the same result can used
++			// in the next scan
++			Properties: map[string]string{PropertyPolicyResourceVersion: ""},
++		}, 1, 0, 0},
++		{"fail", &v1alpha2.PolicyReportResult{
++			Source:   PolicyReportSource,
++			Policy:   "",           // either cap-policy_name or ap-policy_name
++			Rule:     "",           // policy name
++			Category: "validating", // either validating, or mutating and validating
++			Severity: "info",       // either info for monitor or empty
++			// Timestamp shouldn't be used in go structs, and only gives seconds
++			// https://github.com/kubernetes/apimachinery/blob/v0.27.2/pkg/apis/meta/v1/time_proto.go#LL48C9-L48C9
++			Timestamp:       timestamp,  // time the result was computed
++			Result:          StatusFail, // pass, fail, error
++			Scored:          false,
++			Subjects:        []*v1.ObjectReference{}, // reference to object evaluated
++			SubjectSelector: &metav1.LabelSelector{},
++			Description:     "", // output message of the policy
++			// The policy resource version is used to check if the same result can used
++			// in the next scan
++			Properties: map[string]string{PropertyPolicyResourceVersion: ""},
++		}, 0, 1, 0},
++		{"error", &v1alpha2.PolicyReportResult{
++			Source:   PolicyReportSource,
++			Policy:   "",           // either cap-policy_name or ap-policy_name
++			Rule:     "",           // policy name
++			Category: "validating", // either validating, or mutating and validating
++			Severity: "info",       // either info for monitor or empty
++			// Timestamp shouldn't be used in go structs, and only gives seconds
++			// https://github.com/kubernetes/apimachinery/blob/v0.27.2/pkg/apis/meta/v1/time_proto.go#LL48C9-L48C9
++			Timestamp:       timestamp,   // time the result was computed
++			Result:          StatusError, // pass, fail, error
++			Scored:          false,
++			Subjects:        []*v1.ObjectReference{}, // reference to object evaluated
++			SubjectSelector: &metav1.LabelSelector{},
++			Description:     "", // output message of the policy
++			// The policy resource version is used to check if the same result can used
++			// in the next scan
++			Properties: map[string]string{PropertyPolicyResourceVersion: ""},
++		}, 0, 0, 1},
++	}
++	for _, ttest := range tests {
++		t.Run(ttest.name, func(t *testing.T) {
++			clusterReport := NewClusterPolicyReport()
++			namespace := &v1.Namespace{}
++			nsReport := NewPolicyReport(namespace)
++
++			clusterReport.CopyResult(ttest.result)
++			nsReport.CopyResult(ttest.result)
++
++			if clusterReport.Summary.Pass != ttest.expectedPass {
++				t.Errorf("Invalid cluster report summary. Expected pass evaluations count to be %d. But got %d", ttest.expectedPass, clusterReport.Summary.Pass)
++			}
++			if clusterReport.Summary.Fail != ttest.expectedFail {
++				t.Errorf("Invalid cluster report summary. Expected fail evaluations count to be %d. But got %d", ttest.expectedFail, clusterReport.Summary.Fail)
++			}
++			if clusterReport.Summary.Error != ttest.expectedError {
++				t.Errorf("Invalid cluster report summary. Expected error evaluations count to be %d. But got %d", ttest.expectedError, clusterReport.Summary.Error)
++			}
++			if nsReport.Summary.Pass != ttest.expectedPass {
++				t.Errorf("Invalid namespaced report summary. Expected pass evaluations count to be %d. But got %d", ttest.expectedPass, nsReport.Summary.Pass)
++			}
++			if nsReport.Summary.Fail != ttest.expectedFail {
++				t.Errorf("Invalid namespaced report summary. Expected fail evaluations count to be %d. But got %d", ttest.expectedFail, nsReport.Summary.Fail)
++			}
++			if nsReport.Summary.Error != ttest.expectedError {
++				t.Errorf("Invalid namespaced report summary. Expected error evaluations count to be %d. But got %d", ttest.expectedError, nsReport.Summary.Error)
++			}
++		})
++	}
++}
+diff --git a/internal/report/store.go b/internal/report/store.go
+index 36634e68..e8404f1e 100644
+--- a/internal/report/store.go
++++ b/internal/report/store.go
+@@ -53,7 +53,7 @@ func NewPolicyReportStore() (*PolicyReportStore, error) {
+ 
+ 	return &PolicyReportStore{
+ 		namespacedPolicyReports:      make(map[string]PolicyReport),
+-		clusterPolicyReport:          NewClusterPolicyReport("clusterwide"),
++		clusterPolicyReport:          NewClusterPolicyReport(),
+ 		namespacedPolicyReportsMutex: new(sync.RWMutex),
+ 		clusterPolicyReportMutex:     new(sync.RWMutex),
+ 		client:                       client,
+@@ -66,7 +66,7 @@ func NewPolicyReportStore() (*PolicyReportStore, error) {
+ func MockNewPolicyReportStore(client client.Client) *PolicyReportStore {
+ 	return &PolicyReportStore{
+ 		namespacedPolicyReports:      make(map[string]PolicyReport),
+-		clusterPolicyReport:          NewClusterPolicyReport("clusterwide"),
++		clusterPolicyReport:          NewClusterPolicyReport(),
+ 		namespacedPolicyReportsMutex: new(sync.RWMutex),
+ 		clusterPolicyReportMutex:     new(sync.RWMutex),
+ 		client:                       client,
+@@ -89,23 +89,62 @@ func (s *PolicyReportStore) AddClusterPolicyReport(report *ClusterPolicyReport)
+ 	return nil
+ }
+ 
++func (s *PolicyReportStore) lookForNamespacedReport(namespace string) (PolicyReport, bool) {
++	s.namespacedPolicyReportsMutex.Lock()
++	defer s.namespacedPolicyReportsMutex.Unlock()
++	if report, ok := s.namespacedPolicyReports[namespace]; ok {
++		return report, true
++	}
++	return PolicyReport{}, false
++}
++
+ // Get PolicyReport by namespace
+ func (s *PolicyReportStore) GetPolicyReport(namespace string) (PolicyReport, error) {
+-	s.namespacedPolicyReportsMutex.RLock()
+-	defer s.namespacedPolicyReportsMutex.RUnlock()
+-	report, present := s.namespacedPolicyReports[namespace]
+-	if present {
++	// check if we already have a report to the given namespace in the cache
++	if report, ok := s.lookForNamespacedReport(namespace); ok {
+ 		return report, nil
+ 	}
+-	return PolicyReport{}, errors.New("report not found")
++	// nothing in the cache. Let's request it in the cluster
++	report := polReport.PolicyReport{}
++	getErr := s.client.Get(context.TODO(), types.NamespacedName{
++		Namespace: namespace,
++		Name:      getNamespacedReportName(namespace),
++	}, &report)
++	if getErr != nil {
++		if errorMachinery.IsNotFound(getErr) {
++			return PolicyReport{}, errors.New("report not found")
++		}
++		return PolicyReport{}, getErr
++	}
++	policyReport := &PolicyReport{
++		PolicyReport: report,
++	}
++	if err := s.AddPolicyReport(policyReport); err != nil {
++		return PolicyReport{}, errors.New("fetcher report cannot store report on cache")
++	}
++
++	return *policyReport, nil
+ }
+ 
+ // Get the ClusterPolicyReport
+ func (s *PolicyReportStore) GetClusterPolicyReport() (ClusterPolicyReport, error) {
+ 	s.clusterPolicyReportMutex.RLock()
+ 	defer s.clusterPolicyReportMutex.RUnlock()
+-	report := s.clusterPolicyReport
+-	return report, nil
++	fmt.Print(s.clusterPolicyReport.ClusterPolicyReport.ObjectMeta.Name)
++	if len(s.clusterPolicyReport.ClusterPolicyReport.Results) == 0 {
++		result := polReport.ClusterPolicyReport{}
++		getErr := s.client.Get(context.TODO(), client.ObjectKey{Name: getClusterReportName()}, &result)
++		if getErr != nil {
++			if errorMachinery.IsNotFound(getErr) {
++				return ClusterPolicyReport{}, errors.New("cluster report not found")
++			}
++			return ClusterPolicyReport{}, getErr
++		}
++		s.clusterPolicyReport = ClusterPolicyReport{
++			ClusterPolicyReport: result,
++		}
++	}
++	return s.clusterPolicyReport, nil
+ }
+ 
+ // Update namespaced PolicyReport
+@@ -127,10 +166,15 @@ func (s *PolicyReportStore) UpdateClusterPolicyReport(report *ClusterPolicyRepor
+ 
+ // Delete PolicyReport by namespace
+ func (s *PolicyReportStore) RemovePolicyReport(namespace string) error {
+-	if _, err := s.GetPolicyReport(namespace); err == nil {
++	if report, err := s.GetPolicyReport(namespace); err == nil {
+ 		s.namespacedPolicyReportsMutex.Lock()
+ 		defer s.namespacedPolicyReportsMutex.Unlock()
++
+ 		delete(s.namespacedPolicyReports, namespace)
++		err := s.client.Delete(context.Background(), &report.PolicyReport)
++		if err != nil {
++			return err
++		}
+ 	}
+ 	return nil
+ }
+@@ -139,6 +183,15 @@ func (s *PolicyReportStore) RemovePolicyReport(namespace string) error {
+ func (s *PolicyReportStore) RemoveAllNamespacedPolicyReports() error {
+ 	s.namespacedPolicyReportsMutex.Lock()
+ 	defer s.namespacedPolicyReportsMutex.Unlock()
++
++	err := s.client.DeleteAllOf(context.Background(), &polReport.PolicyReport{},
++		client.MatchingLabels(map[string]string{
++			LabelAppManagedBy: LabelApp,
++		}))
++	if err != nil {
++		return err
++	}
++
+ 	// TODO once go 1.21 is out, use new `clear` builtin
+ 	s.namespacedPolicyReports = make(map[string]PolicyReport)
+ 	return nil
+diff --git a/internal/report/store_test.go b/internal/report/store_test.go
+index deb31777..9ee15ace 100644
+--- a/internal/report/store_test.go
++++ b/internal/report/store_test.go
+@@ -12,11 +12,14 @@ import (
+ 	"sigs.k8s.io/wg-policy-prototypes/policy-report/pkg/api/wgpolicyk8s.io/v1alpha2"
+ )
+ 
++var labels = map[string]string{"app.kubernetes.io/managed-by": "kubewarden"}
++
+ var cpr = report.ClusterPolicyReport{
+ 	v1alpha2.ClusterPolicyReport{
+ 		ObjectMeta: metav1.ObjectMeta{
+ 			Name:              "polr-clusterwide",
+ 			CreationTimestamp: metav1.Now(),
++			Labels:            labels,
+ 		},
+ 		Summary: v1alpha2.PolicyReportSummary{},
+ 		Results: []*v1alpha2.PolicyReportResult{},
+@@ -29,6 +32,7 @@ var npr = report.PolicyReport{
+ 			Name:              "polr-ns-test",
+ 			Namespace:         "test",
+ 			CreationTimestamp: metav1.Now(),
++			Labels:            labels,
+ 		},
+ 		Summary: v1alpha2.PolicyReportSummary{},
+ 		Results: []*v1alpha2.PolicyReportResult{},
+@@ -36,9 +40,17 @@ var npr = report.PolicyReport{
+ }
+ 
+ func Test_PolicyReportStore(t *testing.T) {
+-	store := report.MockNewPolicyReportStore(nil)
++	customScheme := scheme.Scheme
++	customScheme.AddKnownTypes(
++		v1alpha2.SchemeGroupVersion,
++		&v1alpha2.PolicyReport{},
++		&v1alpha2.ClusterPolicyReport{},
++		&v1alpha2.PolicyReportList{},
++		&v1alpha2.ClusterPolicyReportList{},
++	)
+ 
+ 	t.Run("Add then Get namespaced PolicyReport", func(t *testing.T) {
++		store := report.MockNewPolicyReportStore(fake.NewClientBuilder().WithScheme(customScheme).Build())
+ 		_, err := store.GetPolicyReport(npr.GetNamespace())
+ 		if err == nil {
+ 			t.Fatalf("Should not be found in empty Store")
+@@ -52,6 +64,9 @@ func Test_PolicyReportStore(t *testing.T) {
+ 	})
+ 
+ 	t.Run("Update then Get namespaced PolicyReport", func(t *testing.T) {
++		cl := fake.NewClientBuilder().WithScheme(customScheme).
++			WithObjects(&npr.PolicyReport, &cpr.ClusterPolicyReport).Build()
++		store := report.MockNewPolicyReportStore(cl)
+ 		upr := report.PolicyReport{
+ 			v1alpha2.PolicyReport{
+ 				ObjectMeta: metav1.ObjectMeta{
+@@ -81,6 +96,9 @@ func Test_PolicyReportStore(t *testing.T) {
+ 	})
+ 
+ 	t.Run("Delete then Get namespaced PolicyReport", func(t *testing.T) {
++		cl := fake.NewClientBuilder().WithScheme(customScheme).
++			WithObjects(&npr.PolicyReport, &cpr.ClusterPolicyReport).Build()
++		store := report.MockNewPolicyReportStore(cl)
+ 		_, err := store.GetPolicyReport(npr.GetNamespace())
+ 		if err != nil {
+ 			t.Errorf("Should be found in Store after adding report to the store")
+@@ -94,6 +112,9 @@ func Test_PolicyReportStore(t *testing.T) {
+ 	})
+ 
+ 	t.Run("Remove all namespaced", func(t *testing.T) {
++		cl := fake.NewClientBuilder().WithScheme(customScheme).
++			WithObjects(&npr.PolicyReport, &cpr.ClusterPolicyReport).Build()
++		store := report.MockNewPolicyReportStore(cl)
+ 		_ = store.AddPolicyReport(&npr)
+ 
+ 		_ = store.RemoveAllNamespacedPolicyReports()
+@@ -104,6 +125,10 @@ func Test_PolicyReportStore(t *testing.T) {
+ 	})
+ 
+ 	t.Run("Clusterwide Add then Get", func(t *testing.T) {
++		cl := fake.NewClientBuilder().WithScheme(customScheme).
++			WithObjects(&npr.PolicyReport, &cpr.ClusterPolicyReport).
++			Build()
++		store := report.MockNewPolicyReportStore(cl)
+ 		_ = store.AddClusterPolicyReport(&cpr)
+ 		_, err := store.GetClusterPolicyReport()
+ 		if err != nil {
+@@ -112,6 +137,10 @@ func Test_PolicyReportStore(t *testing.T) {
+ 	})
+ 
+ 	t.Run("Clusterwide Update then Get", func(t *testing.T) {
++		cl := fake.NewClientBuilder().WithScheme(customScheme).
++			WithObjects(&npr.PolicyReport, &cpr.ClusterPolicyReport).
++			Build()
++		store := report.MockNewPolicyReportStore(cl)
+ 		cprWithSkip := report.ClusterPolicyReport{
+ 			v1alpha2.ClusterPolicyReport{
+ 				ObjectMeta: metav1.ObjectMeta{
+@@ -149,13 +178,13 @@ func TestSaveReports(t *testing.T) {
+ 		&v1alpha2.PolicyReportList{},
+ 		&v1alpha2.ClusterPolicyReportList{},
+ 	)
+-	//nolint
+-	// fake client has been undeprecated due to overwhemling feedback
+-	// https://github.com/kubernetes-sigs/controller-runtime/pull/1101
+-	cl := fake.NewFakeClientWithScheme(customScheme, &npr.PolicyReport, &cpr.ClusterPolicyReport)
+-	store := report.MockNewPolicyReportStore(cl)
+ 
+ 	t.Run("Save ClusterPolicyReport (update)", func(t *testing.T) {
++		//nolint
++		// fake client has been undeprecated due to overwhemling feedback
++		// https://github.com/kubernetes-sigs/controller-runtime/pull/1101
++		cl := fake.NewFakeClientWithScheme(customScheme, &npr.PolicyReport, &cpr.ClusterPolicyReport)
++		store := report.MockNewPolicyReportStore(cl)
+ 		if err := store.SaveClusterPolicyReport(); err != nil {
+ 			// always updates ClusterPolicyReport, store initializes with blank
+ 			// ClusterPolicReport
+@@ -164,6 +193,11 @@ func TestSaveReports(t *testing.T) {
+ 	})
+ 
+ 	t.Run("Save PolicyReport (update)", func(t *testing.T) {
++		//nolint
++		// fake client has been undeprecated due to overwhemling feedback
++		// https://github.com/kubernetes-sigs/controller-runtime/pull/1101
++		cl := fake.NewFakeClientWithScheme(customScheme, &npr.PolicyReport, &cpr.ClusterPolicyReport)
++		store := report.MockNewPolicyReportStore(cl)
+ 		upr := report.PolicyReport{
+ 			v1alpha2.PolicyReport{
+ 				ObjectMeta: metav1.ObjectMeta{
+@@ -193,6 +227,11 @@ func TestSaveReports(t *testing.T) {
+ 	})
+ 
+ 	t.Run("Save PolicyReport (create)", func(t *testing.T) {
++		//nolint
++		// fake client has been undeprecated due to overwhemling feedback
++		// https://github.com/kubernetes-sigs/controller-runtime/pull/1101
++		cl := fake.NewFakeClientWithScheme(customScheme, &npr.PolicyReport, &cpr.ClusterPolicyReport)
++		store := report.MockNewPolicyReportStore(cl)
+ 		npr2 := report.PolicyReport{
+ 			v1alpha2.PolicyReport{
+ 				ObjectMeta: metav1.ObjectMeta{
+diff --git a/internal/scanner/scanner.go b/internal/scanner/scanner.go
+index 1b92341b..ace4a3bf 100644
+--- a/internal/scanner/scanner.go
++++ b/internal/scanner/scanner.go
+@@ -89,11 +89,17 @@ func (s *Scanner) ScanNamespace(nsName string) error {
+ 	// create PolicyReport
+ 	namespacedsReport := report.NewPolicyReport(namespace)
+ 	namespacedsReport.Summary.Skip = skippedNum
++	// old policy report to be used as cache
++	previousNamespacedReport, err := s.reportStore.GetPolicyReport(nsName)
++	if err != nil {
++		log.Error().Err(err).Str("namespace", nsName).
++			Msg("error getting PolicyReport from store")
++	}
+ 
+ 	// Iterate through all auditableResources. Each item contains a list of resources and the policies that would need
+ 	// to evaluate them.
+ 	for i := range auditableResources {
+-		auditResource(&auditableResources[i], &s.resourcesFetcher, &s.httpClient, &namespacedsReport)
++		auditResource(&auditableResources[i], s.resourcesFetcher, &s.httpClient, &namespacedsReport, &previousNamespacedReport)
+ 		err = s.reportStore.AddPolicyReport(&namespacedsReport)
+ 		if err != nil {
+ 			log.Error().Err(err).Msg("error adding PolicyReport to store")
+@@ -128,12 +134,17 @@ func (s *Scanner) ScanClusterWideResources() error {
+ 		return err
+ 	}
+ 	// create PolicyReport
+-	clusterReport := report.NewClusterPolicyReport("cluster-report")
++	clusterReport := report.NewClusterPolicyReport()
+ 	clusterReport.Summary.Skip = skippedNum
++	// old policy report to be used as cache
++	previousClusterReport, err := s.reportStore.GetClusterPolicyReport()
++	if err != nil {
++		log.Error().Err(err).Msg("error getting ClusterPolicyReport from store")
++	}
+ 	// Iterate through all auditableResources. Each item contains a list of resources and the policies that would need
+ 	// to evaluate them.
+ 	for i := range auditableResources {
+-		auditClusterResource(&auditableResources[i], &s.resourcesFetcher, &s.httpClient, &clusterReport)
++		auditClusterResource(&auditableResources[i], s.resourcesFetcher, &s.httpClient, &clusterReport, &previousClusterReport)
+ 	}
+ 	log.Info().Msg("scan finished")
+ 	err = s.reportStore.UpdateClusterPolicyReport(&clusterReport)
+@@ -151,26 +162,46 @@ func (s *Scanner) ScanClusterWideResources() error {
+ 	return s.reportStore.SaveAll()
+ }
+ 
+-func auditClusterResource(resource *resources.AuditableResources, resourcesFetcher *ResourcesFetcher, httpClient *http.Client, clusterReport *report.ClusterPolicyReport) {
++func auditClusterResource(resource *resources.AuditableResources, resourcesFetcher ResourcesFetcher, httpClient *http.Client, clusterReport, previousClusterReport *report.ClusterPolicyReport) {
+ 	for _, policy := range resource.Policies {
+-		url, err := (*resourcesFetcher).GetPolicyServerURLRunningPolicy(context.Background(), policy)
++		url, err := resourcesFetcher.GetPolicyServerURLRunningPolicy(context.Background(), policy)
+ 		if err != nil {
+ 			// TODO what's the better thing to do here?
+-			log.Error().Err(err)
++			log.Error().Err(err).Msg("cannot get policy server url")
+ 			continue
+ 		}
+ 		for _, resource := range resource.Resources {
++			if result, foundResult := previousClusterReport.GetResult(policy, resource); foundResult {
++				policyResourceVersion, ok := result.Properties[report.PropertyPolicyResourceVersion]
++				if ok && policyResourceVersion == policy.GetResourceVersion() {
++					// We have a result from the same policy version for the same resource instance.
++					// Skip the evaluation
++					clusterReport.CopyResult(result)
++					log.Debug().Dict("skip-evaluation", zerolog.Dict().
++						Str("policy", policy.GetName()).
++						Str("policyResourceVersion", policy.GetResourceVersion()).
++						Str("resource", resource.GetName()).
++						Str("resourceResourceVersion", resource.GetResourceVersion()),
++					).Msg("skipped evaluation")
++					continue
++				}
++			}
+ 			admissionRequest := resources.GenerateAdmissionReview(resource)
+ 			auditResponse, responseErr := sendAdmissionReviewToPolicyServer(url, admissionRequest, httpClient)
+ 			if responseErr != nil {
+ 				// log error, will end in ClusterPolicyReportResult too
+ 				log.Error().Err(responseErr).Dict("response", zerolog.Dict().
+-					Str("admissionRequest name", admissionRequest.Request.Name).Str("policy", policy.GetName()).Str("resource", resource.GetName()),
++					Str("admissionRequest name", admissionRequest.Request.Name).
++					Str("policy", policy.GetName()).
++					Str("resource", resource.GetName()),
+ 				).
+ 					Msg("error sending AdmissionReview to PolicyServer")
+ 			} else {
+ 				log.Debug().Dict("response", zerolog.Dict().
+-					Str("uid", string(auditResponse.Response.UID)).Bool("allowed", auditResponse.Response.Allowed).Str("policy", policy.GetName()).Str("resource", resource.GetName()),
++					Str("uid", string(auditResponse.Response.UID)).
++					Bool("allowed", auditResponse.Response.Allowed).
++					Str("policy", policy.GetName()).
++					Str("resource", resource.GetName()),
+ 				).
+ 					Msg("audit review response")
+ 				clusterReport.AddResult(policy, resource, auditResponse, responseErr)
+@@ -182,15 +213,30 @@ func auditClusterResource(resource *resources.AuditableResources, resourcesFetch
+ // auditResource sends the requests to the Policy Server to evaluate the auditable resources.
+ // It will iterate over the policies which should evaluate the resource, get the URL to the service of the policy
+ // server running the policy, creates the AdmissionReview payload and send the request to the policy server for evaluation
+-func auditResource(resource *resources.AuditableResources, resourcesFetcher *ResourcesFetcher, httpClient *http.Client, nsReport *report.PolicyReport) {
++func auditResource(resource *resources.AuditableResources, resourcesFetcher ResourcesFetcher, httpClient *http.Client, nsReport, previousNsReport *report.PolicyReport) {
+ 	for _, policy := range resource.Policies {
+-		url, err := (*resourcesFetcher).GetPolicyServerURLRunningPolicy(context.Background(), policy)
++		url, err := resourcesFetcher.GetPolicyServerURLRunningPolicy(context.Background(), policy)
+ 		if err != nil {
+ 			// TODO what's the better thing to do here?
+ 			log.Error().Err(err)
+ 			continue
+ 		}
+ 		for _, resource := range resource.Resources {
++			if result, foundResult := previousNsReport.GetResult(policy, resource); foundResult {
++				policyResourceVersion, ok := result.Properties[report.PropertyPolicyResourceVersion]
++				if ok && policyResourceVersion == policy.GetResourceVersion() {
++					// We have a result from the same policy version for the same resource instance.
++					// Skip the evaluation
++					nsReport.CopyResult(result)
++					log.Debug().Dict("skip-evaluation", zerolog.Dict().
++						Str("policy", policy.GetName()).
++						Str("policyResourceVersion", policy.GetResourceVersion()).
++						Str("resource", resource.GetName()).
++						Str("resourceResourceVersion", resource.GetResourceVersion()),
++					).Msg("skipped evaluation")
++					continue
++				}
++			}
+ 			admissionRequest := resources.GenerateAdmissionReview(resource)
+ 			auditResponse, responseErr := sendAdmissionReviewToPolicyServer(url, admissionRequest, httpClient)
+ 			if responseErr != nil {
+diff --git a/internal/scanner/scanner_test.go b/internal/scanner/scanner_test.go
+index d5b0b20b..2e2a91c5 100644
+--- a/internal/scanner/scanner_test.go
++++ b/internal/scanner/scanner_test.go
+@@ -1,43 +1,54 @@
+ package scanner
+ 
+ import (
++	"context"
++	"encoding/json"
+ 	"fmt"
+ 	"io"
+ 	"net/http"
++	"net/http/httptest"
+ 	"net/url"
+ 	"testing"
+ 
++	"github.com/kubewarden/audit-scanner/internal/constants"
++	"github.com/kubewarden/audit-scanner/internal/report"
++	"github.com/kubewarden/audit-scanner/internal/resources"
++	policiesv1 "github.com/kubewarden/kubewarden-controller/pkg/apis/policies/v1"
+ 	admv1 "k8s.io/api/admission/v1"
++	v1 "k8s.io/api/core/v1"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
++	"k8s.io/apimachinery/pkg/runtime/schema"
+ )
+ 
+-const auditURL = "http://localhost:9876/audit/"
+-
+-func startServer() {
+-	mux := http.NewServeMux()
+-	mux.HandleFunc("/audit/", func(response http.ResponseWriter, req *http.Request) {
+-		_, err := io.Copy(response, req.Body)
+-		if err != nil {
+-			fmt.Fprintf(response, "Cannot write the response")
+-		}
+-	})
+-	mux.HandleFunc("/", func(response http.ResponseWriter, req *http.Request) {
+-		// The "/" pattern matches everything, so we need to check
+-		// that we're at the root here.
+-		if req.URL.Path != "/" {
+-			http.NotFound(response, req)
+-			return
+-		}
+-		fmt.Fprintf(response, "Welcome to the home page!")
+-	})
+-	err := http.ListenAndServe("localhost:9876", mux) //nolint
++var defaultHTTPTestingServerFunc = func(response http.ResponseWriter, req *http.Request) {
++	_, err := io.Copy(response, req.Body)
+ 	if err != nil {
+-		fmt.Println(err)
++		fmt.Fprintf(response, "Cannot write the response")
+ 	}
+ }
+ 
++var defaultHTTPTestingServerHandler = http.HandlerFunc(defaultHTTPTestingServerFunc)
++
++type ResourcesFetcherMock struct {
++	auditURL string
++}
++
++func (r ResourcesFetcherMock) GetResourcesForPolicies(_ context.Context, _ []policiesv1.Policy, _ string) ([]resources.AuditableResources, error) {
++	return []resources.AuditableResources{}, nil
++}
++
++func (r ResourcesFetcherMock) GetPolicyServerURLRunningPolicy(_ context.Context, _ policiesv1.Policy) (*url.URL, error) {
++	return url.Parse(r.auditURL)
++}
++
++func (r ResourcesFetcherMock) GetClusterWideResourcesForPolicies(_ context.Context, _ []policiesv1.Policy) ([]resources.AuditableResources, error) {
++	return []resources.AuditableResources{}, nil
++}
++
+ func TestSendRequestToPolicyServer(t *testing.T) {
+-	go startServer()
++	server := httptest.NewServer(defaultHTTPTestingServerHandler)
++	defer func() { server.Close() }()
+ 
+ 	admRequest := admv1.AdmissionRequest{
+ 		UID:  "uid",
+@@ -59,11 +70,11 @@ func TestSendRequestToPolicyServer(t *testing.T) {
+ 		Request:  &admRequest,
+ 		Response: nil,
+ 	}
+-	url, err := url.Parse(auditURL)
++	url, err := url.Parse(server.URL)
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	response, err := sendAdmissionReviewToPolicyServer(url, &admReview, &http.Client{})
++	response, err := sendAdmissionReviewToPolicyServer(url, &admReview, server.Client())
+ 	if err != nil && response == nil {
+ 		t.Fatal(err)
+ 	}
+@@ -79,3 +90,132 @@ func TestSendRequestToPolicyServer(t *testing.T) {
+ 		t.Errorf("Version diverge")
+ 	}
+ }
++
++func TestEvaluationClusterReportCache(t *testing.T) {
++	serverCalled := false
++	admReview := admv1.AdmissionReview{
++		Request: &admv1.AdmissionRequest{},
++		Response: &admv1.AdmissionResponse{
++			Allowed: true,
++			UID:     "asdf-rwegc-qwasd-hwertreg",
++		},
++	}
++	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, req *http.Request) {
++		serverCalled = true
++		payload, _ := json.Marshal(admReview)
++		_, err := response.Write(payload)
++		if err != nil {
++			panic("Unexpected error on testing HTTP server!")
++		}
++	}))
++	defer func() { server.Close() }()
++
++	policy := policiesv1.ClusterAdmissionPolicy{
++		ObjectMeta: metav1.ObjectMeta{
++			Name: "cluster-admission-policy",
++		},
++	}
++	policy.SetGroupVersionKind(schema.GroupVersionKind{
++		Group:   constants.KubewardenPoliciesGroup,
++		Version: constants.KubewardenPoliciesVersion,
++		Kind:    constants.KubewardenKindClusterAdmissionPolicy,
++	})
++	policy.SetResourceVersion("1")
++	resource := unstructured.Unstructured{Object: map[string]interface{}{
++		"apiVersion": "v1",
++		"kind":       "Namespace",
++		"metadata": map[string]interface{}{
++			"name":            "testingns",
++			"resourceVersion": "2",
++		},
++		"spec":   map[string]interface{}{},
++		"status": map[string]interface{}{},
++	},
++	}
++
++	auditableResource := resources.AuditableResources{
++		Policies: []policiesv1.Policy{&policy},
++		// It can be any kubernetes resource
++		Resources: []unstructured.Unstructured{resource},
++	}
++
++	resourcesFetcher := ResourcesFetcherMock{
++		auditURL: server.URL,
++	}
++	clusterReport := report.NewClusterPolicyReport()
++	previousClusterReport := report.NewClusterPolicyReport()
++	previousClusterReport.AddResult(&policy, resource, &admReview, nil)
++
++	auditClusterResource(&auditableResource, resourcesFetcher, server.Client(), &clusterReport, &previousClusterReport)
++
++	if serverCalled {
++		t.Errorf("Policy server should not be contacted")
++	}
++}
++
++func TestEvaluationNamespaceReportCache(t *testing.T) {
++	serverCalled := false
++	admReview := admv1.AdmissionReview{
++		Request: &admv1.AdmissionRequest{},
++		Response: &admv1.AdmissionResponse{
++			Allowed: true,
++			UID:     "asdf-rwegc-qwasd-hwertreg",
++		},
++	}
++	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, req *http.Request) {
++		serverCalled = true
++		payload, _ := json.Marshal(admReview)
++		_, err := response.Write(payload)
++		if err != nil {
++			panic("Unexpected error on testing HTTP server!")
++		}
++	}))
++	defer func() { server.Close() }()
++
++	policy := policiesv1.AdmissionPolicy{
++		ObjectMeta: metav1.ObjectMeta{
++			Name: "admission-policy",
++		},
++	}
++	policy.SetGroupVersionKind(schema.GroupVersionKind{
++		Group:   constants.KubewardenPoliciesGroup,
++		Version: constants.KubewardenPoliciesVersion,
++		Kind:    constants.KubewardenKindAdmissionPolicy,
++	})
++	policy.SetResourceVersion("1")
++	resource := unstructured.Unstructured{Object: map[string]interface{}{
++		"apiVersion": "v1",
++		"kind":       "Pod",
++		"metadata": map[string]interface{}{
++			"name":            "testingpod",
++			"resourceVersion": "2",
++		},
++		"spec":   map[string]interface{}{},
++		"status": map[string]interface{}{},
++	},
++	}
++
++	auditableResource := resources.AuditableResources{
++		Policies: []policiesv1.Policy{&policy},
++		// It can be any kubernetes resource
++		Resources: []unstructured.Unstructured{resource},
++	}
++
++	resourcesFetcher := ResourcesFetcherMock{
++		auditURL: server.URL,
++	}
++	namespace := &v1.Namespace{
++		ObjectMeta: metav1.ObjectMeta{
++			Name: "mynamespace",
++		},
++	}
++	previousReport := report.NewPolicyReport(namespace)
++	previousReport.AddResult(&policy, resource, &admReview, nil)
++	report := report.NewPolicyReport(namespace)
++
++	auditResource(&auditableResource, resourcesFetcher, server.Client(), &report, &previousReport)
++
++	if serverCalled {
++		t.Errorf("Policy server should not be contacted")
++	}
++}

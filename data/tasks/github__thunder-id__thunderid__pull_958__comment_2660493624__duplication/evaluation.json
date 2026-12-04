@@ -1,0 +1,22 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "backend/internal/user/*.go",
+    "backend/internal/user/**/*.go"
+  ],
+  "test_files": [
+    "backend/sessionoracle/session_oracle_test.go"
+  ],
+  "allow_test_callsite_sync_files": [
+    "backend/internal/user/UserServiceInterface_mock_test.go",
+    "backend/internal/user/handler_test.go",
+    "backend/internal/user/service_test.go",
+    "backend/tests/mocks/usermock/UserServiceInterface_mock.go"
+  ],
+  "test_command": "sh /opt/oracle/test.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Go 1.25.0; /workspace exact start_sha; grader copies oracle/ to /opt/oracle, never solver. Run original session oracle via sh /opt/oracle/test.sh with --network=none. Dependencies prefetched during build; GOTOOLCHAIN=local. {\"external_boundaries\": \"A deterministic public JWT service accepts a syntactically valid token; the real security middleware, user route initialization, JSON decoding, and handler execute.\", \"toolchain\": \"Pinned cached Go 1.25.0\"}",
+  "apply_oracle_repairs": true
+}

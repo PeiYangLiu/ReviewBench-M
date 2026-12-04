@@ -1,0 +1,42 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**/*.js",
+    "**/*.jsx",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.mjs",
+    "**/*.cjs",
+    "*.js",
+    "*.jsx",
+    "*.ts",
+    "*.tsx",
+    "*.mjs",
+    "*.cjs"
+  ],
+  "test_files": [
+    "hedera-mirror-rest/__tests__/accounts.test.js"
+  ],
+  "test_command": "cd /workspace && cd /workspace/hedera-mirror-rest && node --experimental-vm-modules node_modules/jest/bin/jest.js __tests__/accounts.test.js --runInBand --coverage=false",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Node 18.20.8 on Debian bookworm; repository at exact start_sha in /workspace; test cwd /workspace/hedera-mirror-rest. Original oracle dependencies preinstalled independently at build time. Tests run offline. Complete session fixtures are grader-only in /opt/oracle, absent from solver image. Production-source helpers are allowed; tests/fixtures/manifests must not be edited.",
+  "grading_env": {
+    "DOCKER_HOST": "tcp://127.0.0.1:23755",
+    "TESTCONTAINERS_RYUK_DISABLED": "true",
+    "TESTCONTAINERS_HOST_OVERRIDE": "127.0.0.1",
+    "TESTCONTAINERS_CHECKS_DISABLE": "true"
+  },
+  "local_services": [
+    {
+      "name": "postgres15-testcontainers-shim",
+      "launcher": "/opt/reviewbench-postgres15/start_service.py",
+      "ready_tcp_ports": [
+        5432,
+        23755
+      ]
+    }
+  ],
+  "apply_oracle_repairs": true
+}

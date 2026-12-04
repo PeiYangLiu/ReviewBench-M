@@ -1,0 +1,26 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**",
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\nset -e; rm -rf oracle-checkpoint; mkdir oracle-checkpoint; variant_flag=''; if test \"$ORACLE_VARIANT\" = golden; then variant_flag=-DPICONGPU_ORACLE_AVAILABILITY; fi; mpicxx -std=c++20 -O0 -g --coverage -fopenmp -DALPAKA_ACC_CPU_B_SEQ_T_SEQ_ENABLED -DALPAKA_BLOCK_SHARED_DYN_MEMBER_ALLOC_KIB=47 -DALPAKA_DEBUG=0 -DBOOST_ALL_NO_LIB -DBOOST_ATOMIC_DYN_LINK -DBOOST_NO_AUTO_PTR -DBOOST_PROGRAM_OPTIONS_DYN_LINK -DPIC_VERBOSE_LVL=1 -DPMACC_USE_ASYNC_QUEUES=1 -DPMACC_VERBOSE_LVL=0 $variant_flag -Iinclude -isystem thirdParty/alpaka/include '/opt/oracle/harnesses/picongpu_disabled_checkpoint.cpp' --coverage -lboost_program_options -pthread -o oracle-checkpoint/oracle\nset -e; out=$(./oracle-checkpoint/oracle); printf '%s\\n' \"$out\"; expected=$(printf '%s\\n%s' 'Checkpointing is disabled, no checkpoint will be created.' 'restart=0 step=91 state=0 configured=-1 directory=checkpoints soft=10'); test \"$out\" = \"$expected\"",
+  "test_timeout_seconds": 900,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++/gcov 11.4, OpenMPI, Boost.ProgramOptions, repository Alpaka headers; repository is /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

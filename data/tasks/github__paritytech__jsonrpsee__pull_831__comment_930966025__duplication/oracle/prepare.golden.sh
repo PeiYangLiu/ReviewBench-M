@@ -1,0 +1,1 @@
+printf '%s  %s\n' 'c9ef93f89e3c32aae541bac8795c4df542fa7f74c576bc265802740db1ab2a62' 'http-server/tests/oracle.Cargo.lock' | sha256sum -c - >/dev/null && cp http-server/tests/oracle.Cargo.lock Cargo.lock

@@ -1,0 +1,14 @@
+{
+  "id": "github__oasisprotocol__nexus__pull_188__comment_1048936446__modularity",
+  "repo": "oasisprotocol/nexus",
+  "start_sha": "bde7d31f1fff3cdb572a731633ca06786b6c3dd7",
+  "locality": {
+    "diff_hunk": "@@ -588,6 +595,95 @@ func (m *Main) queueNodeEvents(batch *storage.QueryBatch, data *storage.Registry\n \treturn nil\n }\n \n+func (m *Main) queueRegistryEvents(batch *storage.QueryBatch, data *storage.RegistryData) error {",
+    "line": 569,
+    "path": "analyzer/consensus/consensus.go",
+    "start_line": 569
+  },
+  "category": "modularity",
+  "task_instruction": "With all the new `queue*Events()` methods, can we delete `queueEventInserts()` and `extractEventData()` in this file? IIUC their functionality was refactored into these new methods.",
+  "inferred_language": "Go"
+}

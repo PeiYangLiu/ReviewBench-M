@@ -1,0 +1,14 @@
+{
+  "id": "github__Azure__azure-kusto-java__pull_335__comment_1432746104__api_design",
+  "repo": "Azure/azure-kusto-java",
+  "start_sha": "0cc1c22eeee7793d8657b2013b56856633972f70",
+  "locality": {
+    "diff_hunk": "@@ -3,32 +3,30 @@\n \n package com.microsoft.azure.kusto.data;\n \n+import com.azure.core.http.HttpClient;\n+import com.azure.core.http.HttpHeaderName;\n import com.fasterxml.jackson.databind.ObjectMapper;\n import com.fasterxml.jackson.databind.node.ObjectNode;\n import com.microsoft.azure.kusto.data.auth.CloudInfo;\n import com.microsoft.azure.kusto.data.auth.ConnectionStringBuilder;\n import com.microsoft.azure.kusto.data.auth.TokenProviderBase;\n import com.microsoft.azure.kusto.data.auth.TokenProviderFactory;\n import com.microsoft.azure.kusto.data.auth.endpoints.KustoTrustedEndpoints;\n-import com.microsoft.azure.kusto.data.exceptions.DataClientException;\n-import com.microsoft.azure.kusto.data.exceptions.DataServiceException;\n-import com.microsoft.azure.kusto.data.exceptions.KustoClientInvalidConnectionStringException;\n-import com.microsoft.azure.kusto.data.exceptions.KustoServiceQueryError;\n+import com.microsoft.azure.kusto.data.exceptions.*;\n import com.microsoft.azure.kusto.data.http.HttpClientFactory;\n+import com.microsoft.azure.kusto.data.http.HttpClientProperties;\n import com.microsoft.azure.kusto.data.http.UncloseableStream;\n import com.microsoft.azure.kusto.data.http.HttpPostUtils;\n import com.microsoft.azure.kusto.data.instrumentation.MonitoredActivity;\n import com.microsoft.azure.kusto.data.instrumentation.SupplierTwoExceptions;\n import com.microsoft.azure.kusto.data.instrumentation.TraceableAttributes;\n import org.apache.commons.lang3.StringUtils;\n-import org.apache.http.HttpHeaders;\n-import org.apache.http.ParseException;\n-import org.apache.http.client.utils.URIBuilder;\n-import org.apache.http.entity.AbstractHttpEntity;\n-import org.apache.http.entity.ContentType;\n-import org.apache.http.entity.InputStreamEntity;\n-import org.apache.http.entity.StringEntity;\n-import org.apache.http.impl.client.CloseableHttpClient;\n+\n+import org.apache.hc.core5.http.ContentType;",
+    "line": 25,
+    "path": "data/src/main/java/com/microsoft/azure/kusto/data/ClientImpl.java",
+    "start_line": 25
+  },
+  "category": "api_design",
+  "task_instruction": "Why do we need to have this dependency? Isn't the whole point is to get rid of the apache http server? I don't think (from what I've seen in the code) we need to use the \"Entity\" abstraction - the BinaryData abstraction in the Azure package should be good enough. And URIBuilder, we can't achieve this otherwise?",
+  "inferred_language": "Java"
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "ferveo-python/test/test_ferveo.py",
+    "ferveo-python/test/test_serialization.py"
+  ],
+  "allow_test_callsite_sync_files": [
+    "ferveo-python/test/test_ferveo.py",
+    "ferveo-python/test/test_serialization.py"
+  ],
+  "test_command": "cd /workspace/ferveo-python && python setup.py build_ext --inplace && python -m pytest -q test/test_ferveo.py test/test_serialization.py",
+  "test_timeout_seconds": 1800,
+  "min_executed_tests": 8,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline Rust repository at /workspace (base image: python:3.10.16-slim-bookworm); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

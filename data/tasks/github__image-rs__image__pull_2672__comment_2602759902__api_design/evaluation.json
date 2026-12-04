@@ -1,0 +1,32 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "Cargo.toml",
+    "build.rs",
+    "fuzz-afl/fuzzers/**",
+    "fuzz-afl/reproducers/**",
+    "fuzz/fuzzers/**",
+    "src/**"
+  ],
+  "test_files": [
+    "**/fixtures/**",
+    "**/test/**",
+    "**/tests/**",
+    "fixtures/**",
+    "test/**",
+    "tests/**",
+    "tests/conversions.rs",
+    "tests/limits.rs",
+    "tests/limits_anim.rs",
+    "tests/metadata.rs",
+    "tests/oracle_pnm.rs",
+    "tests/reference_images.rs",
+    "tests/regression.rs"
+  ],
+  "test_command": "bash /opt/oracle/run.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Exact upstream start_sha at /workspace, Debian Bookworm official Rust bootstrap with pinned oracle toolchain 1.88.0. CARGO_BUILD_JOBS=2, Cargo target /opt/cargo-target. Runtime network=none; dependencies must be fetched fresh at image build. Private original fixtures are copied into /opt/oracle only in graders. Full oracle command: cargo +1.88.0 test --locked --test oracle_pnm public_reader_decodes_a_pnm_pixel -- --nocapture --test-threads=1. Workdir: .. Context preparation status is recorded in data/preparation-rust.json; unbuilt contexts are not validated.",
+  "apply_oracle_repairs": true
+}

@@ -1,0 +1,14 @@
+{
+  "id": "github__use-ink__cargo-contract__pull_1213__comment_1291334340__api_design",
+  "repo": "use-ink/cargo-contract",
+  "start_sha": "ac6ef0995a65ba6f61d532491c17dab1710afdfa",
+  "locality": {
+    "diff_hunk": "@@ -377,7 +455,10 @@ impl Exec {\n     }\n \n     /// Dry run the instantiation before tx submission. Returns the gas required estimate.\n-    async fn pre_submit_dry_run_gas_estimate(&self) -> Result<Weight> {\n+    pub async fn pre_submit_dry_run_gas_estimate(\n+        &self,\n+        print_to_terminal: bool,",
+    "line": 460,
+    "path": "crates/extrinsics/src/instantiate.rs",
+    "start_line": 460
+  },
+  "category": "api_design",
+  "task_instruction": "Feels a bit odd for an API to have printing built in. Based on the code it seems possible to offload all printing to the caller.",
+  "inferred_language": "Rust"
+}

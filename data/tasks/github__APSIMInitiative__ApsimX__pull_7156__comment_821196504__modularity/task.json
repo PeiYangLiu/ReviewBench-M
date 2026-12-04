@@ -1,0 +1,14 @@
+{
+  "id": "github__APSIMInitiative__ApsimX__pull_7156__comment_821196504__modularity",
+  "repo": "APSIMInitiative/ApsimX",
+  "start_sha": "ee969eb2440b56a005b528a52446ba26cff27899",
+  "locality": {
+    "diff_hunk": "@@ -136,7 +153,35 @@ protected void SubscribeToEvents()\n \n             // Subscribe to events.\n             foreach (string eventName in EventNames)\n-                events.Subscribe(eventName, DoOutputEvent);\n+            {\n+                if (eventName.StartsWith(\"if \"))\n+                    AddFunction(eventName);\n+                else\n+                    events.Subscribe(eventName, DoOutputEvent);\n+            }\n+        }\n+\n+        /// <summary>\n+        /// A frequency function was entered. Add it to the list of functions so\n+        /// that they can be evaluated later.\n+        /// </summary>\n+        /// <param name=\"functionString\"></param>\n+        private void AddFunction(string functionString)\n+        {\n+            var match = Regex.Match(functionString, \"if (?<expression>.+)\");\n+            if (match.Success)\n+            {\n+                var expressionFunction = new CSharpExpressionFunction()\n+                {\n+                    Expression = $\"Convert.ToDouble({match.Groups[\"expression\"].Value})\",\n+                    Parent = this\n+                };",
+    "line": 178,
+    "path": "Models/Report/Report.cs",
+    "start_line": 174
+  },
+  "category": "modularity",
+  "task_instruction": "I don't like this - does it really make sense to report on `if [Wheat].Leaf.LAI`?. I really think it would be better to use a boolean expression here. I get that it's been done this way because `CSharpExpressionFunction` is an `IFunction` and provides/assumes a double return value. I guess one way to improve this might be to extract a new class (`CSharpExpression`?) from `CSharpExrpressionFunction`, such that `CSharpExpression` doesn't assume any particular return type.\n\nAs more of a general observation, I think the report model has grown too complicated (not helped by hacks like this), and some modularity would really improve things here. Of course, that's probably beyond the scope of this change...",
+  "inferred_language": "C#"
+}

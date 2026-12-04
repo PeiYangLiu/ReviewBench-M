@@ -1,0 +1,23 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "test/**",
+    "**/test/**",
+    "**/*Test.php",
+    "test/unit/issue7322Test.php",
+    "test/unit/escapeTermTest.php"
+  ],
+  "test_command": "cd /workspace && /usr/local/bin/reviewbench-services && prove --verbose --exec php test/unit/issue7322Test.php test/unit/escapeTermTest.php",
+  "tests": [
+    "test/unit/issue7322Test.php",
+    "test/unit/escapeTermTest.php"
+  ],
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "prove evaluates the unmodified upstream Lime TAP tests and fails on failed assertions or incomplete plans. Services start on loopback; no network access is required.",
+  "apply_oracle_repairs": false
+}

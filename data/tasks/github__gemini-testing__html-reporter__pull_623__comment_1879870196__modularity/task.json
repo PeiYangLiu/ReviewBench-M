@@ -1,0 +1,14 @@
+{
+  "id": "github__gemini-testing__html-reporter__pull_623__comment_1879870196__modularity",
+  "repo": "gemini-testing/html-reporter",
+  "start_sha": "c301e6d355228a61bb3ef0cf1c77bc3a455bb61f",
+  "locality": {
+    "diff_hunk": "@@ -238,12 +244,23 @@ export const sortTreeNodes = (entitiesContext: EntitiesContext, treeNodes: TreeN\n                     return createWeight([treeNode.data.title.join(' '), testsCount, runsCount], {testsCount, runsCount});\n                 } else if (currentSortExpression.type === SortType.ByFailedRuns) {\n                     if (!childrenWeight) {\n-                        notifyOfUnsuccessfulWeightComputation();\n-                        return createWeight([0, 0, 0]);\n+                        return createInvalidWeight(treeNode);\n                     }\n \n                     // For now, we assume there are no nested groups and suite/test weights are always 1 dimensional\n                     return createWeight([childrenWeight.value[0], testsCount, runsCount], Object.assign({}, {testsCount, runsCount}, childrenWeight.metadata));\n+                } else if (currentSortExpression.type === SortType.ByDuration) {\n+                    if (!childrenWeight) {\n+                        return createInvalidWeight(treeNode);\n+                    }\n+\n+                    return childrenWeight;\n+                } else if (currentSortExpression.type === SortType.ByStartTime) {",
+    "line": 258,
+    "path": "lib/static/new-ui/features/suites/components/SuitesTreeView/utils.ts",
+    "start_line": 252
+  },
+  "category": "modularity",
+  "task_instruction": "I would either do one of these: - pull `if (!childrenWeight)` check outside, between `if SortType.ByName` and `if SortType.ByFailedRuns` branches - use `switch (currentSortExpression.type) case...` We could also pull out functions `extractGroupWeight`, `extractSuiteWeight`, `extractBrowserWeight` in order to reduce nesting",
+  "inferred_language": "TypeScript"
+}

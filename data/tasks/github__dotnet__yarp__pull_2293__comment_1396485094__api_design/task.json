@@ -1,0 +1,14 @@
+{
+  "id": "github__dotnet__yarp__pull_2293__comment_1396485094__api_design",
+  "repo": "dotnet/yarp",
+  "start_sha": "6757a3f794b4abe033ea5a2696e7e6de12152484",
+  "locality": {
+    "diff_hunk": "@@ -69,12 +48,8 @@ internal sealed class ConfigValidator : IConfigValidator\n #if NET8_0_OR_GREATER\n         _timeoutOptions = timeoutOptions ?? throw new ArgumentNullException(nameof(timeoutOptions));",
+    "line": 49,
+    "path": "src/ReverseProxy/Configuration/ConfigValidator.cs",
+    "start_line": 49
+  },
+  "category": "api_design",
+  "task_instruction": "Also move timeout validation to a route validator. You didn't move any of the others because they're async, right? It might be worth making the abstraction async (ValueTask) so we can pull out the rest of the validation. It won't add much overhead if the implementations complete synchronously, the caller is already async.",
+  "inferred_language": "C#"
+}

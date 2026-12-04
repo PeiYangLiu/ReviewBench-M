@@ -1,0 +1,32 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "crates/build/Cargo.toml",
+    "crates/build/build.rs",
+    "crates/build/src/**",
+    "crates/cargo-contract/Cargo.toml",
+    "crates/cargo-contract/build.rs",
+    "crates/cargo-contract/src/**",
+    "crates/extrinsics/Cargo.toml",
+    "crates/extrinsics/build.rs",
+    "crates/extrinsics/src/**",
+    "crates/metadata/Cargo.toml",
+    "crates/transcode/Cargo.toml"
+  ],
+  "test_files": [
+    "**/fixtures/**",
+    "**/test/**",
+    "**/tests/**",
+    "crates/cargo-contract/tests/oracle.rs",
+    "crates/extrinsics/src/integration_tests.rs",
+    "fixtures/**",
+    "test/**",
+    "tests/**"
+  ],
+  "test_command": "bash /opt/oracle/run.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Exact upstream start_sha at /workspace, Debian Bookworm official Rust bootstrap with pinned oracle toolchain 1.70.0. CARGO_BUILD_JOBS=2, Cargo target /opt/cargo-target. Runtime network=none; dependencies must be fetched fresh at image build. Private original fixtures are copied into /opt/oracle only in graders. Full oracle command: cargo +1.70.0 test -p cargo-contract --test oracle -- --nocapture. Workdir: .. Context preparation status is recorded in data/preparation-rust.json; unbuilt contexts are not validated.",
+  "apply_oracle_repairs": true
+}

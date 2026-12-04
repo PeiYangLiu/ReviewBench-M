@@ -1,0 +1,14 @@
+{
+  "id": "github__google__bigwheels__pull_155__comment_1192248474__naming",
+  "repo": "google/bigwheels",
+  "start_sha": "a4c02ea1a8f50702cf90a1586b88646f4b25d2ac",
+  "locality": {
+    "diff_hunk": "@@ -0,0 +1,284 @@\n+// Copyright 2023 Google LLC\n+//\n+// Licensed under the Apache License, Version 2.0 (the \"License\");\n+// you may not use this file except in compliance with the License.\n+// You may obtain a copy of the License at\n+//\n+//     https://www.apache.org/licenses/LICENSE-2.0\n+//\n+// Unless required by applicable law or agreed to in writing, software\n+// distributed under the License is distributed on an \"AS IS\" BASIS,\n+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n+// See the License for the specific language governing permissions and\n+// limitations under the License.\n+\n+#ifndef ppx_knob_h\n+#define ppx_knob_h\n+\n+#include \"ppx/command_line_parser.h\"\n+#include \"ppx/config.h\"\n+#include \"ppx/log.h\"\n+\n+#include <functional>\n+#include <iostream>\n+#include <unordered_set>\n+#include <vector>\n+\n+namespace ppx {\n+\n+// ---------------------------------------------------------------------------------------------\n+// Knob Classes\n+// ---------------------------------------------------------------------------------------------\n+\n+// Knob is an abstract class which contains common features for all knobs and knob hierarchy\n+class Knob",
+    "line": 34,
+    "path": "include/ppx/knob.h",
+    "start_line": 34
+  },
+  "category": "naming",
+  "task_instruction": "Taking a step back: why do knobs have children? Is it only for UI grouping (like ImGUI groups), or is it something else? What if a slider has N children? Does the children behavior depends on this node? Maybe the children part shouldn't be part of the Knob itself, but something else. Like ImGUI groups, which are not imGUI interactive widgets. Maybe the \"Manager\" could be renamed \"Group\", and just have a linear list of knobs to display, while knobs don't have this hierarchy?",
+  "inferred_language": "C/C++"
+}

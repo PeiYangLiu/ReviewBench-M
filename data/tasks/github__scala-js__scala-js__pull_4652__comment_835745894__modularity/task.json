@@ -1,0 +1,14 @@
+{
+  "id": "github__scala-js__scala-js__pull_4652__comment_835745894__modularity",
+  "repo": "scala-js/scala-js",
+  "start_sha": "29f66c57d3b4bf31951e10ad0ae728acc1b8f0c8",
+  "locality": {
+    "diff_hunk": "@@ -12,31 +12,169 @@\n \n package java.util\n \n+import java.lang.{reflect => jlr}\n+\n import scala.scalajs.js\n \n import scala.annotation.tailrec\n \n-import scala.reflect.ClassTag\n-\n import ScalaOps._\n \n object Arrays {\n \n+  /** Safe upcasting of an array, following run-time covariance. */\n+  @inline private def arrayUpcast[A](a: Array[_ <: A]): Array[A] =\n+    a.asInstanceOf[Array[A]]\n+\n+  @inline private def componentTypeOf[A](clazz: Class[_ <: Array[A]]): Class[_ <: A] =\n+    clazz.getComponentType().asInstanceOf[Class[_ <: A]]\n+\n+  @inline private def componentTypeOf[A](a: Array[A]): Class[_ <: A] =\n+    componentTypeOf(a.getClass())\n+\n+  /** A custom typeclass for the operations we need in `Arrays` to implement\n+   *  the algorithms generically.\n+   */\n+  private sealed trait ArrayOps[A] {\n+    def length(a: Array[A]): Int\n+    def get(a: Array[A], i: Int): A\n+    def set(a: Array[A], i: Int, v: A): Unit\n+  }\n+\n+  private sealed trait ArrayCreateFromOps[A] extends ArrayOps[A] {\n+    def createFrom(template: Array[A], length: Int): Array[A]\n+  }\n+\n+  private sealed trait ArrayCreateOps[A] extends ArrayCreateFromOps[A] {\n+    def create(length: Int): Array[A]\n+\n+    @inline def createFrom(template: Array[A], length: Int): Array[A] =\n+      create(length)",
+    "line": 52,
+    "path": "javalib/src/main/scala/java/util/Arrays.scala",
+    "start_line": 52
+  },
+  "category": "modularity",
+  "task_instruction": "Rather than having `createFrom` like this, consider introducing a `TemplateArrayOps`: This will remove a lot of machinery and unclean separation of concerns from the `copyOf` implementation (notably that `copyOfImpl` takes a `ArrayCreateOps[_ <: T]` and not a `ArrayCreateOps[T]`).\n\nThe only usage of this is in the `sort` implementation. We can just pass the original array as a template.\n\nThis will make all the helpers above go away (or become local to `TemplateArrayOps`).\n\nI realize that this will likely require to split out comparing in its own typeclass (or create `ComparatorTemplateArrayOps`). However, I do think this is cleaner anyways (can't we just use `java.util.Comparator`). Are there any optimization triggers that I have missed?",
+  "inferred_language": "Scala"
+}

@@ -1,0 +1,1 @@
+printf '%s  %s\n' 'd9fa7b1aab9272595644763107dc4a9120283d1b63bba78d30e508fa483b8129' 'protocols/gossipsub/tests/oracle.start.Cargo.lock' | sha256sum -c - >/dev/null && cp protocols/gossipsub/tests/oracle.start.Cargo.lock Cargo.lock

@@ -1,0 +1,752 @@
+diff --git a/contracts/interchain-token-service/README.md b/contracts/interchain-token-service/README.md
+index 260766bf4..ad4f9a281 100644
+--- a/contracts/interchain-token-service/README.md
++++ b/contracts/interchain-token-service/README.md
+@@ -10,6 +10,10 @@ The Interchain Token Service (ITS) Hub contract is a crucial component of a cros
+ 2. **Balance Tracking**: Ensures accurate token balances are maintained during cross-chain operations.
+ 3. **ITS Address Registry**: Tracks the trusted ITS address for each chain for routing.
+ 
+-### Cross-chain messaging
++## Cross-chain messaging
+ 
+ The ITS Hub makes use of the Axelarnet gateway [contract](../contracts/axelarnet-gateway/) to facilitate sending or receiving cross-chain messages. Messages are sent via `CallContract`, and received when the Axelarnet gateway is executed (by a relayer / user) through `Execute`, which in turn executes ITS Hub's `Execute` method.
++
++## Balance Invariants
++
++ITS Hub maintains balance invariants for native interchain tokens for every chain they're deployed to. This helps isolate the security risk between chains. A compromise on one chain can only affect the token balance that was moved to that chain in the worst case. For e.g. say if USDC was deployed from Ethereum to Solana via the ITS Hub, and 10M USDC was moved to Solana (in total). If there's a compromise on Solana (potentially of the chain itself, or the Solana ITS contract or another related contract), an attacker can only withdraw at most 10M USDC back to Ethereum or another chain (and not all the bridged USDC locked on the Ethereum ITS contract). ITS Hub will prevent all USDC transfers from Solana once 10M USDC has been moved back out from it.
+diff --git a/contracts/interchain-token-service/src/contract.rs b/contracts/interchain-token-service/src/contract.rs
+index 6424d8084..8ae7b2f00 100644
+--- a/contracts/interchain-token-service/src/contract.rs
++++ b/contracts/interchain-token-service/src/contract.rs
+@@ -31,14 +31,16 @@ pub enum Error {
+     DeregisterItsContract,
+     #[error("failed to set chain config")]
+     SetChainConfig,
+-    #[error("failed to query its address")]
+-    QueryItsContract,
+-    #[error("failed to query all its addresses")]
+-    QueryAllItsContracts,
+     #[error("failed to disable execution")]
+     DisableExecution,
+     #[error("failed to enable execution")]
+     EnableExecution,
++    #[error("failed to query its address")]
++    QueryItsContract,
++    #[error("failed to query all its addresses")]
++    QueryAllItsContracts,
++    #[error("failed to query token info")]
++    QueryTokenInfo,
+ }
+ 
+ #[cfg_attr(not(feature = "library"), entry_point)]
+@@ -134,6 +136,9 @@ pub fn query(deps: Deps, _: Env, msg: QueryMsg) -> Result<Binary, ContractError>
+         QueryMsg::AllItsContracts => {
+             query::all_its_contracts(deps).change_context(Error::QueryAllItsContracts)
+         }
++        QueryMsg::TokenInfo { chain, token_id } => {
++            query::token_info(deps, chain, token_id).change_context(Error::QueryTokenInfo)
++        }
+     }?
+     .then(Ok)
+ }
+diff --git a/contracts/interchain-token-service/src/contract/execute.rs b/contracts/interchain-token-service/src/contract/execute.rs
+index f554ff3bd..ef57416de 100644
+--- a/contracts/interchain-token-service/src/contract/execute.rs
++++ b/contracts/interchain-token-service/src/contract/execute.rs
+@@ -6,6 +6,7 @@ use router_api::{Address, ChainName, ChainNameRaw, CrossChainId};
+ use crate::events::Event;
+ use crate::primitives::HubMessage;
+ use crate::state::{self, load_config, load_its_contract};
++use crate::{Message, TokenId};
+ 
+ #[derive(thiserror::Error, Debug, IntoContractError)]
+ pub enum Error {
+@@ -31,6 +32,8 @@ pub enum Error {
+     LoadChainConfig(ChainNameRaw),
+     #[error("failed to save chain config for chain {0}")]
+     SaveChainConfig(ChainNameRaw),
++    #[error("failed to apply invariants for token {0}")]
++    InvariantViolated(TokenId),
+     #[error("state error")]
+     State,
+ }
+@@ -60,6 +63,10 @@ pub fn execute_message(
+             let destination_address = load_its_contract(deps.storage, &destination_chain)
+                 .change_context_lazy(|| Error::UnknownChain(destination_chain.clone()))?;
+ 
++            apply_balance_invariant(deps.storage, &message, cc_id.source_chain.clone(), true)?;
++
++            apply_balance_invariant(deps.storage, &message, destination_chain.clone(), false)?;
++
+             let destination_payload = HubMessage::ReceiveFromHub {
+                 source_chain: cc_id.source_chain.clone(),
+                 message: message.clone(),
+@@ -167,6 +174,80 @@ pub fn set_chain_config(
+     }
+ }
+ 
++/// Applies invariants on the ITS message.
++///
++/// Invariants:
++/// - Token must be deployed on the chain before any transfers can be routed.
++/// - Token cannot be redeployed to the chain.
++/// - If the token is deployed without a custom minter, then the token is considered to be owned by ITS, and total token balance moved to the chain is tracked.
++/// - If the total token amount moved to a chain so far is `x`, then any transfer moving the token back from the chain and exceeding `x` will fail.
++///
++/// Invariants are updated depending on the ITS message type
++///
++/// 1. InterchainTransfer:
++///    - Decreases the token balance on the source chain, unless it's the origin chain in which case it's increased.
++///    - Increases the token balance on the destination chain, unless it's the origin chain in which case it's decreased.
++///    - If the balance underflows for either case, an error is returned.
++///
++/// 2. DeployInterchainToken:
++///    - If a custom minter is not set, then the token balance is tracked for the source/destination chain.
++///    - If the custom minter is set, then the balance is not tracked, but the deployment is recorded.
++///
++/// 3. DeployTokenManager:
++///    - Same as the custom minter being set above. ITS Hub can't know if the existing token on the destination chain has a custom minter set.
++fn apply_balance_invariant(
++    storage: &mut dyn Storage,
++    message: &Message,
++    chain: ChainNameRaw,
++    is_source_chain: bool,
++) -> Result<(), Error> {
++    match message {
++        Message::InterchainTransfer {
++            token_id, amount, ..
++        } => {
++            state::update_token_info(
++                storage,
++                chain.clone(),
++                token_id.clone(),
++                *amount,
++                !is_source_chain,
++            )
++            .change_context_lazy(|| Error::InvariantViolated(token_id.clone()))?;
++        }
++        Message::DeployInterchainToken {
++            token_id,
++            minter: None,
++            ..
++        } => {
++            state::save_token_info(
++                storage,
++                chain.clone(),
++                token_id.clone(),
++                is_source_chain,
++                true,
++            )
++            .change_context_lazy(|| Error::InvariantViolated(token_id.clone()))?;
++        }
++        Message::DeployInterchainToken {
++            token_id,
++            minter: Some(_),
++            ..
++        }
++        | Message::DeployTokenManager { token_id, .. } => {
++            state::save_token_info(
++                storage,
++                chain.clone(),
++                token_id.clone(),
++                is_source_chain,
++                false,
++            )
++            .change_context_lazy(|| Error::InvariantViolated(token_id.clone()))?;
++        }
++    };
++
++    Ok(())
++}
++
+ #[cfg(test)]
+ mod tests {
+     use assert_ok::assert_ok;
+@@ -204,27 +285,44 @@ mod tests {
+         let mut deps = mock_dependencies();
+         init(&mut deps);
+ 
++        let msg = HubMessage::SendToHub {
++            destination_chain: ChainNameRaw::try_from(SOLANA).unwrap(),
++            message: Message::DeployInterchainToken {
++                token_id: [7u8; 32].into(),
++                name: "Test".parse().unwrap(),
++                symbol: "TEST".parse().unwrap(),
++                decimals: 18,
++                minter: None,
++            },
++        };
++        let cc_id = CrossChainId {
++            source_chain: ChainNameRaw::try_from(ETHEREUM).unwrap(),
++            message_id: HexTxHashAndEventIndex::new([1u8; 32], 0u32).into(),
++        };
++
++        assert_ok!(execute_message(
++            deps.as_mut(),
++            cc_id.clone(),
++            ITS_ADDRESS.to_string().try_into().unwrap(),
++            msg.clone().abi_encode(),
++        ));
++
+         assert_ok!(disable_execution(deps.as_mut()));
+ 
+         let msg = HubMessage::SendToHub {
+             destination_chain: ChainNameRaw::try_from(SOLANA).unwrap(),
+             message: Message::InterchainTransfer {
+                 token_id: [7u8; 32].into(),
++                amount: Uint256::one().try_into().unwrap(),
+                 source_address: its_address(),
+                 destination_address: its_address(),
+-                amount: Uint256::one().try_into().unwrap(),
+                 data: None,
+             },
+         };
++
+         let res = execute_message(
+             deps.as_mut(),
+-            CrossChainId {
+-                source_chain: ChainNameRaw::try_from(SOLANA).unwrap(),
+-                message_id: HexTxHashAndEventIndex::new([1u8; 32], 0u32)
+-                    .to_string()
+-                    .try_into()
+-                    .unwrap(),
+-            },
++            cc_id.clone(),
+             ITS_ADDRESS.to_string().try_into().unwrap(),
+             msg.clone().abi_encode(),
+         );
+@@ -234,13 +332,7 @@ mod tests {
+ 
+         assert_ok!(execute_message(
+             deps.as_mut(),
+-            CrossChainId {
+-                source_chain: ChainNameRaw::try_from(SOLANA).unwrap(),
+-                message_id: HexTxHashAndEventIndex::new([1u8; 32], 0u32)
+-                    .to_string()
+-                    .try_into()
+-                    .unwrap(),
+-            },
++            cc_id.clone(),
+             ITS_ADDRESS.to_string().try_into().unwrap(),
+             msg.abi_encode(),
+         ));
+diff --git a/contracts/interchain-token-service/src/contract/query.rs b/contracts/interchain-token-service/src/contract/query.rs
+index f9aeeea0e..a810b59c8 100644
+--- a/contracts/interchain-token-service/src/contract/query.rs
++++ b/contracts/interchain-token-service/src/contract/query.rs
+@@ -1,7 +1,7 @@
+ use cosmwasm_std::{to_json_binary, Binary, Deps};
+ use router_api::ChainNameRaw;
+ 
+-use crate::state;
++use crate::{state, TokenId};
+ 
+ pub fn its_contracts(deps: Deps, chain: ChainNameRaw) -> Result<Binary, state::Error> {
+     let contract_address = state::may_load_its_contract(deps.storage, &chain)?;
+@@ -12,3 +12,12 @@ pub fn all_its_contracts(deps: Deps) -> Result<Binary, state::Error> {
+     let contract_addresses = state::load_all_its_contracts(deps.storage)?;
+     Ok(to_json_binary(&contract_addresses)?)
+ }
++
++pub fn token_info(
++    deps: Deps,
++    chain: ChainNameRaw,
++    token_id: TokenId,
++) -> Result<Binary, state::Error> {
++    let config = state::may_load_token_info(deps.storage, &chain, &token_id)?;
++    Ok(to_json_binary(&config)?)
++}
+diff --git a/contracts/interchain-token-service/src/lib.rs b/contracts/interchain-token-service/src/lib.rs
+index 45a424182..5ce8919af 100644
+--- a/contracts/interchain-token-service/src/lib.rs
++++ b/contracts/interchain-token-service/src/lib.rs
+@@ -6,3 +6,4 @@ pub mod contract;
+ pub mod events;
+ pub mod msg;
+ mod state;
++pub use state::TokenInfo;
+diff --git a/contracts/interchain-token-service/src/msg.rs b/contracts/interchain-token-service/src/msg.rs
+index 30216ebf3..1984eef77 100644
+--- a/contracts/interchain-token-service/src/msg.rs
++++ b/contracts/interchain-token-service/src/msg.rs
+@@ -6,6 +6,9 @@ use cosmwasm_schema::{cw_serde, QueryResponses};
+ use msgs_derive::EnsurePermissions;
+ use router_api::{Address, ChainNameRaw};
+ 
++use crate::state::TokenInfo;
++use crate::TokenId;
++
+ #[cw_serde]
+ pub struct InstantiateMsg {
+     pub governance_address: String,
+@@ -58,4 +61,10 @@ pub enum QueryMsg {
+     /// Query all registererd ITS contract addresses
+     #[returns(HashMap<ChainNameRaw, Address>)]
+     AllItsContracts,
++    /// Query the token info for a token on a chain
++    #[returns(Option<TokenInfo>)]
++    TokenInfo {
++        chain: ChainNameRaw,
++        token_id: TokenId,
++    },
+ }
+diff --git a/contracts/interchain-token-service/src/state.rs b/contracts/interchain-token-service/src/state.rs
+index 806e7a01c..30511adf6 100644
+--- a/contracts/interchain-token-service/src/state.rs
++++ b/contracts/interchain-token-service/src/state.rs
+@@ -1,11 +1,14 @@
+ use std::collections::HashMap;
+ 
++use axelar_wasm_std::utils::TryMapExt;
+ use axelar_wasm_std::{nonempty, IntoContractError};
+ use cosmwasm_schema::cw_serde;
+-use cosmwasm_std::{ensure, Addr, StdError, Storage};
++use cosmwasm_std::{ensure, Addr, OverflowError, StdError, Storage, Uint256};
+ use cw_storage_plus::{Item, Map};
+ use router_api::{Address, ChainNameRaw};
+ 
++use crate::TokenId;
++
+ #[derive(thiserror::Error, Debug, IntoContractError)]
+ pub enum Error {
+     #[error(transparent)]
+@@ -14,6 +17,21 @@ pub enum Error {
+     ItsContractNotFound(ChainNameRaw),
+     #[error("its address for chain {0} already registered")]
+     ItsContractAlreadyRegistered(ChainNameRaw),
++    #[error("token {token_id} already deployed on chain {chain}")]
++    TokenAlreadyDeployed {
++        token_id: TokenId,
++        chain: ChainNameRaw,
++    },
++    #[error("token {token_id} not deployed")]
++    TokenNotDeployed {
++        token_id: TokenId,
++        chain: ChainNameRaw,
++    },
++    #[error("balance invariant violated for token {token_id} on chain {chain}")]
++    TokenBalanceInvariantViolated {
++        token_id: TokenId,
++        chain: ChainNameRaw,
++    },
+ }
+ 
+ #[cw_serde]
+@@ -27,9 +45,24 @@ pub struct ChainConfig {
+     max_target_decimals: u8,
+ }
+ 
++#[cw_serde]
++pub struct TokenBalance {
++    /// The total balance of the token bridged from/to the chain.
++    /// If the token is native to this chain, this will be the total supply bridged to other chains.
++    balance: Option<Uint256>,
++    /// Whether the token was deployed from this chain.
++    is_origin_chain: bool,
++}
++
++#[cw_serde]
++pub struct TokenInfo {
++    balance: TokenBalance,
++}
++
+ const CONFIG: Item<Config> = Item::new("config");
+ const ITS_CONTRACTS: Map<&ChainNameRaw, Address> = Map::new("its_contracts");
+ const CHAIN_CONFIGS: Map<&ChainNameRaw, ChainConfig> = Map::new("chain_configs");
++const TOKEN_INFO: Map<&(ChainNameRaw, TokenId), TokenInfo> = Map::new("token_info");
+ 
+ pub fn load_config(storage: &dyn Storage) -> Config {
+     CONFIG
+@@ -107,6 +140,89 @@ pub fn load_all_its_contracts(
+         .collect::<Result<HashMap<_, _>, _>>()?)
+ }
+ 
++pub fn save_token_info(
++    storage: &mut dyn Storage,
++    chain: ChainNameRaw,
++    token_id: TokenId,
++    is_origin_chain: bool,
++    track_balance: bool,
++) -> Result<(), Error> {
++    match TOKEN_INFO.may_load(storage, &(chain.clone(), token_id.clone()))? {
++        Some(_) if is_origin_chain => (),
++        Some(_) => return Err(Error::TokenNotDeployed { token_id, chain }),
++        None => {
++            let balance = TokenBalance {
++                balance: track_balance.then(Uint256::zero),
++                is_origin_chain,
++            };
++            TOKEN_INFO.save(storage, &(chain, token_id), &TokenInfo { balance })?;
++        }
++    }
++
++    Ok(())
++}
++
++pub fn update_token_info(
++    storage: &mut dyn Storage,
++    chain: ChainNameRaw,
++    token_id: TokenId,
++    amount: nonempty::Uint256,
++    is_deposit: bool,
++) -> Result<(), Error> {
++    let Some(mut token_config) =
++        TOKEN_INFO.may_load(storage, &(chain.clone(), token_id.clone()))?
++    else {
++        return Err(Error::TokenNotDeployed { token_id, chain });
++    };
++
++    token_config.balance = token_config
++        .balance
++        .update(amount, is_deposit)
++        .map_err(|_| Error::TokenBalanceInvariantViolated {
++            token_id: token_id.clone(),
++            chain: chain.clone(),
++        })?;
++
++    TOKEN_INFO.save(storage, &(chain, token_id), &token_config)?;
++
++    Ok(())
++}
++
++pub fn may_load_token_info(
++    storage: &dyn Storage,
++    chain: &ChainNameRaw,
++    token_id: &TokenId,
++) -> Result<Option<TokenInfo>, Error> {
++    Ok(TOKEN_INFO.may_load(storage, &(chain.clone(), token_id.clone()))?)
++}
++
++impl TokenBalance {
++    /// Deposit an amount to the token chain balance.
++    /// If the token originated on this chain, the amount is subtracted from the balance.
++    fn update(&self, amount: nonempty::Uint256, is_deposit: bool) -> Result<Self, OverflowError> {
++        let TokenBalance {
++            balance,
++            is_origin_chain,
++        } = self;
++
++        // If the token originated on this chain, deposits/withdrawals are reversed
++        // since the balance is tracking the total supply that was bridged to other chains.
++        let should_add = is_deposit ^ is_origin_chain;
++        let balance = balance.try_map(|b| {
++            if should_add {
++                b.checked_add(amount.into())
++            } else {
++                b.checked_sub(amount.into())
++            }
++        })?;
++
++        Ok(TokenBalance {
++            balance,
++            is_origin_chain: *is_origin_chain,
++        })
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use assert_ok::assert_ok;
+diff --git a/contracts/interchain-token-service/tests/execute.rs b/contracts/interchain-token-service/tests/execute.rs
+index e0524f8ea..a9684a06c 100644
+--- a/contracts/interchain-token-service/tests/execute.rs
++++ b/contracts/interchain-token-service/tests/execute.rs
+@@ -105,27 +105,33 @@ fn execute_hub_message_succeeds() {
+     )
+     .unwrap();
+ 
+-    let token_id = TokenId::new([1; 32]);
+     let test_messages = vec![
+-        Message::InterchainTransfer {
+-            token_id: token_id.clone(),
+-            source_address: HexBinary::from([1; 32]).try_into().unwrap(),
+-            destination_address: HexBinary::from([2; 32]).try_into().unwrap(),
+-            amount: 1u64.try_into().unwrap(),
+-            data: Some(HexBinary::from([1, 2, 3, 4]).try_into().unwrap()),
+-        },
+         Message::DeployInterchainToken {
+-            token_id: token_id.clone(),
++            token_id: TokenId::new([1; 32]),
+             name: "Test".try_into().unwrap(),
+             symbol: "TST".try_into().unwrap(),
+             decimals: 18,
+             minter: Some(HexBinary::from([1; 32]).try_into().unwrap()),
+         },
++        Message::InterchainTransfer {
++            token_id: TokenId::new([1; 32]),
++            source_address: HexBinary::from([1; 32]).try_into().unwrap(),
++            destination_address: HexBinary::from([2; 32]).try_into().unwrap(),
++            amount: 1u64.try_into().unwrap(),
++            data: Some(HexBinary::from([1, 2, 3, 4]).try_into().unwrap()),
++        },
+         Message::DeployTokenManager {
+-            token_id: token_id.clone(),
++            token_id: TokenId::new([2; 32]),
+             token_manager_type: TokenManagerType::MintBurn,
+             params: HexBinary::from([1, 2, 3, 4]).try_into().unwrap(),
+         },
++        Message::InterchainTransfer {
++            token_id: TokenId::new([2; 32]),
++            source_address: HexBinary::from([1; 32]).try_into().unwrap(),
++            destination_address: HexBinary::from([2; 32]).try_into().unwrap(),
++            amount: 1u64.try_into().unwrap(),
++            data: Some(HexBinary::from([1, 2, 3, 4]).try_into().unwrap()),
++        },
+     ];
+ 
+     let responses: Vec<_> = test_messages
+@@ -135,18 +141,17 @@ fn execute_hub_message_succeeds() {
+                 destination_chain: destination_its_chain.clone(),
+                 message,
+             };
+-            let payload = hub_message.clone().abi_encode();
+             let receive_payload = HubMessage::ReceiveFromHub {
+                 source_chain: source_its_chain.clone(),
+                 message: hub_message.message().clone(),
+             }
+             .abi_encode();
+ 
+-            let response = assert_ok!(utils::execute(
++            let response = assert_ok!(utils::execute_hub_message(
+                 deps.as_mut(),
+                 router_message.cc_id.clone(),
+                 source_its_contract.clone(),
+-                payload,
++                hub_message.clone(),
+             ));
+             let msg: AxelarnetGatewayExecuteMsg =
+                 assert_ok!(inspect_response_msg(response.clone()));
+diff --git a/contracts/interchain-token-service/tests/query.rs b/contracts/interchain-token-service/tests/query.rs
+index 93f96af01..94a97b672 100644
+--- a/contracts/interchain-token-service/tests/query.rs
++++ b/contracts/interchain-token-service/tests/query.rs
+@@ -2,6 +2,7 @@ use std::collections::HashMap;
+ 
+ use assert_ok::assert_ok;
+ use cosmwasm_std::testing::mock_dependencies;
++use interchain_token_service::TokenId;
+ use router_api::{Address, ChainNameRaw};
+ 
+ mod utils;
+@@ -67,3 +68,15 @@ fn query_all_its_contracts() {
+     let queried_addresses = assert_ok!(utils::query_all_its_contracts(deps.as_ref()));
+     assert_eq!(queried_addresses, its_contracts);
+ }
++
++#[test]
++fn query_token_chain_config() {
++    let mut deps = mock_dependencies();
++    utils::instantiate_contract(deps.as_mut()).unwrap();
++
++    let chain: ChainNameRaw = "ethereum".parse().unwrap();
++    let token_id: TokenId = TokenId::new([1; 32]);
++
++    let config = utils::query_token_info(deps.as_ref(), chain, token_id).unwrap();
++    assert_eq!(config, None);
++}
+diff --git a/contracts/interchain-token-service/tests/testdata/execute_hub_message_succeeds.golden b/contracts/interchain-token-service/tests/testdata/execute_hub_message_succeeds.golden
+index 0985ec368..69e88351f 100644
+--- a/contracts/interchain-token-service/tests/testdata/execute_hub_message_succeeds.golden
++++ b/contracts/interchain-token-service/tests/testdata/execute_hub_message_succeeds.golden
+@@ -1,4 +1,63 @@
+ [
++  {
++    "messages": [
++      {
++        "id": 0,
++        "msg": {
++          "wasm": {
++            "execute": {
++              "contract_addr": "gateway",
++              "msg": "eyJjYWxsX2NvbnRyYWN0Ijp7ImRlc3RpbmF0aW9uX2NoYWluIjoiZGVzdC1pdHMtY2hhaW4iLCJkZXN0aW5hdGlvbl9hZGRyZXNzIjoiZGVzdC1pdHMtY29udHJhY3QiLCJwYXlsb2FkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxMDczNmY3NTcyNjM2NTJkNjk3NDczMmQ2MzY4NjE2OTZlMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGMwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDU0NjU3Mzc0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAzNTQ1MzU0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMjAwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxIn19",
++              "funds": []
++            }
++          }
++        },
++        "gas_limit": null,
++        "reply_on": "never"
++      }
++    ],
++    "attributes": [],
++    "events": [
++      {
++        "type": "message_received",
++        "attributes": [
++          {
++            "key": "cc_id",
++            "value": "source-its-chain_message-id"
++          },
++          {
++            "key": "destination_chain",
++            "value": "dest-its-chain"
++          },
++          {
++            "key": "message_type",
++            "value": "DeployInterchainToken"
++          },
++          {
++            "key": "token_id",
++            "value": "0101010101010101010101010101010101010101010101010101010101010101"
++          },
++          {
++            "key": "name",
++            "value": "Test"
++          },
++          {
++            "key": "symbol",
++            "value": "TST"
++          },
++          {
++            "key": "decimals",
++            "value": "18"
++          },
++          {
++            "key": "minter",
++            "value": "0101010101010101010101010101010101010101010101010101010101010101"
++          }
++        ]
++      }
++    ],
++    "data": null
++  },
+   {
+     "messages": [
+       {
+@@ -66,7 +125,7 @@
+           "wasm": {
+             "execute": {
+               "contract_addr": "gateway",
+-              "msg": "eyJjYWxsX2NvbnRyYWN0Ijp7ImRlc3RpbmF0aW9uX2NoYWluIjoiZGVzdC1pdHMtY2hhaW4iLCJkZXN0aW5hdGlvbl9hZGRyZXNzIjoiZGVzdC1pdHMtY29udHJhY3QiLCJwYXlsb2FkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxMDczNmY3NTcyNjM2NTJkNjk3NDczMmQ2MzY4NjE2OTZlMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGMwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDU0NjU3Mzc0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAzNTQ1MzU0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMjAwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxIn19",
++              "msg": "eyJjYWxsX2NvbnRyYWN0Ijp7ImRlc3RpbmF0aW9uX2NoYWluIjoiZGVzdC1pdHMtY2hhaW4iLCJkZXN0aW5hdGlvbl9hZGRyZXNzIjoiZGVzdC1pdHMtY29udHJhY3QiLCJwYXlsb2FkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxMDczNmY3NTcyNjM2NTJkNjk3NDczMmQ2MzY4NjE2OTZlMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGMwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA4MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDQwMTAyMDMwNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIn19",
+               "funds": []
+             }
+           }
+@@ -90,27 +149,19 @@
+           },
+           {
+             "key": "message_type",
+-            "value": "DeployInterchainToken"
++            "value": "DeployTokenManager"
+           },
+           {
+             "key": "token_id",
+-            "value": "0101010101010101010101010101010101010101010101010101010101010101"
+-          },
+-          {
+-            "key": "name",
+-            "value": "Test"
+-          },
+-          {
+-            "key": "symbol",
+-            "value": "TST"
++            "value": "0202020202020202020202020202020202020202020202020202020202020202"
+           },
+           {
+-            "key": "decimals",
+-            "value": "18"
++            "key": "token_manager_type",
++            "value": "MintBurn"
+           },
+           {
+-            "key": "minter",
+-            "value": "0101010101010101010101010101010101010101010101010101010101010101"
++            "key": "params",
++            "value": "01020304"
+           }
+         ]
+       }
+@@ -125,7 +176,7 @@
+           "wasm": {
+             "execute": {
+               "contract_addr": "gateway",
+-              "msg": "eyJjYWxsX2NvbnRyYWN0Ijp7ImRlc3RpbmF0aW9uX2NoYWluIjoiZGVzdC1pdHMtY2hhaW4iLCJkZXN0aW5hdGlvbl9hZGRyZXNzIjoiZGVzdC1pdHMtY29udHJhY3QiLCJwYXlsb2FkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxMDczNmY3NTcyNjM2NTJkNjk3NDczMmQ2MzY4NjE2OTZlMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGMwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA4MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDQwMTAyMDMwNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIn19",
++              "msg": "eyJjYWxsX2NvbnRyYWN0Ijp7ImRlc3RpbmF0aW9uX2NoYWluIjoiZGVzdC1pdHMtY2hhaW4iLCJkZXN0aW5hdGlvbl9hZGRyZXNzIjoiZGVzdC1pdHMtY29udHJhY3QiLCJwYXlsb2FkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxMDczNmY3NTcyNjM2NTJkNjk3NDczMmQ2MzY4NjE2OTZlMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGMwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyMDAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIwMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDQwMTAyMDMwNDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIn19",
+               "funds": []
+             }
+           }
+@@ -149,18 +200,26 @@
+           },
+           {
+             "key": "message_type",
+-            "value": "DeployTokenManager"
++            "value": "InterchainTransfer"
+           },
+           {
+             "key": "token_id",
++            "value": "0202020202020202020202020202020202020202020202020202020202020202"
++          },
++          {
++            "key": "source_address",
+             "value": "0101010101010101010101010101010101010101010101010101010101010101"
+           },
+           {
+-            "key": "token_manager_type",
+-            "value": "MintBurn"
++            "key": "destination_address",
++            "value": "0202020202020202020202020202020202020202020202020202020202020202"
+           },
+           {
+-            "key": "params",
++            "key": "amount",
++            "value": "1"
++          },
++          {
++            "key": "data",
+             "value": "01020304"
+           }
+         ]
+diff --git a/contracts/interchain-token-service/tests/utils/execute.rs b/contracts/interchain-token-service/tests/utils/execute.rs
+index 77d1ba538..39845f32e 100644
+--- a/contracts/interchain-token-service/tests/utils/execute.rs
++++ b/contracts/interchain-token-service/tests/utils/execute.rs
+@@ -10,8 +10,8 @@ use cosmwasm_std::{
+     from_json, to_json_binary, Addr, DepsMut, HexBinary, MemoryStorage, OwnedDeps, Response,
+     WasmQuery,
+ };
+-use interchain_token_service::contract;
+ use interchain_token_service::msg::ExecuteMsg;
++use interchain_token_service::{contract, HubMessage};
+ use router_api::{Address, ChainName, ChainNameRaw, CrossChainId};
+ 
+ use crate::utils::params;
+@@ -34,6 +34,15 @@ pub fn execute(
+     )
+ }
+ 
++pub fn execute_hub_message(
++    deps: DepsMut,
++    cc_id: CrossChainId,
++    source_address: Address,
++    message: HubMessage,
++) -> Result<Response, ContractError> {
++    execute(deps, cc_id, source_address, message.abi_encode())
++}
++
+ pub fn register_its_contract(
+     deps: DepsMut,
+     chain: ChainNameRaw,
+diff --git a/contracts/interchain-token-service/tests/utils/query.rs b/contracts/interchain-token-service/tests/utils/query.rs
+index 19739a010..f2da1d239 100644
+--- a/contracts/interchain-token-service/tests/utils/query.rs
++++ b/contracts/interchain-token-service/tests/utils/query.rs
+@@ -5,6 +5,7 @@ use cosmwasm_std::testing::mock_env;
+ use cosmwasm_std::{from_json, Deps};
+ use interchain_token_service::contract::query;
+ use interchain_token_service::msg::QueryMsg;
++use interchain_token_service::{TokenId, TokenInfo};
+ use router_api::{Address, ChainNameRaw};
+ 
+ pub fn query_its_contract(
+@@ -21,3 +22,12 @@ pub fn query_all_its_contracts(
+     let bin = query(deps, mock_env(), QueryMsg::AllItsContracts)?;
+     Ok(from_json(bin)?)
+ }
++
++pub fn query_token_info(
++    deps: Deps,
++    chain: ChainNameRaw,
++    token_id: TokenId,
++) -> Result<Option<TokenInfo>, ContractError> {
++    let bin = query(deps, mock_env(), QueryMsg::TokenInfo { chain, token_id })?;
++    Ok(from_json(bin)?)
++}

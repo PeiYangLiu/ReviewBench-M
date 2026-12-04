@@ -1,0 +1,4291 @@
+diff --git a/benchmark/micro/compression/chimp/chimp_read.benchmark b/benchmark/micro/compression/chimp/chimp_read.benchmark
+new file mode 100644
+index 000000000000..b4c37ce13569
+--- /dev/null
++++ b/benchmark/micro/compression/chimp/chimp_read.benchmark
+@@ -0,0 +1,24 @@
++# name: benchmark/micro/compression/chimp/chimp_read.benchmark
++# description: Scanning a large amount of doubles
++# group: [chimp]
++
++name Chimp Scan
++group chimp
++storage persistent
++require parquet
++require httpfs
++
++load
++DROP TABLE IF EXISTS integers;
++PRAGMA force_compression='chimp';
++CREATE TABLE temperatures (
++	temperature DOUBLE
++);
++INSERT INTO temperatures SELECT temp FROM 'https://github.com/duckdb/duckdb-data/releases/download/v1.0/city_temperature.parquet' t(temp), range(28);
++checkpoint;
++
++run
++select avg(temperature) from temperatures;
++
++result I
++56.028391124637494
+diff --git a/benchmark/micro/compression/chimp/chimp_store.benchmark b/benchmark/micro/compression/chimp/chimp_store.benchmark
+new file mode 100644
+index 000000000000..c4d1d23e6cfc
+--- /dev/null
++++ b/benchmark/micro/compression/chimp/chimp_store.benchmark
+@@ -0,0 +1,21 @@
++# name: benchmark/micro/compression/chimp/chimp_store.benchmark
++# description: Scanning a large amount of doubles
++# group: [chimp]
++
++name Chimp Insert
++group chimp
++storage persistent
++require_reinit
++require parquet
++require httpfs
++
++load
++PRAGMA force_compression='chimp';
++DROP TABLE IF EXISTS temperatures;
++CREATE TABLE temperatures (
++	temperature DOUBLE
++);
++
++run
++INSERT INTO temperatures SELECT temp FROM 'https://github.com/duckdb/duckdb-data/releases/download/v1.0/city_temperature.parquet' t(temp), range(28);
++checkpoint;
+diff --git a/src/common/enums/compression_type.cpp b/src/common/enums/compression_type.cpp
+index 1cf6400a2fc6..3ab387599c26 100644
+--- a/src/common/enums/compression_type.cpp
++++ b/src/common/enums/compression_type.cpp
+@@ -19,6 +19,8 @@ CompressionType CompressionTypeFromString(const string &str) {
+ 		return CompressionType::COMPRESSION_BITPACKING;
+ 	} else if (compression == "fsst") {
+ 		return CompressionType::COMPRESSION_FSST;
++	} else if (compression == "chimp") {
++		return CompressionType::COMPRESSION_CHIMP;
+ 	} else {
+ 		return CompressionType::COMPRESSION_AUTO;
+ 	}
+@@ -40,6 +42,8 @@ string CompressionTypeToString(CompressionType type) {
+ 		return "BitPacking";
+ 	case CompressionType::COMPRESSION_FSST:
+ 		return "FSST";
++	case CompressionType::COMPRESSION_CHIMP:
++		return "Chimp";
+ 	default:
+ 		throw InternalException("Unrecognized compression type!");
+ 	}
+diff --git a/src/function/compression_config.cpp b/src/function/compression_config.cpp
+index d58ad4e77b9b..a78a019bdea8 100644
+--- a/src/function/compression_config.cpp
++++ b/src/function/compression_config.cpp
+@@ -21,6 +21,7 @@ static DefaultCompressionMethod internal_compression_methods[] = {
+     {CompressionType::COMPRESSION_BITPACKING, BitpackingFun::GetFunction, BitpackingFun::TypeIsSupported},
+     {CompressionType::COMPRESSION_DICTIONARY, DictionaryCompressionFun::GetFunction,
+      DictionaryCompressionFun::TypeIsSupported},
++    {CompressionType::COMPRESSION_CHIMP, ChimpCompressionFun::GetFunction, ChimpCompressionFun::TypeIsSupported},
+     {CompressionType::COMPRESSION_FSST, FSSTFun::GetFunction, FSSTFun::TypeIsSupported},
+     {CompressionType::COMPRESSION_AUTO, nullptr, nullptr}};
+ 
+@@ -72,6 +73,7 @@ vector<CompressionFunction *> DBConfig::GetCompressionFunctions(PhysicalType dat
+ 	TryLoadCompression(*this, result, CompressionType::COMPRESSION_RLE, data_type);
+ 	TryLoadCompression(*this, result, CompressionType::COMPRESSION_BITPACKING, data_type);
+ 	TryLoadCompression(*this, result, CompressionType::COMPRESSION_DICTIONARY, data_type);
++	TryLoadCompression(*this, result, CompressionType::COMPRESSION_CHIMP, data_type);
+ 	TryLoadCompression(*this, result, CompressionType::COMPRESSION_FSST, data_type);
+ 	return result;
+ }
+diff --git a/src/include/duckdb/common/enums/compression_type.hpp b/src/include/duckdb/common/enums/compression_type.hpp
+index 99245aaa1d08..ab57fb51ae2c 100644
+--- a/src/include/duckdb/common/enums/compression_type.hpp
++++ b/src/include/duckdb/common/enums/compression_type.hpp
+@@ -20,7 +20,8 @@ enum class CompressionType : uint8_t {
+ 	COMPRESSION_DICTIONARY = 4,
+ 	COMPRESSION_PFOR_DELTA = 5,
+ 	COMPRESSION_BITPACKING = 6,
+-	COMPRESSION_FSST = 7
++	COMPRESSION_FSST = 7,
++	COMPRESSION_CHIMP = 8
+ };
+ 
+ CompressionType CompressionTypeFromString(const string &str);
+diff --git a/src/include/duckdb/common/helper.hpp b/src/include/duckdb/common/helper.hpp
+index 9e2d5211ff75..70f4b8ad1760 100644
+--- a/src/include/duckdb/common/helper.hpp
++++ b/src/include/duckdb/common/helper.hpp
+@@ -82,6 +82,7 @@ T AbsValue(T a) {
+ 	return a < 0 ? -a : a;
+ }
+ 
++//Align value (ceiling)
+ template<class T, T val=8>
+ static inline T AlignValue(T n) {
+ 	return ((n + (val - 1)) / val) * val;
+diff --git a/src/include/duckdb/function/compression/compression.hpp b/src/include/duckdb/function/compression/compression.hpp
+index 2bae4f6932b7..1dfef28ad520 100644
+--- a/src/include/duckdb/function/compression/compression.hpp
++++ b/src/include/duckdb/function/compression/compression.hpp
+@@ -38,6 +38,11 @@ struct DictionaryCompressionFun {
+ 	static bool TypeIsSupported(PhysicalType type);
+ };
+ 
++struct ChimpCompressionFun {
++	static CompressionFunction GetFunction(PhysicalType type);
++	static bool TypeIsSupported(PhysicalType type);
++};
++
+ struct FSSTFun {
+ 	static CompressionFunction GetFunction(PhysicalType type);
+ 	static bool TypeIsSupported(PhysicalType type);
+diff --git a/src/include/duckdb/function/compression_function.hpp b/src/include/duckdb/function/compression_function.hpp
+index ea6a4024eadb..3726aeb8b756 100644
+--- a/src/include/duckdb/function/compression_function.hpp
++++ b/src/include/duckdb/function/compression_function.hpp
+@@ -80,12 +80,18 @@ typedef void (*compression_compress_finalize_t)(CompressionState &state);
+ // Uncompress / Scan
+ //===--------------------------------------------------------------------===//
+ typedef unique_ptr<SegmentScanState> (*compression_init_segment_scan_t)(ColumnSegment &segment);
++
++//! Function prototype used for reading an entire vector (STANDARD_VECTOR_SIZE)
+ typedef void (*compression_scan_vector_t)(ColumnSegment &segment, ColumnScanState &state, idx_t scan_count,
+                                           Vector &result);
++//! Function prototype used for reading an arbitrary ('scan_count') number of values
+ typedef void (*compression_scan_partial_t)(ColumnSegment &segment, ColumnScanState &state, idx_t scan_count,
+                                            Vector &result, idx_t result_offset);
++//! Function prototype used for reading a single value
+ typedef void (*compression_fetch_row_t)(ColumnSegment &segment, ColumnFetchState &state, row_t row_id, Vector &result,
+                                         idx_t result_idx);
++//! Function prototype used for skipping 'skip_count' values, non-trivial if random-access is not supported for the
++//! compressed data.
+ typedef void (*compression_skip_t)(ColumnSegment &segment, ColumnScanState &state, idx_t skip_count);
+ 
+ //===--------------------------------------------------------------------===//
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/bit_reader.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/bit_reader.hpp
+new file mode 100644
+index 000000000000..a5655e927d70
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/bit_reader.hpp
+@@ -0,0 +1,174 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/algorithm/chimp/bit_reader.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include <stdint.h>
++#include "duckdb/storage/compression/chimp/algorithm/bit_utils.hpp"
++#include <assert.h>
++#include <exception>
++#include <stdexcept>
++
++namespace duckdb_chimp {
++
++//! Every byte read touches at most 2 bytes (1 if it's perfectly aligned)
++//! Within a byte we need to mask off the bits that we're interested in
++
++//! Align the masks to the right
++static constexpr uint8_t masks[] = {
++    0,   // 0b00000000,
++    128, // 0b10000000,
++    192, // 0b11000000,
++    224, // 0b11100000,
++    240, // 0b11110000,
++    248, // 0b11111000,
++    252, // 0b11111100,
++    254, // 0b11111110,
++    255, // 0b11111111,
++    // These later masks are for the cases where index + SIZE exceeds 8
++    254, // 0b11111110,
++    252, // 0b11111100,
++    248, // 0b11111000,
++    240, // 0b11110000,
++    224, // 0b11100000,
++    192, // 0b11000000,
++    128, // 0b10000000,
++};
++
++static const uint8_t remainder_masks[] = {
++    0,   0, 0, 0, 0, 0, 0, 0, 0,
++    128, // 0b10000000,
++    192, // 0b11000000,
++    224, // 0b11100000,
++    240, // 0b11110000,
++    248, // 0b11111000,
++    252, // 0b11111100,
++    254, // 0b11111110,
++    255, // 0b11111111,
++};
++
++struct BitReader {
++public:
++public:
++	BitReader() : input(nullptr), index(0) {
++	}
++	uint8_t *input;
++	uint32_t index;
++
++public:
++	void SetStream(uint8_t *input) {
++		this->input = input;
++		index = 0;
++	}
++
++	inline uint8_t BitIndex() const {
++		return (index & 7);
++	}
++	inline uint64_t ByteIndex() const {
++		return (index >> 3);
++	}
++
++	inline uint8_t InnerReadByte(const uint8_t &offset) {
++		uint8_t result = input[ByteIndex() + offset] << BitIndex() |
++		                 ((input[ByteIndex() + offset + 1] & remainder_masks[8 + BitIndex()]) >> (8 - BitIndex()));
++		return result;
++	}
++
++	//! index: 4
++	//! size: 7
++	//! input: [12345678][12345678]
++	//! result:   [-AAAA  BBB]
++	//!
++	//! Result contains 4 bits from the first byte (making up the most significant bits)
++	//! And 3 bits from the second byte (the least significant bits)
++	inline uint8_t InnerRead(const uint8_t &size, const uint8_t &offset) {
++		const uint8_t right_shift = 8 - size;
++		const uint8_t bit_remainder = (8 - ((size + BitIndex()) - 8)) & 7;
++		// The least significant bits are positioned at the far right of the byte
++
++		// Create a mask given the size and index
++		// Take the first byte
++		// Left-shift it by index, to line up the bits we're interested in with the mask
++		// Get the mask for the given size
++		// Bit-wise AND the byte and the mask together
++		// Right-shift this result (the most significant bits)
++
++		// Sometimes we will need to read from the second byte
++		// But to make this branchless, we will perform what is basically a no-op if this condition is not true
++		// SPILL = (index + size >= 8)
++		//
++		// If SPILL is true:
++		// The remainder_masks gives us the mask for the bits we're interested in
++		// We bit-wise AND these together (no need to shift anything because the index is essentially zero for this new
++		// byte) And we then right-shift these bits in place (to the right of the previous bits)
++		const bool spill_to_next_byte = (size + BitIndex() >= 8);
++		uint8_t result =
++		    ((input[ByteIndex() + offset] << BitIndex()) & masks[size]) >> right_shift |
++		    ((input[ByteIndex() + offset + spill_to_next_byte] & remainder_masks[size + BitIndex()]) >> bit_remainder);
++		return result;
++	}
++
++	template <class T, uint8_t BYTES>
++	inline T ReadBytes(const uint8_t &remainder) {
++		T result = 0;
++		if (BYTES > 0) {
++			result = result << 8 | InnerReadByte(0);
++		}
++		if (BYTES > 1) {
++			result = result << 8 | InnerReadByte(1);
++		}
++		if (BYTES > 2) {
++			result = result << 8 | InnerReadByte(2);
++		}
++		if (BYTES > 3) {
++			result = result << 8 | InnerReadByte(3);
++		}
++		if (BYTES > 4) {
++			result = result << 8 | InnerReadByte(4);
++		}
++		if (BYTES > 5) {
++			result = result << 8 | InnerReadByte(5);
++		}
++		if (BYTES > 6) {
++			result = result << 8 | InnerReadByte(6);
++		}
++		if (BYTES > 7) {
++			result = result << 8 | InnerReadByte(7);
++		}
++		result = result << remainder | InnerRead(remainder, BYTES);
++		index += (BYTES << 3) + remainder;
++		return result;
++	}
++
++	template <class T>
++	inline T ReadBytes(const uint8_t &bytes, const uint8_t &remainder) {
++		T result = 0;
++		for (uint8_t i = 0; i < bytes; i++) {
++			result = result << 8 | InnerReadByte(i);
++		}
++		result = result << remainder | InnerRead(remainder, bytes);
++		index += (bytes << 3) + remainder;
++		return result;
++	}
++
++	template <class T, uint8_t SIZE>
++	inline T ReadValue() {
++		constexpr uint8_t BYTES = (SIZE >> 3);
++		constexpr uint8_t REMAINDER = (SIZE & 7);
++		return ReadBytes<T, BYTES>(REMAINDER);
++	}
++
++	template <class T>
++	inline T ReadValue(const uint8_t &size) {
++		const uint8_t bytes = size >> 3; // divide by 8;
++		const uint8_t remainder = size & 7;
++		return ReadBytes<T>(bytes, remainder);
++	}
++};
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/bit_utils.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/bit_utils.hpp
+new file mode 100644
+index 000000000000..9f2250737982
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/bit_utils.hpp
+@@ -0,0 +1,18 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/algorithm/bit_utils.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++namespace duckdb_chimp {
++
++template <typename R>
++static constexpr R bitmask(unsigned int const bits) {
++	return (((uint64_t)(bits < (sizeof(R) * 8))) << (bits & ((sizeof(R) * 8) - 1))) - 1U;
++}
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/byte_reader.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/byte_reader.hpp
+new file mode 100644
+index 000000000000..5cf55157f18f
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/byte_reader.hpp
+@@ -0,0 +1,165 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/algorithm/byte_reader.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include <stdint.h>
++#include <iostream>
++#include "duckdb/common/fast_mem.hpp"
++#include "duckdb/common/exception.hpp"
++
++namespace duckdb_chimp {
++
++// This class reads arbitrary amounts of bits from a buffer
++// If 41 bits are requested (5 bytes + 1 bit), we will read 6 bytes and increment the byte index by 6
++// With the assumption that the remainder of the last byte read is zero-initialized
++class ByteReader {
++private:
++	static constexpr uint8_t final_shifts[8] = {0, 7, 6, 5, 4, 3, 2, 1};
++
++public:
++	ByteReader() : buffer(nullptr), index(0) {
++	}
++
++public:
++	void SetStream(uint8_t *buffer) {
++		this->buffer = buffer;
++		index = 0;
++	}
++
++	template <class T>
++	T ReadValue() {
++		throw duckdb::InternalException("Specialization for ReadValue is not implemented");
++	}
++
++	template <>
++	uint8_t ReadValue<uint8_t>() {
++		auto result = duckdb::Load<uint8_t>(buffer + index);
++		index++;
++		return result;
++	}
++	template <>
++	uint16_t ReadValue<uint16_t>() {
++		auto result = duckdb::Load<uint16_t>(buffer + index);
++		index += 2;
++		return result;
++	}
++	template <>
++	uint32_t ReadValue<uint32_t>() {
++		auto result = duckdb::Load<uint32_t>(buffer + index);
++		index += 4;
++		return result;
++	}
++	template <>
++	uint64_t ReadValue<uint64_t>() {
++		auto result = duckdb::Load<uint64_t>(buffer + index);
++		index += 8;
++		return result;
++	}
++
++	template <class T, uint8_t SIZE>
++	T ReadValue() {
++		return ReadValue<T>(SIZE);
++	}
++
++	template <class T>
++	T ReadValue(const uint8_t &size) {
++		T result = 0;
++		switch (size) {
++		case 1:
++		case 2:
++		case 3:
++		case 4:
++		case 5:
++		case 6:
++		case 7:
++		case 8:
++			result = duckdb::Load<uint8_t>(buffer + index);
++			index++;
++			return result;
++		case 9:
++		case 10:
++		case 11:
++		case 12:
++		case 13:
++		case 14:
++		case 15:
++		case 16:
++			result = duckdb::Load<uint16_t>(buffer + index);
++			index += 2;
++			return result;
++		case 17:
++		case 18:
++		case 19:
++		case 20:
++		case 21:
++		case 22:
++		case 23:
++		case 24:
++			memcpy(&result, (void *)(buffer + index), 3);
++			index += 3;
++			return result;
++		case 25:
++		case 26:
++		case 27:
++		case 28:
++		case 29:
++		case 30:
++		case 31:
++		case 32:
++			result = duckdb::Load<uint32_t>(buffer + index);
++			index += 4;
++			return result;
++		case 33:
++		case 34:
++		case 35:
++		case 36:
++		case 37:
++		case 38:
++		case 39:
++		case 40:
++			memcpy(&result, (void *)(buffer + index), 5);
++			index += 5;
++			return result;
++		case 41:
++		case 42:
++		case 43:
++		case 44:
++		case 45:
++		case 46:
++		case 47:
++		case 48:
++			memcpy(&result, (void *)(buffer + index), 6);
++			index += 6;
++			return result;
++		case 49:
++		case 50:
++		case 51:
++		case 52:
++		case 53:
++		case 54:
++		case 55:
++		case 56:
++			memcpy(&result, (void *)(buffer + index), 7);
++			index += 7;
++			return result;
++		default:
++			result = duckdb::Load<uint64_t>(buffer + index);
++			//			memcpy(&result, (void *)(buffer + index), 8);
++			index += 8;
++			return result;
++		}
++	}
++
++private:
++private:
++	uint8_t *buffer;
++	uint32_t index;
++};
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/byte_writer.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/byte_writer.hpp
+new file mode 100644
+index 000000000000..f8ecefabd5af
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/byte_writer.hpp
+@@ -0,0 +1,63 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/algorithm/byte_writer.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include <stdint.h>
++#include <cstring>
++#include <iostream>
++
++namespace duckdb_chimp {
++
++template <bool EMPTY>
++class ByteWriter {
++public:
++	ByteWriter() : buffer(nullptr), index(0) {
++	}
++
++public:
++	size_t BytesWritten() const {
++		return index;
++	}
++
++	void Flush() {
++	}
++
++	void ByteAlign() {
++	}
++
++	void SetStream(uint8_t *buffer) {
++		this->buffer = buffer;
++		this->index = 0;
++	}
++
++	template <class T, uint8_t SIZE>
++	void WriteValue(const T &value) {
++		const uint8_t bytes = (SIZE >> 3) + ((SIZE & 7) != 0);
++		if (!EMPTY) {
++			std::memcpy((void *)(buffer + index), &value, bytes);
++		}
++		index += bytes;
++	}
++
++	template <class T>
++	void WriteValue(const T &value, const uint8_t &size) {
++		const uint8_t bytes = (size >> 3) + ((size & 7) != 0);
++		if (!EMPTY) {
++			std::memcpy((void *)(buffer + index), &value, bytes);
++		}
++		index += bytes;
++	}
++
++private:
++private:
++	uint8_t *buffer;
++	size_t index;
++};
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/chimp128.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/chimp128.hpp
+new file mode 100644
+index 000000000000..af52866d4455
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/chimp128.hpp
+@@ -0,0 +1,301 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/algorithm/chimp128.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include <limits>
++#include <stddef.h>
++#include <stdint.h>
++#include "duckdb/storage/compression/chimp/algorithm/chimp_utils.hpp"
++#include "duckdb/storage/compression/chimp/algorithm/leading_zero_buffer.hpp"
++#include "duckdb/storage/compression/chimp/algorithm/flag_buffer.hpp"
++#include "duckdb/storage/compression/chimp/algorithm/ring_buffer.hpp"
++#include "duckdb/common/fast_mem.hpp"
++#include "duckdb/common/likely.hpp"
++#include "duckdb/storage/compression/chimp/algorithm/packed_data.hpp"
++
++//#include "byte_writer.hpp"
++//#include "byte_reader.hpp"
++
++#include "duckdb/storage/compression/chimp/algorithm/bit_reader.hpp"
++#include "duckdb/storage/compression/chimp/algorithm/output_bit_stream.hpp"
++#include "duckdb/common/exception.hpp"
++
++namespace duckdb_chimp {
++
++enum CompressionFlags {
++	VALUE_IDENTICAL = 0,
++	TRAILING_EXCEEDS_THRESHOLD = 1,
++	LEADING_ZERO_EQUALITY = 2,
++	LEADING_ZERO_LOAD = 3
++};
++
++//===--------------------------------------------------------------------===//
++// Compression
++//===--------------------------------------------------------------------===//
++
++template <class CHIMP_TYPE, bool EMPTY>
++struct Chimp128CompressionState {
++
++	Chimp128CompressionState() : ring_buffer(), previous_leading_zeros(std::numeric_limits<uint8_t>::max()) {
++		previous_value = 0;
++	}
++
++	inline void SetLeadingZeros(int32_t value = std::numeric_limits<uint8_t>::max()) {
++		this->previous_leading_zeros = value;
++	}
++
++	void Flush() {
++		leading_zero_buffer.Flush();
++	}
++
++	// Reset the state
++	void Reset() {
++		first = true;
++		ring_buffer.Reset();
++		SetLeadingZeros();
++		leading_zero_buffer.Reset();
++		flag_buffer.Reset();
++		packed_data_buffer.Reset();
++		previous_value = 0;
++	}
++
++	CHIMP_TYPE BitsWritten() const {
++		return output.BitsWritten() + leading_zero_buffer.BitsWritten() + flag_buffer.BitsWritten() +
++		       (packed_data_buffer.index * 16);
++	}
++
++	OutputBitStream<EMPTY> output; // The stream to write to
++	LeadingZeroBuffer<EMPTY> leading_zero_buffer;
++	FlagBuffer<EMPTY> flag_buffer;
++	PackedDataBuffer<EMPTY> packed_data_buffer;
++	RingBuffer<CHIMP_TYPE> ring_buffer; //! The ring buffer that holds the previous values
++	uint8_t previous_leading_zeros;     //! The leading zeros of the reference value
++	CHIMP_TYPE previous_value = 0;
++	bool first = true;
++};
++
++template <class CHIMP_TYPE, bool EMPTY>
++class Chimp128Compression {
++public:
++	using State = Chimp128CompressionState<CHIMP_TYPE, EMPTY>;
++
++	//! The amount of bits needed to store an index between 0-127
++	static constexpr uint8_t INDEX_BITS_SIZE = 7;
++	static constexpr uint8_t BIT_SIZE = sizeof(CHIMP_TYPE) * 8;
++
++	static constexpr uint8_t TRAILING_ZERO_THRESHOLD = SignificantBits<CHIMP_TYPE>::size + INDEX_BITS_SIZE;
++
++	static void Store(CHIMP_TYPE in, State &state) {
++		if (state.first) {
++			WriteFirst(in, state);
++		} else {
++			CompressValue(in, state);
++		}
++	}
++
++	//! Write the content of the bit buffer to the stream
++	static void Flush(State &state) {
++		if (!EMPTY) {
++			state.output.Flush();
++		}
++	}
++
++	static void WriteFirst(CHIMP_TYPE in, State &state) {
++		state.ring_buffer.template Insert<true>(in);
++		state.output.template WriteValue<CHIMP_TYPE, BIT_SIZE>(in);
++		state.previous_value = in;
++		state.first = false;
++	}
++
++	static void CompressValue(CHIMP_TYPE in, State &state) {
++
++		auto key = state.ring_buffer.Key(in);
++		CHIMP_TYPE xor_result;
++		uint8_t previous_index;
++		uint32_t trailing_zeros = 0;
++		bool trailing_zeros_exceed_threshold = false;
++		const CHIMP_TYPE reference_index = state.ring_buffer.IndexOf(key);
++
++		// Find the reference value to use when compressing the current value
++		if (((int64_t)state.ring_buffer.Size() - (int64_t)reference_index) < (int64_t)BUFFER_SIZE) {
++			// The reference index is within 128 values, we can use it
++			auto current_index = state.ring_buffer.IndexOf(key);
++			if (current_index > state.ring_buffer.Size()) {
++				current_index = 0;
++			}
++			auto reference_value = state.ring_buffer.Value(current_index % BUFFER_SIZE);
++			CHIMP_TYPE tempxor_result = (CHIMP_TYPE)in ^ reference_value;
++			trailing_zeros = CountZeros<CHIMP_TYPE>::Trailing(tempxor_result);
++			trailing_zeros_exceed_threshold = trailing_zeros > TRAILING_ZERO_THRESHOLD;
++			if (trailing_zeros_exceed_threshold) {
++				previous_index = current_index % BUFFER_SIZE;
++				xor_result = tempxor_result;
++			} else {
++				previous_index = state.ring_buffer.Size() % BUFFER_SIZE;
++				xor_result = (CHIMP_TYPE)in ^ state.ring_buffer.Value(previous_index);
++			}
++		} else {
++			// Reference index is not in range, use the directly previous value
++			previous_index = state.ring_buffer.Size() % BUFFER_SIZE;
++			xor_result = (CHIMP_TYPE)in ^ state.ring_buffer.Value(previous_index);
++		}
++
++		// Compress the value
++		if (xor_result == 0) {
++			state.flag_buffer.Insert(VALUE_IDENTICAL);
++			state.output.template WriteValue<uint8_t, INDEX_BITS_SIZE>(previous_index);
++			state.SetLeadingZeros();
++		} else {
++			// Values are not identical
++			auto leading_zeros_raw = CountZeros<CHIMP_TYPE>::Leading(xor_result);
++			uint8_t leading_zeros = ChimpCompressionConstants::LEADING_ROUND[leading_zeros_raw];
++
++			if (trailing_zeros_exceed_threshold) {
++				state.flag_buffer.Insert(TRAILING_EXCEEDS_THRESHOLD);
++				uint32_t significant_bits = BIT_SIZE - leading_zeros - trailing_zeros;
++				auto result = PackedDataUtils<CHIMP_TYPE>::Pack(reference_index, leading_zeros, significant_bits);
++				state.packed_data_buffer.Insert(result & 0xFFFF);
++				state.output.template WriteValue<CHIMP_TYPE>(xor_result >> trailing_zeros, significant_bits);
++				state.SetLeadingZeros();
++			} else if (leading_zeros == state.previous_leading_zeros) {
++				state.flag_buffer.Insert(LEADING_ZERO_EQUALITY);
++				int32_t significant_bits = BIT_SIZE - leading_zeros;
++				state.output.template WriteValue<CHIMP_TYPE>(xor_result, significant_bits);
++			} else {
++				state.flag_buffer.Insert(LEADING_ZERO_LOAD);
++				const int32_t significant_bits = BIT_SIZE - leading_zeros;
++				state.leading_zero_buffer.Insert(ChimpCompressionConstants::LEADING_REPRESENTATION[leading_zeros]);
++				state.output.template WriteValue<CHIMP_TYPE>(xor_result, significant_bits);
++				state.SetLeadingZeros(leading_zeros);
++			}
++		}
++		state.previous_value = in;
++		state.ring_buffer.Insert(in);
++	}
++};
++
++//===--------------------------------------------------------------------===//
++// Decompression
++//===--------------------------------------------------------------------===//
++
++template <class CHIMP_TYPE>
++struct Chimp128DecompressionState {
++public:
++	Chimp128DecompressionState() : reference_value(0), first(true) {
++		ResetZeros();
++	}
++
++	void Reset() {
++		ResetZeros();
++		reference_value = 0;
++		ring_buffer.Reset();
++		first = true;
++	}
++
++	inline void ResetZeros() {
++		leading_zeros = std::numeric_limits<uint8_t>::max();
++		trailing_zeros = 0;
++	}
++
++	inline void SetLeadingZeros(uint8_t value) {
++		leading_zeros = value;
++	}
++
++	inline void SetTrailingZeros(uint8_t value) {
++		assert(value <= sizeof(CHIMP_TYPE) * 8);
++		trailing_zeros = value;
++	}
++
++	uint8_t LeadingZeros() const {
++		return leading_zeros;
++	}
++	uint8_t TrailingZeros() const {
++		return trailing_zeros;
++	}
++
++	BitReader input;
++	uint8_t leading_zeros;
++	uint8_t trailing_zeros;
++	CHIMP_TYPE reference_value = 0;
++	RingBuffer<CHIMP_TYPE> ring_buffer;
++
++	bool first;
++};
++
++template <class CHIMP_TYPE>
++struct Chimp128Decompression {
++public:
++	using DecompressState = Chimp128DecompressionState<CHIMP_TYPE>;
++
++	static constexpr uint8_t INDEX_BITS_SIZE = 7;
++	static constexpr uint8_t BIT_SIZE = sizeof(CHIMP_TYPE) * 8;
++
++	static inline void UnpackPackedData(uint16_t packed_data, UnpackedData &dest) {
++		return PackedDataUtils<CHIMP_TYPE>::Unpack(packed_data, dest);
++	}
++
++	static inline CHIMP_TYPE Load(uint8_t flag, uint8_t leading_zeros[], uint32_t &leading_zero_index,
++	                              UnpackedData unpacked_data[], uint32_t &unpacked_index, DecompressState &state) {
++		if (DUCKDB_UNLIKELY(state.first)) {
++			return LoadFirst(state);
++		} else {
++			return DecompressValue(flag, leading_zeros, leading_zero_index, unpacked_data, unpacked_index, state);
++		}
++	}
++
++	static inline CHIMP_TYPE LoadFirst(DecompressState &state) {
++		CHIMP_TYPE result = state.input.template ReadValue<CHIMP_TYPE, sizeof(CHIMP_TYPE) * 8>();
++		state.ring_buffer.template InsertScan<true>(result);
++		state.first = false;
++		state.reference_value = result;
++		return result;
++	}
++
++	static inline CHIMP_TYPE DecompressValue(uint8_t flag, uint8_t leading_zeros[], uint32_t &leading_zero_index,
++	                                         UnpackedData unpacked_data[], uint32_t &unpacked_index,
++	                                         DecompressState &state) {
++		CHIMP_TYPE result;
++		switch (flag) {
++		case VALUE_IDENTICAL: {
++			//! Value is identical to previous value
++			auto index = state.input.template ReadValue<uint8_t, 7>();
++			result = state.ring_buffer.Value(index);
++			break;
++		}
++		case TRAILING_EXCEEDS_THRESHOLD: {
++			const UnpackedData &unpacked = unpacked_data[unpacked_index++];
++			state.leading_zeros = unpacked.leading_zero;
++			state.trailing_zeros = BIT_SIZE - unpacked.significant_bits - state.leading_zeros;
++			result = state.input.template ReadValue<CHIMP_TYPE>(unpacked.significant_bits);
++			result <<= state.trailing_zeros;
++			result ^= state.ring_buffer.Value(unpacked.index);
++			break;
++		}
++		case LEADING_ZERO_EQUALITY: {
++			result = state.input.template ReadValue<CHIMP_TYPE>(BIT_SIZE - state.leading_zeros);
++			result ^= state.reference_value;
++			break;
++		}
++		case LEADING_ZERO_LOAD: {
++			state.leading_zeros = leading_zeros[leading_zero_index++];
++			D_ASSERT(state.leading_zeros <= BIT_SIZE);
++			result = state.input.template ReadValue<CHIMP_TYPE>(BIT_SIZE - state.leading_zeros);
++			result ^= state.reference_value;
++			break;
++		}
++		default:
++			throw std::runtime_error("eek");
++		}
++		state.reference_value = result;
++		state.ring_buffer.InsertScan(result);
++		return result;
++	}
++};
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/chimp_utils.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/chimp_utils.hpp
+new file mode 100644
+index 000000000000..0fa4303f499b
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/chimp_utils.hpp
+@@ -0,0 +1,147 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/algorithm/chimp_utils.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++namespace duckdb_chimp {
++
++#ifdef _MSC_VER
++#define __restrict__
++#define __BYTE_ORDER__          __ORDER_LITTLE_ENDIAN__
++#define __ORDER_LITTLE_ENDIAN__ 2
++#include <intrin.h>
++static inline int __builtin_ctzll(unsigned long long x) {
++#ifdef _WIN64
++	unsigned long ret;
++	_BitScanForward64(&ret, x);
++	return (int)ret;
++#else
++	unsigned long low, high;
++	bool low_set = _BitScanForward(&low, (unsigned __int32)(x)) != 0;
++	_BitScanForward(&high, (unsigned __int32)(x >> 32));
++	high += 32;
++	return low_set ? low : high;
++#endif
++}
++static inline int __builtin_clzll(unsigned long long mask) {
++	unsigned long where;
++// BitScanReverse scans from MSB to LSB for first set bit.
++// Returns 0 if no set bit is found.
++#if defined(_WIN64)
++	if (_BitScanReverse64(&where, mask))
++		return static_cast<int>(63 - where);
++#elif defined(_WIN32)
++	// Scan the high 32 bits.
++	if (_BitScanReverse(&where, static_cast<unsigned long>(mask >> 32)))
++		return static_cast<int>(63 - (where + 32)); // Create a bit offset from the MSB.
++	// Scan the low 32 bits.
++	if (_BitScanReverse(&where, static_cast<unsigned long>(mask)))
++		return static_cast<int>(63 - where);
++#else
++#error "Implementation of __builtin_clzll required"
++#endif
++	return 64; // Undefined Behavior.
++}
++
++static inline int __builtin_ctz(unsigned int value) {
++	unsigned long trailing_zero = 0;
++
++	if (_BitScanForward(&trailing_zero, value)) {
++		return trailing_zero;
++	} else {
++		// This is undefined, I better choose 32 than 0
++		return 32;
++	}
++}
++
++static inline int __builtin_clz(unsigned int value) {
++	unsigned long leading_zero = 0;
++
++	if (_BitScanReverse(&leading_zero, value)) {
++		return 31 - leading_zero;
++	} else {
++		// Same remarks as above
++		return 32;
++	}
++}
++
++#endif
++
++static constexpr uint8_t BUFFER_SIZE = 128;
++
++template <class T>
++struct SignificantBits {};
++
++template <>
++struct SignificantBits<uint64_t> {
++	static constexpr uint8_t size = 6;
++	static constexpr uint8_t mask = ((uint8_t)1 << size) - 1;
++};
++
++template <>
++struct SignificantBits<uint32_t> {
++	static constexpr uint8_t size = 5;
++	static constexpr uint8_t mask = ((uint8_t)1 << size) - 1;
++};
++
++template <class T>
++struct CountZeros {};
++
++template <>
++struct CountZeros<uint32_t> {
++	inline static int Leading(uint32_t value) {
++		if (!value) {
++			return 32;
++		}
++		return __builtin_clz(value);
++	}
++	inline static int Trailing(uint32_t value) {
++		if (!value) {
++			return 32;
++		}
++		return __builtin_ctz(value);
++	}
++};
++
++template <>
++struct CountZeros<uint64_t> {
++	inline static int Leading(uint64_t value) {
++		if (!value) {
++			return 64;
++		}
++		return __builtin_clzll(value);
++	}
++	inline static int Trailing(uint64_t value) {
++		if (!value) {
++			return 64;
++		}
++		return __builtin_ctzll(value);
++	}
++};
++
++struct ChimpCompressionConstants {
++
++	static constexpr uint8_t LEADING_ROUND[] = {0,  0,  0,  0,  0,  0,  0,  0,  8,  8,  8,  8,  12, 12, 12, 12,
++	                                            16, 16, 18, 18, 20, 20, 22, 22, 24, 24, 24, 24, 24, 24, 24, 24,
++	                                            24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
++	                                            24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24};
++	static constexpr uint8_t LEADING_REPRESENTATION[] = {
++	    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7,
++	    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7};
++};
++
++struct ChimpDecompressionConstants {
++	static constexpr uint8_t LEADING_REPRESENTATION[] = {0, 8, 12, 16, 18, 20, 22, 24};
++};
++
++constexpr uint8_t ChimpCompressionConstants::LEADING_ROUND[];
++constexpr uint8_t ChimpCompressionConstants::LEADING_REPRESENTATION[];
++
++constexpr uint8_t ChimpDecompressionConstants::LEADING_REPRESENTATION[];
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/flag_buffer.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/flag_buffer.hpp
+new file mode 100644
+index 000000000000..fa2288195f85
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/flag_buffer.hpp
+@@ -0,0 +1,110 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/flag_buffer.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include <stdint.h>
++#ifdef DEBUG
++#include "duckdb/common/vector.hpp"
++#include "duckdb/common/assert.hpp"
++#endif
++
++namespace duckdb_chimp {
++
++struct FlagBufferConstants {
++	static constexpr uint8_t MASKS[4] = {
++	    192, // 0b1100 0000,
++	    48,  // 0b0011 0000,
++	    12,  // 0b0000 1100,
++	    3,   // 0b0000 0011,
++	};
++
++	static constexpr uint8_t SHIFTS[4] = {6, 4, 2, 0};
++};
++
++constexpr uint8_t FlagBufferConstants::MASKS[];
++constexpr uint8_t FlagBufferConstants::SHIFTS[];
++
++// This class is responsible for writing and reading the flag bits
++// Only the last group is potentially not 1024 (GROUP_SIZE) values in size
++// But we can determine from the count of the segment whether this is the case or not
++// So we can just read/write from left to right
++template <bool EMPTY>
++class FlagBuffer {
++
++public:
++	FlagBuffer() : counter(0), buffer(nullptr) {
++	}
++
++public:
++	void SetBuffer(uint8_t *buffer) {
++		this->buffer = buffer;
++		this->counter = 0;
++	}
++	void Reset() {
++		this->counter = 0;
++#ifdef DEBUG
++		this->flags.clear();
++#endif
++	}
++
++#ifdef DEBUG
++	uint8_t ExtractValue(uint32_t value, uint8_t index) {
++		return (value & FlagBufferConstants::MASKS[index]) >> FlagBufferConstants::SHIFTS[index];
++	}
++#endif
++
++	uint64_t BitsWritten() const {
++		return counter * 2;
++	}
++
++	void Insert(const uint8_t &value) {
++		if (!EMPTY) {
++			if ((counter & 3) == 0) {
++				// Start the new byte fresh
++				buffer[counter >> 2] = 0;
++#ifdef DEBUG
++				flags.clear();
++#endif
++			}
++#ifdef DEBUG
++			flags.push_back(value);
++#endif
++			buffer[counter >> 2] |= ((value & 3) << FlagBufferConstants::SHIFTS[counter & 3]);
++#ifdef DEBUG
++			// Verify that the bits are serialized correctly
++			D_ASSERT(flags[counter & 3] == ExtractValue(buffer[counter >> 2], counter & 3));
++#endif
++		}
++		counter++;
++	}
++	inline uint8_t Extract() {
++		const uint8_t result = (buffer[counter >> 2] & FlagBufferConstants::MASKS[counter & 3]) >>
++		                       FlagBufferConstants::SHIFTS[counter & 3];
++		counter++;
++		return result;
++	}
++	// deprecated
++	uint32_t BytesUsed() const {
++		return (counter >> 2) + ((counter & 3) != 0);
++	}
++
++	uint32_t FlagCount() const {
++		return counter;
++	}
++
++private:
++private:
++	uint32_t counter = 0;
++	uint8_t *buffer;
++#ifdef DEBUG
++	duckdb::vector<uint8_t> flags;
++#endif
++};
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/leading_zero_buffer.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/leading_zero_buffer.hpp
+new file mode 100644
+index 000000000000..d439a88fa354
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/leading_zero_buffer.hpp
+@@ -0,0 +1,168 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/leading_zero_buffer.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include <stdint.h>
++#include <cstring>
++#ifdef DEBUG
++#include "duckdb/common/vector.hpp"
++#include "duckdb/common/assert.hpp"
++#endif
++
++namespace duckdb_chimp {
++
++//! This class is in charge of storing the leading_zero_bits, which are of a fixed size
++//! These are packed together so that the rest of the data can be byte-aligned
++//! The leading zero bit data is read from left to right
++
++struct LeadingZeroBufferConstants {
++	static constexpr uint32_t MASKS[8] = {
++	    7,        // 0b 00000000 00000000 00000000 00000111,
++	    56,       // 0b 00000000 00000000 00000000 00111000,
++	    448,      // 0b 00000000 00000000 00000001 11000000,
++	    3584,     // 0b 00000000 00000000 00001110 00000000,
++	    28672,    // 0b 00000000 00000000 01110000 00000000,
++	    229376,   // 0b 00000000 00000011 10000000 00000000,
++	    1835008,  // 0b 00000000 00011100 00000000 00000000,
++	    14680064, // 0b 00000000 11100000 00000000 00000000,
++	};
++
++	// We're not using the last byte (the most significant) of the 4 bytes we're accessing
++	static constexpr uint8_t SHIFTS[8] = {0, 3, 6, 9, 12, 15, 18, 21};
++};
++
++constexpr uint32_t LeadingZeroBufferConstants::MASKS[];
++constexpr uint8_t LeadingZeroBufferConstants::SHIFTS[];
++
++template <bool EMPTY>
++class LeadingZeroBuffer {
++
++public:
++	static constexpr uint32_t CHIMP_GROUP_SIZE = 1024;
++	static constexpr uint32_t LEADING_ZERO_BITS_SIZE = 3;
++	static constexpr uint32_t LEADING_ZERO_BLOCK_SIZE = 8;
++	static constexpr uint32_t LEADING_ZERO_BLOCK_BIT_SIZE = LEADING_ZERO_BLOCK_SIZE * LEADING_ZERO_BITS_SIZE;
++	static constexpr uint32_t MAX_LEADING_ZERO_BLOCKS = CHIMP_GROUP_SIZE / LEADING_ZERO_BLOCK_SIZE;
++	static constexpr uint32_t MAX_BITS_USED_BY_ZERO_BLOCKS = MAX_LEADING_ZERO_BLOCKS * LEADING_ZERO_BLOCK_BIT_SIZE;
++	static constexpr uint32_t MAX_BYTES_USED_BY_ZERO_BLOCKS = MAX_BITS_USED_BY_ZERO_BLOCKS / 8;
++
++	// Add an extra byte to prevent heap buffer overflow on the last group, because we'll be addressing 4 bytes each
++	static constexpr uint32_t BUFFER_SIZE =
++	    MAX_BYTES_USED_BY_ZERO_BLOCKS + (sizeof(uint32_t) - (LEADING_ZERO_BLOCK_BIT_SIZE / 8));
++
++	template <typename T>
++	const T Load(const uint8_t *ptr) {
++		T ret;
++		memcpy(&ret, ptr, sizeof(ret));
++		return ret;
++	}
++
++public:
++	LeadingZeroBuffer() : current(0), counter(0), buffer(nullptr) {
++	}
++	void SetBuffer(uint8_t *buffer) {
++		// Set the internal buffer, when inserting this should be BUFFER_SIZE bytes in length
++		// This buffer does not need to be zero-initialized for inserting
++		this->buffer = buffer;
++		this->counter = 0;
++	}
++	void Flush() {
++		if ((counter & 7) != 0) {
++			FlushBuffer();
++		}
++	}
++
++	uint64_t BitsWritten() const {
++		return counter * 3;
++	}
++
++	// Reset the counter, but don't replace the buffer
++	void Reset() {
++		this->counter = 0;
++		current = 0;
++#ifdef DEBUG
++		flags.clear();
++#endif
++	}
++
++public:
++#ifdef DEBUG
++	uint8_t ExtractValue(uint32_t value, uint8_t index) {
++		return (value & LeadingZeroBufferConstants::MASKS[index]) >> LeadingZeroBufferConstants::SHIFTS[index];
++	}
++#endif
++
++	inline uint64_t BlockIndex() const {
++		return ((counter >> 3) * (LEADING_ZERO_BLOCK_BIT_SIZE / 8));
++	}
++
++	void FlushBuffer() {
++		if (EMPTY) {
++			return;
++		}
++		const auto buffer_idx = BlockIndex();
++		std::memcpy((void *)(buffer + buffer_idx), (uint8_t *)&current, 3);
++#ifdef DEBUG
++		// Verify that the bits are copied correctly
++
++		uint32_t temp_value = 0;
++		std::memcpy((uint8_t *)&temp_value, (void *)(buffer + buffer_idx), 3);
++		for (size_t i = 0; i < flags.size(); i++) {
++			D_ASSERT(flags[i] == ExtractValue(temp_value, i));
++		}
++		flags.clear();
++#endif
++	}
++
++	void Insert(const uint8_t &value) {
++		if (!EMPTY) {
++#ifdef DEBUG
++			flags.push_back(value);
++#endif
++			current |= (value & 7) << LeadingZeroBufferConstants::SHIFTS[counter & 7];
++#ifdef DEBUG
++			// Verify that the bits are serialized correctly
++			D_ASSERT(flags[counter & 7] == ExtractValue(current, counter & 7));
++#endif
++
++			if ((counter & (LEADING_ZERO_BLOCK_SIZE - 1)) == 7) {
++				FlushBuffer();
++				current = 0;
++			}
++		}
++		counter++;
++	}
++
++	inline uint8_t Extract() {
++		const auto buffer_idx = BlockIndex();
++		auto const temp = Load<uint32_t>(buffer + buffer_idx);
++
++		const uint8_t result =
++		    (temp & LeadingZeroBufferConstants::MASKS[counter & 7]) >> LeadingZeroBufferConstants::SHIFTS[counter & 7];
++		counter++;
++		return result;
++	}
++	size_t GetCount() const {
++		return counter;
++	}
++	size_t BlockCount() const {
++		return (counter >> 3) + ((counter & 7) != 0);
++	}
++
++private:
++private:
++	uint32_t current;
++	uint32_t counter = 0; // block_index * 8
++	uint8_t *buffer;
++#ifdef DEBUG
++	duckdb::vector<uint8_t> flags;
++#endif
++};
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/output_bit_stream.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/output_bit_stream.hpp
+new file mode 100644
+index 000000000000..8c24c6095ad4
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/output_bit_stream.hpp
+@@ -0,0 +1,209 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/output_bit_stream.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include <stdint.h>
++#include <stddef.h>
++#include "duckdb/common/assert.hpp"
++
++#include "duckdb/storage/compression/chimp/algorithm/bit_utils.hpp"
++
++namespace duckdb_chimp {
++
++// This class writes arbitrary amounts of bits to a stream
++// The way these bits are written is most-significant bit first
++// For example if 6 bits are given as:    0b0011 1111
++// The bits are written to the stream as: 0b1111 1100
++template <bool EMPTY>
++class OutputBitStream {
++	using INTERNAL_TYPE = uint8_t;
++
++public:
++	friend class BitStreamWriter;
++	friend class EmptyWriter;
++	OutputBitStream()
++	    : stream(nullptr), current(0), free_bits(INTERNAL_TYPE_BITSIZE), stream_index(0), bits_written(0) {
++	}
++
++public:
++	static constexpr uint8_t INTERNAL_TYPE_BITSIZE = sizeof(INTERNAL_TYPE) * 8;
++
++	size_t BytesWritten() const {
++		return (bits_written >> 3) + ((bits_written & 7) != 0);
++	}
++
++	size_t BitsWritten() const {
++		return bits_written;
++	}
++
++	void Flush() {
++		if (free_bits == INTERNAL_TYPE_BITSIZE) {
++			// the bit buffer is empty, nothing to write
++			return;
++		}
++		WriteToStream();
++	}
++
++	void SetStream(uint8_t *output_stream) {
++		stream = output_stream;
++		stream_index = 0;
++		bits_written = 0;
++		free_bits = INTERNAL_TYPE_BITSIZE;
++		current = 0;
++	}
++
++	uint64_t *Stream() {
++		return (uint64_t *)stream;
++	}
++
++	size_t BitSize() const {
++		return (stream_index * INTERNAL_TYPE_BITSIZE) + (INTERNAL_TYPE_BITSIZE - free_bits);
++	}
++
++	template <class T>
++	void WriteRemainder(T value, uint8_t i) {
++		if (sizeof(T) * 8 > 32) {
++			if (i == 64)
++				WriteToStream(((uint64_t)value >> 56) & 0xFF);
++			if (i > 55)
++				WriteToStream(((uint64_t)value >> 48) & 0xFF);
++			if (i > 47)
++				WriteToStream(((uint64_t)value >> 40) & 0xFF);
++			if (i > 39)
++				WriteToStream(((uint64_t)value >> 32) & 0xFF);
++		}
++		if (i > 31)
++			WriteToStream((value >> 24) & 0xFF);
++		if (i > 23)
++			WriteToStream((value >> 16) & 0xFF);
++		if (i > 15)
++			WriteToStream((value >> 8) & 0xFF);
++		if (i > 7)
++			WriteToStream(value);
++	}
++
++	template <class T, uint8_t VALUE_SIZE>
++	void WriteValue(T value) {
++		bits_written += VALUE_SIZE;
++		if (EMPTY) {
++			return;
++		}
++		if (FitsInCurrent(VALUE_SIZE)) {
++			//! If we can write the entire value in one go
++			WriteInCurrent<VALUE_SIZE>((INTERNAL_TYPE)value);
++			return;
++		}
++		auto i = VALUE_SIZE - free_bits;
++		const uint8_t queue = i & 7;
++
++		if (free_bits != 0) {
++			// Reset the number of free bits
++			WriteInCurrent(value >> i, free_bits);
++		}
++		if (queue != 0) {
++			// We dont fill the entire 'current' buffer,
++			// so we can write these to 'current' first without flushing to the stream
++			// And then write the remaining bytes directly to the stream
++			i -= queue;
++			WriteInCurrent((INTERNAL_TYPE)value, queue);
++			value >>= queue;
++		}
++		WriteRemainder<T>(value, i);
++	}
++
++	template <class T>
++	void WriteValue(T value, const uint8_t &value_size) {
++		bits_written += value_size;
++		if (EMPTY) {
++			return;
++		}
++		if (FitsInCurrent(value_size)) {
++			//! If we can write the entire value in one go
++			WriteInCurrent((INTERNAL_TYPE)value, value_size);
++			return;
++		}
++		auto i = value_size - free_bits;
++		const uint8_t queue = i & 7;
++
++		if (free_bits != 0) {
++			// Reset the number of free bits
++			WriteInCurrent(value >> i, free_bits);
++		}
++		if (queue != 0) {
++			// We dont fill the entire 'current' buffer,
++			// so we can write these to 'current' first without flushing to the stream
++			// And then write the remaining bytes directly to the stream
++			i -= queue;
++			WriteInCurrent((INTERNAL_TYPE)value, queue);
++			value >>= queue;
++		}
++		WriteRemainder<T>(value, i);
++	}
++
++private:
++	void WriteBit(bool value) {
++		auto &byte = GetCurrentByte();
++		if (value) {
++			byte = byte | GetMask();
++		}
++		DecreaseFreeBits();
++	}
++
++	bool FitsInCurrent(uint8_t bits) {
++		return free_bits >= bits;
++	}
++	INTERNAL_TYPE GetMask() const {
++		return (INTERNAL_TYPE)1 << free_bits;
++	}
++
++	INTERNAL_TYPE &GetCurrentByte() {
++		return current;
++	}
++	//! Write a value of type INTERNAL_TYPE directly to the stream
++	void WriteToStream(INTERNAL_TYPE value) {
++		stream[stream_index++] = value;
++	}
++	void WriteToStream() {
++		stream[stream_index++] = current;
++		current = 0;
++		free_bits = INTERNAL_TYPE_BITSIZE;
++	}
++	void DecreaseFreeBits(uint8_t value = 1) {
++		D_ASSERT(free_bits >= value);
++		free_bits -= value;
++		if (free_bits == 0) {
++			WriteToStream();
++		}
++	}
++	void WriteInCurrent(INTERNAL_TYPE value, uint8_t value_size) {
++		D_ASSERT(INTERNAL_TYPE_BITSIZE >= value_size);
++		const auto shift_amount = free_bits - value_size;
++		current |= (value & bitmask<INTERNAL_TYPE>(value_size)) << shift_amount;
++		DecreaseFreeBits(value_size);
++	}
++
++	template <uint8_t VALUE_SIZE = INTERNAL_TYPE_BITSIZE>
++	void WriteInCurrent(INTERNAL_TYPE value) {
++		D_ASSERT(INTERNAL_TYPE_BITSIZE >= VALUE_SIZE);
++		const auto shift_amount = free_bits - VALUE_SIZE;
++		current |= (value & bitmask<INTERNAL_TYPE>(VALUE_SIZE)) << shift_amount;
++		DecreaseFreeBits(VALUE_SIZE);
++	}
++
++private:
++	uint8_t *stream; //! The stream we're writing our output to
++
++	INTERNAL_TYPE current; //! The current value we're writing into (zero-initialized)
++	uint8_t free_bits;     //! How many bits are still unwritten in 'current'
++	size_t stream_index;   //! Index used to keep track of which index we're at in the stream
++
++	size_t bits_written; //! The total amount of bits written to this stream
++};
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/packed_data.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/packed_data.hpp
+new file mode 100644
+index 000000000000..a04e173e1e68
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/packed_data.hpp
+@@ -0,0 +1,97 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/packed_data.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include "duckdb/storage/compression/chimp/algorithm/chimp_utils.hpp"
++
++namespace duckdb_chimp {
++
++static constexpr uint8_t INDEX_BITS_SIZE = 7;
++static constexpr uint8_t LEADING_BITS_SIZE = 3;
++
++static constexpr uint8_t INDEX_MASK = ((uint8_t)1 << INDEX_BITS_SIZE) - 1;
++static constexpr uint8_t LEADING_MASK = ((uint8_t)1 << LEADING_BITS_SIZE) - 1;
++
++static constexpr uint8_t INDEX_SHIFT_AMOUNT = (sizeof(uint16_t) * 8) - INDEX_BITS_SIZE;
++static constexpr uint8_t LEADING_SHIFT_AMOUNT = INDEX_SHIFT_AMOUNT - LEADING_BITS_SIZE;
++
++struct UnpackedData {
++	uint8_t leading_zero;
++	uint8_t significant_bits;
++	uint8_t index;
++};
++
++template <class CHIMP_TYPE>
++struct PackedDataUtils {
++public:
++	//|----------------|	//! INITIAL_FILL(16) bits
++	// IIIIIII				//! Index (7 bits, shifted by 9)
++	//        LLL			//! LeadingZeros (3 bits, shifted by 6)
++	//           SSSSSS 	//! SignificantBits (6 bits)
++	static inline void Unpack(uint16_t packed_data, UnpackedData &dest) {
++		dest.index = packed_data >> INDEX_SHIFT_AMOUNT & INDEX_MASK;
++		dest.leading_zero = packed_data >> LEADING_SHIFT_AMOUNT & LEADING_MASK;
++		dest.leading_zero = ChimpDecompressionConstants::LEADING_REPRESENTATION[dest.leading_zero];
++		dest.significant_bits = packed_data & SignificantBits<CHIMP_TYPE>::mask;
++		if (dest.significant_bits == 0) {
++			dest.significant_bits = 64;
++		}
++		// Verify that combined, this is not bigger than the full size of the type
++		D_ASSERT(dest.significant_bits + dest.leading_zero <= (sizeof(CHIMP_TYPE) * 8));
++	}
++	static inline uint16_t Pack(uint8_t index, uint8_t leading_zero, uint8_t significant_bits) {
++		static constexpr uint8_t BIT_SIZE = (sizeof(CHIMP_TYPE) * 8);
++
++		// Verify that combined (with significant bits set to full size of the type if it's 0), this is not bigger than
++		// the full size of the type;
++		D_ASSERT(leading_zero + ((!significant_bits) * (sizeof(CHIMP_TYPE) * 8)) + significant_bits <=
++		         (sizeof(CHIMP_TYPE) * 8));
++		uint16_t result = 0;
++		result += ((uint32_t)BIT_SIZE * 8) * (BUFFER_SIZE + index);
++		result += BIT_SIZE * ChimpCompressionConstants::LEADING_REPRESENTATION[leading_zero];
++		if (BIT_SIZE == 32) {
++			// Shift the result by 1 to occupy the 16th bit
++			result <<= 1;
++		}
++		result += significant_bits;
++
++		return result;
++	}
++};
++
++#include <stdint.h>
++
++template <bool EMPTY>
++struct PackedDataBuffer {
++public:
++	PackedDataBuffer() : index(0), buffer(nullptr) {
++	}
++
++public:
++	void SetBuffer(uint16_t *buffer) {
++		this->buffer = buffer;
++		this->index = 0;
++	}
++
++	void Reset() {
++		this->index = 0;
++	}
++
++	inline void Insert(uint16_t packed_data) {
++		if (!EMPTY) {
++			buffer[index] = packed_data;
++		}
++		index++;
++	}
++
++	size_t index;
++	uint16_t *buffer;
++};
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/algorithm/ring_buffer.hpp b/src/include/duckdb/storage/compression/chimp/algorithm/ring_buffer.hpp
+new file mode 100644
+index 000000000000..97166a3176e2
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/algorithm/ring_buffer.hpp
+@@ -0,0 +1,71 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/ring_buffer.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include <cstring>
++#include "duckdb/storage/compression/chimp/algorithm/chimp_utils.hpp"
++
++namespace duckdb_chimp {
++
++template <class CHIMP_TYPE>
++class RingBuffer {
++public:
++	static constexpr uint8_t RING_SIZE = BUFFER_SIZE;
++	static constexpr uint64_t LEAST_SIGNIFICANT_BIT_COUNT = SignificantBits<CHIMP_TYPE>::size + 7 + 1;
++	static constexpr uint64_t LEAST_SIGNIFICANT_BIT_MASK = (1 << LEAST_SIGNIFICANT_BIT_COUNT) - 1;
++	static constexpr uint16_t INDICES_SIZE = 1 << LEAST_SIGNIFICANT_BIT_COUNT; // 16384
++
++public:
++	void Reset() {
++		index = 0;
++	}
++
++	RingBuffer() : index(0) {
++	}
++	template <bool FIRST = false>
++	void Insert(uint64_t value) {
++		if (!FIRST) {
++			index++;
++		}
++		buffer[index % RING_SIZE] = value;
++		indices[Key(value)] = index;
++	}
++	template <bool FIRST = false>
++	void InsertScan(uint64_t value) {
++		if (!FIRST) {
++			index++;
++		}
++		buffer[index % RING_SIZE] = value;
++	}
++	inline const uint64_t &Top() const {
++		return buffer[index % RING_SIZE];
++	}
++	//! Get the index where values that produce this 'key' are stored
++	inline const uint64_t &IndexOf(const uint64_t &key) const {
++		return indices[key];
++	}
++	//! Get the value at position 'index' of the buffer
++	inline const uint64_t &Value(const uint8_t &index_p) const {
++		return buffer[index_p];
++	}
++	//! Get the amount of values that are inserted
++	inline const uint64_t &Size() const {
++		return index;
++	}
++	inline uint64_t Key(const uint64_t &value) const {
++		return value & LEAST_SIGNIFICANT_BIT_MASK;
++	}
++
++private:
++	uint64_t buffer[RING_SIZE] = {};     //! Stores the corresponding values
++	uint64_t index = 0;                  //! Keeps track of the index of the current value
++	uint64_t indices[INDICES_SIZE] = {}; //! Stores the corresponding indices
++};
++
++} // namespace duckdb_chimp
+diff --git a/src/include/duckdb/storage/compression/chimp/chimp.hpp b/src/include/duckdb/storage/compression/chimp/chimp.hpp
+new file mode 100644
+index 000000000000..6a3b0c79ece2
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/chimp.hpp
+@@ -0,0 +1,87 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/common/chimp/chimp.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include "duckdb/storage/compression/chimp/algorithm/chimp128.hpp"
++#include "duckdb/common/assert.hpp"
++#include "duckdb/common/exception.hpp"
++#include "duckdb/common/helper.hpp"
++#include "duckdb/common/limits.hpp"
++#include "duckdb/common/types/validity_mask.hpp"
++#include "duckdb/function/compression_function.hpp"
++
++namespace duckdb {
++
++using byte_index_t = uint32_t;
++
++template <class T>
++struct ChimpType {};
++
++template <>
++struct ChimpType<double> {
++	typedef uint64_t type;
++};
++
++template <>
++struct ChimpType<float> {
++	typedef uint32_t type;
++};
++
++class ChimpPrimitives {
++public:
++	static constexpr uint32_t CHIMP_SEQUENCE_SIZE = 1024;
++	static constexpr uint8_t MAX_BYTES_PER_VALUE = sizeof(double) + 1; // extra wiggle room
++	static constexpr uint8_t CACHELINE_SIZE = 64;
++	static constexpr uint8_t HEADER_SIZE = sizeof(uint32_t);
++	static constexpr uint8_t FLAG_BIT_SIZE = 2;
++	static constexpr uint32_t LEADING_ZERO_BLOCK_BUFFERSIZE = 385;
++};
++
++//! Where all the magic happens
++template <class T, bool EMPTY>
++struct ChimpState {
++public:
++	using CHIMP_TYPE = typename ChimpType<T>::type;
++
++	ChimpState(void *state_p = nullptr) : data_ptr(state_p), chimp_state() {
++	}
++	//! The Compress/Analyze State
++	void *data_ptr;
++	duckdb_chimp::Chimp128CompressionState<CHIMP_TYPE, EMPTY> chimp_state;
++
++public:
++	void AssignDataBuffer(uint8_t *data_out) {
++		chimp_state.output.SetStream(data_out);
++	}
++
++	void AssignFlagBuffer(uint8_t *flag_out) {
++		chimp_state.flag_buffer.SetBuffer(flag_out);
++	}
++
++	void AssignPackedDataBuffer(uint16_t *packed_data_out) {
++		chimp_state.packed_data_buffer.SetBuffer(packed_data_out);
++	}
++
++	void AssignLeadingZeroBuffer(uint8_t *leading_zero_out) {
++		chimp_state.leading_zero_buffer.SetBuffer(leading_zero_out);
++	}
++
++	template <class OP>
++	void Flush() {
++		chimp_state.output.Flush();
++	}
++
++	template <class OP>
++	bool Update(T uncompressed_value, bool is_valid) {
++		OP::template Operation<T>(uncompressed_value, is_valid, data_ptr);
++		return true;
++	}
++};
++
++} // namespace duckdb
+diff --git a/src/include/duckdb/storage/compression/chimp/chimp_analyze.hpp b/src/include/duckdb/storage/compression/chimp/chimp_analyze.hpp
+new file mode 100644
+index 000000000000..9d609f9fa3a6
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/chimp_analyze.hpp
+@@ -0,0 +1,144 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/common/chimp/chimp_analyze.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include "duckdb/storage/compression/chimp/chimp.hpp"
++#include "duckdb/function/compression_function.hpp"
++
++namespace duckdb {
++
++struct EmptyChimpWriter;
++
++template <class T>
++struct ChimpAnalyzeState : public AnalyzeState {
++public:
++	using CHIMP_TYPE = typename ChimpType<T>::type;
++
++	ChimpAnalyzeState() : state((void *)this) {
++		state.AssignDataBuffer(nullptr);
++	}
++	ChimpState<T, true> state;
++	idx_t group_idx = 0;
++	idx_t data_byte_size = 0;
++	idx_t metadata_byte_size = 0;
++
++public:
++	void WriteValue(CHIMP_TYPE value, bool is_valid) {
++		if (!is_valid) {
++			return;
++		}
++		//! Keep track of when a segment would end, to accurately simulate Reset()s in compress step
++		if (!HasEnoughSpace()) {
++			StartNewSegment();
++		}
++		duckdb_chimp::Chimp128Compression<CHIMP_TYPE, true>::Store(value, state.chimp_state);
++		group_idx++;
++		if (group_idx == ChimpPrimitives::CHIMP_SEQUENCE_SIZE) {
++			StartNewGroup();
++		}
++	}
++
++	void StartNewSegment() {
++		state.template Flush<EmptyChimpWriter>();
++		StartNewGroup();
++		data_byte_size += UsedSpace();
++		metadata_byte_size += ChimpPrimitives::HEADER_SIZE;
++		state.chimp_state.output.SetStream(nullptr);
++	}
++
++	idx_t CurrentGroupMetadataSize() const {
++		idx_t metadata_size = 0;
++
++		metadata_size += 3 * state.chimp_state.leading_zero_buffer.BlockCount();
++		metadata_size += state.chimp_state.flag_buffer.BytesUsed();
++		metadata_size += 2 * state.chimp_state.packed_data_buffer.index;
++		return metadata_size;
++	}
++
++	idx_t RequiredSpace() const {
++		idx_t required_space = ChimpPrimitives::MAX_BYTES_PER_VALUE;
++		// Any value could be the last,
++		// so the cost of flushing metadata should be factored into the cost
++		// byte offset of data
++		required_space += sizeof(byte_index_t);
++		// amount of leading zero blocks
++		required_space += sizeof(uint8_t);
++		// first leading zero block
++		required_space += 3;
++		// amount of flag bytes
++		required_space += sizeof(uint8_t);
++		// first flag byte
++		required_space += 1;
++		return required_space;
++	}
++
++	void StartNewGroup() {
++		group_idx = 0;
++		metadata_byte_size += CurrentGroupMetadataSize();
++		state.chimp_state.Reset();
++	}
++
++	idx_t UsedSpace() const {
++		return state.chimp_state.output.BytesWritten();
++	}
++
++	bool HasEnoughSpace() {
++		idx_t total_bytes_used = 0;
++		total_bytes_used += ChimpPrimitives::HEADER_SIZE;
++		total_bytes_used += AlignValue(UsedSpace() + RequiredSpace());
++		total_bytes_used += CurrentGroupMetadataSize();
++		total_bytes_used += metadata_byte_size;
++		return total_bytes_used <= Storage::BLOCK_SIZE;
++	}
++
++	idx_t TotalUsedBytes() const {
++		return metadata_byte_size + AlignValue(data_byte_size + UsedSpace());
++	}
++};
++
++struct EmptyChimpWriter {
++
++	template <class VALUE_TYPE>
++	static void Operation(VALUE_TYPE uncompressed_value, bool is_valid, void *state_p) {
++		using CHIMP_TYPE = typename ChimpType<VALUE_TYPE>::type;
++
++		auto state_wrapper = (ChimpAnalyzeState<VALUE_TYPE> *)state_p;
++		state_wrapper->WriteValue(*(CHIMP_TYPE *)(&uncompressed_value), is_valid);
++	}
++};
++
++template <class T>
++unique_ptr<AnalyzeState> ChimpInitAnalyze(ColumnData &col_data, PhysicalType type) {
++	return make_unique<ChimpAnalyzeState<T>>();
++}
++
++template <class T>
++bool ChimpAnalyze(AnalyzeState &state, Vector &input, idx_t count) {
++	auto &analyze_state = (ChimpAnalyzeState<T> &)state;
++	UnifiedVectorFormat vdata;
++	input.ToUnifiedFormat(count, vdata);
++
++	auto data = (T *)vdata.data;
++	for (idx_t i = 0; i < count; i++) {
++		auto idx = vdata.sel->get_index(i);
++		analyze_state.state.template Update<EmptyChimpWriter>(data[idx], vdata.validity.RowIsValid(idx));
++	}
++	return true;
++}
++
++template <class T>
++idx_t ChimpFinalAnalyze(AnalyzeState &state) {
++	auto &chimp_state = (ChimpAnalyzeState<T> &)state;
++	// Finish the last "segment"
++	chimp_state.StartNewSegment();
++	const auto final_analyze_size = chimp_state.TotalUsedBytes();
++	return final_analyze_size;
++}
++
++} // namespace duckdb
+diff --git a/src/include/duckdb/storage/compression/chimp/chimp_compress.hpp b/src/include/duckdb/storage/compression/chimp/chimp_compress.hpp
+new file mode 100644
+index 000000000000..572bdc0fa0cf
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/chimp_compress.hpp
+@@ -0,0 +1,297 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/storage/compression/chimp/chimp_compress.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include "duckdb/storage/compression/chimp/chimp.hpp"
++#include "duckdb/function/compression_function.hpp"
++#include "duckdb/storage/compression/chimp/chimp_analyze.hpp"
++
++#include "duckdb/common/limits.hpp"
++#include "duckdb/common/types/null_value.hpp"
++#include "duckdb/function/compression/compression.hpp"
++#include "duckdb/main/config.hpp"
++#include "duckdb/storage/buffer_manager.hpp"
++#include "duckdb/storage/statistics/numeric_statistics.hpp"
++#include "duckdb/storage/table/column_data_checkpointer.hpp"
++#include "duckdb/storage/table/column_segment.hpp"
++#include "duckdb/common/operator/subtract.hpp"
++
++#include <functional>
++
++namespace duckdb {
++
++template <class T>
++struct ChimpCompressionState : public CompressionState {
++public:
++	using CHIMP_TYPE = typename ChimpType<T>::type;
++
++	struct ChimpWriter {
++
++		template <class VALUE_TYPE>
++		static void Operation(VALUE_TYPE value, bool is_valid, void *state_p) {
++			//! Need access to the CompressionState to be able to flush the segment
++			auto state_wrapper = (ChimpCompressionState<VALUE_TYPE> *)state_p;
++
++			if (!state_wrapper->HasEnoughSpace()) {
++				// Segment is full
++				auto row_start = state_wrapper->current_segment->start + state_wrapper->current_segment->count;
++				state_wrapper->FlushSegment();
++				state_wrapper->CreateEmptySegment(row_start);
++			}
++
++			if (is_valid) {
++				NumericStatistics::Update<VALUE_TYPE>(state_wrapper->current_segment->stats, value);
++			}
++
++			state_wrapper->WriteValue(*(CHIMP_TYPE *)(&value), is_valid);
++		}
++	};
++
++	explicit ChimpCompressionState(ColumnDataCheckpointer &checkpointer, ChimpAnalyzeState<T> *analyze_state)
++	    : checkpointer(checkpointer) {
++
++		auto &db = checkpointer.GetDatabase();
++		auto &type = checkpointer.GetType();
++		auto &config = DBConfig::GetConfig(db);
++		function = config.GetCompressionFunction(CompressionType::COMPRESSION_CHIMP, type.InternalType());
++		CreateEmptySegment(checkpointer.GetRowGroup().start);
++
++		// These buffers are recycled for every group, so they only have to be set once
++		state.AssignLeadingZeroBuffer((uint8_t *)leading_zero_blocks);
++		state.AssignFlagBuffer((uint8_t *)flags);
++		state.AssignPackedDataBuffer((uint16_t *)packed_data_blocks);
++
++		state.data_ptr = (void *)this;
++	}
++
++	ColumnDataCheckpointer &checkpointer;
++	CompressionFunction *function;
++	unique_ptr<ColumnSegment> current_segment;
++	BufferHandle handle;
++	idx_t group_idx = 0;
++	uint8_t flags[ChimpPrimitives::CHIMP_SEQUENCE_SIZE / 4];
++	uint8_t leading_zero_blocks[ChimpPrimitives::LEADING_ZERO_BLOCK_BUFFERSIZE];
++	uint16_t packed_data_blocks[ChimpPrimitives::CHIMP_SEQUENCE_SIZE];
++
++	// Ptr to next free spot in segment;
++	data_ptr_t segment_data;
++	data_ptr_t metadata_ptr;
++	uint32_t next_group_byte_index_start = ChimpPrimitives::HEADER_SIZE;
++	// The total size of metadata in the current segment
++	idx_t metadata_byte_size = 0;
++
++	ChimpState<T, false> state;
++
++public:
++	idx_t RequiredSpace() const {
++		idx_t required_space = ChimpPrimitives::MAX_BYTES_PER_VALUE;
++		// Any value could be the last,
++		// so the cost of flushing metadata should be factored into the cost
++
++		// byte offset of data
++		required_space += sizeof(byte_index_t);
++		// amount of leading zero blocks
++		required_space += sizeof(uint8_t);
++		// first leading zero block
++		required_space += 3;
++		// amount of flag bytes
++		required_space += sizeof(uint8_t);
++		// first flag byte
++		required_space += 1;
++		return required_space;
++	}
++
++	// How many bytes the data occupies for the current segment
++	idx_t UsedSpace() const {
++		return state.chimp_state.output.BytesWritten();
++	}
++
++	idx_t RemainingSpace() const {
++		return metadata_ptr - (handle.Ptr() + UsedSpace());
++	}
++
++	idx_t CurrentGroupMetadataSize() const {
++		idx_t metadata_size = 0;
++
++		metadata_size += 3 * state.chimp_state.leading_zero_buffer.BlockCount();
++		metadata_size += state.chimp_state.flag_buffer.BytesUsed();
++		metadata_size += 2 * state.chimp_state.packed_data_buffer.index;
++		return metadata_size;
++	}
++
++	// The current segment has enough space to fit this new value
++	bool HasEnoughSpace() {
++		if (handle.Ptr() + ChimpPrimitives::HEADER_SIZE + AlignValue(UsedSpace() + RequiredSpace()) >=
++		    (metadata_ptr - CurrentGroupMetadataSize())) {
++			return false;
++		}
++		return true;
++	}
++
++	void CreateEmptySegment(idx_t row_start) {
++		group_idx = 0;
++		metadata_byte_size = 0;
++		auto &db = checkpointer.GetDatabase();
++		auto &type = checkpointer.GetType();
++		auto compressed_segment = ColumnSegment::CreateTransientSegment(db, type, row_start);
++		compressed_segment->function = function;
++		current_segment = move(compressed_segment);
++		next_group_byte_index_start = ChimpPrimitives::HEADER_SIZE;
++
++		auto &buffer_manager = BufferManager::GetBufferManager(db);
++		handle = buffer_manager.Pin(current_segment->block);
++
++		segment_data = handle.Ptr() + current_segment->GetBlockOffset() + ChimpPrimitives::HEADER_SIZE;
++		metadata_ptr = handle.Ptr() + current_segment->GetBlockOffset() + Storage::BLOCK_SIZE;
++		state.AssignDataBuffer(segment_data);
++		state.chimp_state.Reset();
++	}
++
++	void Append(UnifiedVectorFormat &vdata, idx_t count) {
++		auto data = (T *)vdata.data;
++
++		for (idx_t i = 0; i < count; i++) {
++			auto idx = vdata.sel->get_index(i);
++			state.template Update<ChimpWriter>(data[idx], vdata.validity.RowIsValid(idx));
++		}
++	}
++
++	void WriteValue(CHIMP_TYPE value, bool is_valid) {
++		current_segment->count++;
++		if (!is_valid) {
++			//! FIXME: find a cheaper alternative to storing a NULL
++			// store this as "value_identical", only using 9 bits for a NULL
++			value = state.chimp_state.previous_value;
++		}
++		duckdb_chimp::Chimp128Compression<CHIMP_TYPE, false>::Store(value, state.chimp_state);
++		group_idx++;
++		if (group_idx == ChimpPrimitives::CHIMP_SEQUENCE_SIZE) {
++			FlushGroup();
++		}
++	}
++
++	void FlushGroup() {
++		// Has to be called first to flush the last values in the LeadingZeroBuffer
++		state.chimp_state.Flush();
++
++		metadata_ptr -= sizeof(byte_index_t);
++		metadata_byte_size += sizeof(byte_index_t);
++		// Store where this groups data starts, relative to the start of the segment
++		Store<byte_index_t>(next_group_byte_index_start, metadata_ptr);
++		next_group_byte_index_start = UsedSpace();
++
++		const uint8_t leading_zero_block_count = state.chimp_state.leading_zero_buffer.BlockCount();
++		// Every 8 values are packed in one block
++		D_ASSERT(leading_zero_block_count <= ChimpPrimitives::CHIMP_SEQUENCE_SIZE / 8);
++		metadata_ptr -= sizeof(uint8_t);
++		metadata_byte_size += sizeof(uint8_t);
++		// Store how many leading zero blocks there are
++		Store<uint8_t>(leading_zero_block_count, metadata_ptr);
++
++		const uint64_t bytes_used_by_leading_zero_blocks = 3 * leading_zero_block_count;
++		metadata_ptr -= bytes_used_by_leading_zero_blocks;
++		metadata_byte_size += bytes_used_by_leading_zero_blocks;
++		// Store the leading zeros (8 per 3 bytes) for this group
++		memcpy((void *)metadata_ptr, (void *)leading_zero_blocks, bytes_used_by_leading_zero_blocks);
++
++		//! This is max 1024, because it's the amount of flags there are, not the amount of bytes that takes up
++		const uint16_t flag_bytes = state.chimp_state.flag_buffer.BytesUsed();
++#ifdef DEBUG
++		const idx_t padding = (current_segment->count % ChimpPrimitives::CHIMP_SEQUENCE_SIZE) == 0
++		                          ? ChimpPrimitives::CHIMP_SEQUENCE_SIZE
++		                          : 0;
++		const idx_t size_of_group = padding + current_segment->count % ChimpPrimitives::CHIMP_SEQUENCE_SIZE;
++		D_ASSERT((AlignValue<idx_t, 4>(size_of_group - 1) / 4) == flag_bytes);
++#endif
++
++		metadata_ptr -= flag_bytes;
++		metadata_byte_size += flag_bytes;
++		// Store the flags (4 per byte) for this group
++		memcpy((void *)metadata_ptr, (void *)flags, flag_bytes);
++
++		// Store the packed data blocks (2 bytes each)
++		// We dont need to store an extra count for this,
++		// as the count can be derived from unpacking the flags and counting the '1' flags
++
++		// FIXME: this does stop us from skipping groups with point queries,
++		// because the metadata has a variable size, and we have to extract all flags + iterate them to know this size
++		const uint16_t packed_data_blocks_count = state.chimp_state.packed_data_buffer.index;
++		metadata_ptr -= packed_data_blocks_count * 2;
++		metadata_byte_size += packed_data_blocks_count * 2;
++		if ((uint64_t)metadata_ptr & 1) {
++			// Align on a two-byte boundary
++			metadata_ptr--;
++			metadata_byte_size++;
++		}
++		memcpy((void *)metadata_ptr, (void *)packed_data_blocks, packed_data_blocks_count * sizeof(uint16_t));
++
++		state.chimp_state.Reset();
++		group_idx = 0;
++	}
++
++	// FIXME: only do this if the wasted space meets a certain threshold (>= 20%)
++	void FlushSegment() {
++		if (group_idx) {
++			// Only call this when the group actually has data that needs to be flushed
++			FlushGroup();
++		}
++		state.chimp_state.output.Flush();
++		auto &checkpoint_state = checkpointer.GetCheckpointState();
++		auto dataptr = handle.Ptr();
++
++		// Compact the segment by moving the metadata next to the data.
++		idx_t bytes_used_by_data = ChimpPrimitives::HEADER_SIZE + UsedSpace();
++		idx_t metadata_offset = AlignValue(bytes_used_by_data);
++		// Verify that the metadata_ptr does not cross this threshold
++		D_ASSERT(dataptr + metadata_offset < metadata_ptr);
++		idx_t metadata_size = dataptr + Storage::BLOCK_SIZE - metadata_ptr;
++		idx_t total_segment_size = metadata_offset + metadata_size;
++#ifdef DEBUG
++		uint32_t verify_bytes;
++		std::memcpy((void *)&verify_bytes, metadata_ptr, 4);
++#endif
++		memmove(dataptr + metadata_offset, metadata_ptr, metadata_size);
++#ifdef DEBUG
++		D_ASSERT(verify_bytes == *(uint32_t *)(dataptr + metadata_offset));
++#endif
++		//  Store the offset of the metadata of the first group (which is at the highest address).
++		Store<uint32_t>(metadata_offset + metadata_size, dataptr);
++		handle.Destroy();
++		checkpoint_state.FlushSegment(move(current_segment), total_segment_size);
++	}
++
++	void Finalize() {
++		FlushSegment();
++		current_segment.reset();
++	}
++};
++
++// Compression Functions
++
++template <class T>
++unique_ptr<CompressionState> ChimpInitCompression(ColumnDataCheckpointer &checkpointer,
++                                                  unique_ptr<AnalyzeState> state) {
++	return make_unique<ChimpCompressionState<T>>(checkpointer, (ChimpAnalyzeState<T> *)state.get());
++}
++
++template <class T>
++void ChimpCompress(CompressionState &state_p, Vector &scan_vector, idx_t count) {
++	auto &state = (ChimpCompressionState<T> &)state_p;
++	UnifiedVectorFormat vdata;
++	scan_vector.ToUnifiedFormat(count, vdata);
++	state.Append(vdata, count);
++}
++
++template <class T>
++void ChimpFinalizeCompress(CompressionState &state_p) {
++	auto &state = (ChimpCompressionState<T> &)state_p;
++	state.Finalize();
++}
++
++} // namespace duckdb
+diff --git a/src/include/duckdb/storage/compression/chimp/chimp_fetch.hpp b/src/include/duckdb/storage/compression/chimp/chimp_fetch.hpp
+new file mode 100644
+index 000000000000..d54ecf7e345c
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/chimp_fetch.hpp
+@@ -0,0 +1,40 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/common/chimp/chimp_fetch.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include "duckdb/storage/compression/chimp/chimp.hpp"
++#include "duckdb/storage/compression/chimp/chimp_scan.hpp"
++
++#include "duckdb/common/limits.hpp"
++#include "duckdb/common/types/null_value.hpp"
++#include "duckdb/function/compression/compression.hpp"
++#include "duckdb/function/compression_function.hpp"
++#include "duckdb/main/config.hpp"
++#include "duckdb/storage/buffer_manager.hpp"
++#include "duckdb/storage/statistics/numeric_statistics.hpp"
++#include "duckdb/storage/table/column_data_checkpointer.hpp"
++#include "duckdb/storage/table/column_segment.hpp"
++#include "duckdb/common/operator/subtract.hpp"
++
++namespace duckdb {
++
++template <class T>
++void ChimpFetchRow(ColumnSegment &segment, ColumnFetchState &state, row_t row_id, Vector &result, idx_t result_idx) {
++	using INTERNAL_TYPE = typename ChimpType<T>::type;
++
++	ChimpScanState<T> scan_state(segment);
++	scan_state.Skip(segment, row_id);
++	auto result_data = FlatVector::GetData<INTERNAL_TYPE>(result);
++	result_data[result_idx] = duckdb_chimp::Chimp128Decompression<INTERNAL_TYPE>::Load(
++	    scan_state.group_state.GetFlag(), scan_state.group_state.leading_zeros,
++	    scan_state.group_state.leading_zero_index, scan_state.group_state.unpacked_data_blocks,
++	    scan_state.group_state.unpacked_index, scan_state.chimp_state);
++}
++
++} // namespace duckdb
+diff --git a/src/include/duckdb/storage/compression/chimp/chimp_scan.hpp b/src/include/duckdb/storage/compression/chimp/chimp_scan.hpp
+new file mode 100644
+index 000000000000..a2d72bedabe3
+--- /dev/null
++++ b/src/include/duckdb/storage/compression/chimp/chimp_scan.hpp
+@@ -0,0 +1,300 @@
++//===----------------------------------------------------------------------===//
++//                         DuckDB
++//
++// duckdb/common/storage/compression/chimp/chimp_scan.hpp
++//
++//
++//===----------------------------------------------------------------------===//
++
++#pragma once
++
++#include "duckdb/storage/compression/chimp/chimp.hpp"
++#include "duckdb/storage/compression/chimp/algorithm/chimp_utils.hpp"
++
++#include "duckdb/common/limits.hpp"
++#include "duckdb/common/types/null_value.hpp"
++#include "duckdb/function/compression/compression.hpp"
++#include "duckdb/function/compression_function.hpp"
++#include "duckdb/main/config.hpp"
++#include "duckdb/storage/buffer_manager.hpp"
++#include "duckdb/storage/statistics/numeric_statistics.hpp"
++#include "duckdb/storage/table/column_data_checkpointer.hpp"
++#include "duckdb/storage/table/column_segment.hpp"
++#include "duckdb/common/operator/subtract.hpp"
++
++#include "duckdb/storage/compression/chimp/algorithm/flag_buffer.hpp"
++#include "duckdb/storage/compression/chimp/algorithm/leading_zero_buffer.hpp"
++
++namespace duckdb {
++
++struct ChimpGroupState {
++public:
++	bool Started() const {
++		return !!index;
++	}
++	uint8_t GetFlag() {
++		D_ASSERT(index <= max_flags_to_read);
++		D_ASSERT(index <= ChimpPrimitives::CHIMP_SEQUENCE_SIZE);
++		return flags[index++];
++	}
++	// Assuming the group is completely full
++	idx_t RemainingInGroup() const {
++		return ChimpPrimitives::CHIMP_SEQUENCE_SIZE - index;
++	}
++
++	void LoadFlags(uint8_t *packed_data, idx_t group_size) {
++		duckdb_chimp::FlagBuffer<false> flag_buffer;
++		flag_buffer.SetBuffer(packed_data);
++		flags[0] = 0; // First value doesn't require a flag
++		for (idx_t i = 0; i < group_size; i++) {
++			flags[1 + i] = flag_buffer.Extract();
++		}
++		max_flags_to_read = group_size;
++		index = 0;
++	}
++	void LoadLeadingZeros(uint8_t *packed_data, idx_t leading_zero_block_size) {
++#ifdef DEBUG
++		idx_t flag_one_count = 0;
++		for (idx_t i = 0; i < max_flags_to_read; i++) {
++			flag_one_count += flags[1 + i] == duckdb_chimp::LEADING_ZERO_LOAD;
++		}
++		// There are 8 leading zero values packed in one block, the block could not be entire filled
++		flag_one_count = AlignValue<idx_t, 8>(flag_one_count);
++		D_ASSERT(flag_one_count == leading_zero_block_size);
++#endif
++		duckdb_chimp::LeadingZeroBuffer<false> leading_zero_buffer;
++		leading_zero_buffer.SetBuffer(packed_data);
++		for (idx_t i = 0; i < leading_zero_block_size; i++) {
++			leading_zeros[i] =
++			    duckdb_chimp::ChimpDecompressionConstants::LEADING_REPRESENTATION[leading_zero_buffer.Extract()];
++		}
++		max_leading_zeros_to_read = leading_zero_block_size;
++		leading_zero_index = 0;
++	}
++
++	idx_t CalculatePackedDataCount() const {
++		idx_t count = 0;
++		for (idx_t i = 0; i < max_flags_to_read; i++) {
++			count += flags[1 + i] == duckdb_chimp::TRAILING_EXCEEDS_THRESHOLD;
++		}
++		return count;
++	}
++
++	template <class CHIMP_TYPE>
++	void LoadPackedData(uint16_t *packed_data, idx_t packed_data_block_count) {
++		for (idx_t i = 0; i < packed_data_block_count; i++) {
++			duckdb_chimp::PackedDataUtils<CHIMP_TYPE>::Unpack(packed_data[i], unpacked_data_blocks[i]);
++		}
++		unpacked_index = 0;
++		max_packed_data_to_read = packed_data_block_count;
++	}
++
++public:
++	idx_t index;
++	uint8_t flags[ChimpPrimitives::CHIMP_SEQUENCE_SIZE + 1];
++	uint8_t leading_zeros[ChimpPrimitives::CHIMP_SEQUENCE_SIZE + 1];
++	uint32_t leading_zero_index;
++	uint32_t unpacked_index;
++	duckdb_chimp::UnpackedData unpacked_data_blocks[ChimpPrimitives::CHIMP_SEQUENCE_SIZE];
++	idx_t max_leading_zeros_to_read;
++
++private:
++	idx_t max_flags_to_read;
++	idx_t max_packed_data_to_read;
++};
++
++template <class T>
++struct ChimpScanState : public SegmentScanState {
++public:
++	using CHIMP_TYPE = typename ChimpType<T>::type;
++
++	explicit ChimpScanState(ColumnSegment &segment) : segment(segment) {
++		auto &buffer_manager = BufferManager::GetBufferManager(segment.db);
++
++		handle = buffer_manager.Pin(segment.block);
++		auto dataptr = handle.Ptr();
++		// ScanStates never exceed the boundaries of a Segment,
++		// but are not guaranteed to start at the beginning of the Block
++		auto start_of_data_segment = dataptr + segment.GetBlockOffset() + ChimpPrimitives::HEADER_SIZE;
++		chimp_state.input.SetStream(start_of_data_segment);
++		auto metadata_offset = Load<uint32_t>(dataptr + segment.GetBlockOffset());
++		metadata_ptr = dataptr + segment.GetBlockOffset() + metadata_offset;
++		LoadGroup();
++	}
++
++	duckdb_chimp::Chimp128DecompressionState<CHIMP_TYPE> chimp_state;
++	BufferHandle handle;
++	data_ptr_t metadata_ptr;
++	idx_t total_value_count = 0;
++	ChimpGroupState group_state;
++
++	ColumnSegment &segment;
++
++	idx_t LeftInGroup() const {
++		return ChimpPrimitives::CHIMP_SEQUENCE_SIZE - (total_value_count % ChimpPrimitives::CHIMP_SEQUENCE_SIZE);
++	}
++
++	bool GroupFinished() const {
++		return (total_value_count % ChimpPrimitives::CHIMP_SEQUENCE_SIZE) == 0;
++	}
++
++	// Scan a group from the start
++	template <class CHIMP_TYPE>
++	void ScanGroup(CHIMP_TYPE *values, idx_t group_size) {
++		D_ASSERT(group_size <= ChimpPrimitives::CHIMP_SEQUENCE_SIZE);
++		D_ASSERT(group_size <= LeftInGroup());
++
++		values[0] = duckdb_chimp::Chimp128Decompression<CHIMP_TYPE>::LoadFirst(chimp_state);
++		for (idx_t i = 1; i < group_size; i++) {
++			values[i] = duckdb_chimp::Chimp128Decompression<CHIMP_TYPE>::DecompressValue(
++			    group_state.flags[i], group_state.leading_zeros, group_state.leading_zero_index,
++			    group_state.unpacked_data_blocks, group_state.unpacked_index, chimp_state);
++			D_ASSERT(group_state.leading_zero_index <= group_state.max_leading_zeros_to_read);
++		}
++		group_state.index += group_size;
++		total_value_count += group_size;
++		if (GroupFinished() && total_value_count < segment.count) {
++			LoadGroup();
++		}
++	}
++
++	// Scan up to a group boundary
++	template <class CHIMP_TYPE>
++	void ScanPartialGroup(CHIMP_TYPE *values, idx_t group_size) {
++		D_ASSERT(group_size <= ChimpPrimitives::CHIMP_SEQUENCE_SIZE);
++		D_ASSERT(group_size <= LeftInGroup());
++
++		for (idx_t i = 0; i < group_size; i++) {
++			values[i] = duckdb_chimp::Chimp128Decompression<CHIMP_TYPE>::Load(
++			    group_state.flags[group_state.index + i], group_state.leading_zeros, group_state.leading_zero_index,
++			    group_state.unpacked_data_blocks, group_state.unpacked_index, chimp_state);
++		}
++		group_state.index += group_size;
++		total_value_count += group_size;
++		if (GroupFinished() && total_value_count < segment.count) {
++			LoadGroup();
++		}
++	}
++
++	void LoadGroup() {
++		chimp_state.Reset();
++
++		//! FIXME: If we change the order of this to flag -> leading_zero_blocks -> packed_data
++		//! We can leave out the leading zero block count as well, because it can be derived from
++		//! Extracting all the flags and counting the 3's
++
++		// Load the offset indicating where a groups data starts
++		metadata_ptr -= sizeof(uint32_t);
++		auto data_byte_offset = Load<uint32_t>(metadata_ptr);
++		D_ASSERT(data_byte_offset < Storage::BLOCK_SIZE);
++		//  Only used for point queries
++		(void)data_byte_offset;
++
++		// Load how many blocks of leading zero bits we have
++		metadata_ptr -= sizeof(uint8_t);
++		auto leading_zero_block_count = Load<uint8_t>(metadata_ptr);
++		D_ASSERT(leading_zero_block_count <= ChimpPrimitives::CHIMP_SEQUENCE_SIZE / 8);
++
++		// Load the leading zero block count
++		metadata_ptr -= 3 * leading_zero_block_count;
++		const auto leading_zero_block_ptr = metadata_ptr;
++
++		// Figure out how many flags there are
++		D_ASSERT(segment.count >= total_value_count);
++		uint16_t flag_count =
++		    duckdb::MinValue<idx_t>(segment.count - total_value_count, ChimpPrimitives::CHIMP_SEQUENCE_SIZE);
++		// Reduce by one, because the first value of a group does not have a flag
++		flag_count--;
++		uint16_t flag_byte_count = (AlignValue<uint16_t, 4>(flag_count) / 4);
++
++		// Load the flags
++		metadata_ptr -= flag_byte_count;
++		auto flags = metadata_ptr;
++		group_state.LoadFlags(flags, flag_count);
++
++		// Load the leading zero blocks
++		group_state.LoadLeadingZeros(leading_zero_block_ptr, (uint32_t)leading_zero_block_count * 8);
++
++		// Load packed data blocks
++		auto packed_data_block_count = group_state.CalculatePackedDataCount();
++		metadata_ptr -= packed_data_block_count * 2;
++		if ((uint64_t)metadata_ptr & 1) {
++			// Align on a two-byte boundary
++			metadata_ptr--;
++		}
++		group_state.LoadPackedData<CHIMP_TYPE>((uint16_t *)metadata_ptr, packed_data_block_count);
++	}
++
++public:
++	//! Skip the next 'skip_count' values, we don't store the values
++	// TODO: use the metadata to determine if we can skip a group
++	void Skip(ColumnSegment &segment, idx_t skip_count) {
++		using INTERNAL_TYPE = typename ChimpType<T>::type;
++		INTERNAL_TYPE buffer[ChimpPrimitives::CHIMP_SEQUENCE_SIZE];
++
++		while (skip_count) {
++			auto skip_size = std::min(skip_count, LeftInGroup());
++			if (!group_state.Started()) {
++				ScanGroup(buffer, skip_size);
++			} else {
++				ScanPartialGroup(buffer, skip_size);
++			}
++			skip_count -= skip_size;
++		}
++	}
++};
++
++template <class T>
++unique_ptr<SegmentScanState> ChimpInitScan(ColumnSegment &segment) {
++	auto result = make_unique_base<SegmentScanState, ChimpScanState<T>>(segment);
++	return result;
++}
++
++//===--------------------------------------------------------------------===//
++// Scan base data
++//===--------------------------------------------------------------------===//
++template <class T>
++void ChimpScanPartial(ColumnSegment &segment, ColumnScanState &state, idx_t scan_count, Vector &result,
++                      idx_t result_offset) {
++	using INTERNAL_TYPE = typename ChimpType<T>::type;
++	auto &scan_state = (ChimpScanState<T> &)*state.scan_state;
++
++	T *result_data = FlatVector::GetData<T>(result);
++	result.SetVectorType(VectorType::FLAT_VECTOR);
++
++	auto current_result_ptr = (INTERNAL_TYPE *)(result_data + result_offset);
++
++	auto scanned = std::min(scan_count, scan_state.LeftInGroup());
++
++	if (!scan_state.group_state.Started()) {
++		scan_state.template ScanGroup<INTERNAL_TYPE>(current_result_ptr, scanned);
++	} else {
++		scan_state.template ScanPartialGroup<INTERNAL_TYPE>(current_result_ptr, scanned);
++	}
++	scan_count -= scanned;
++	if (!scan_count) {
++		//! Already scanned everything
++		return;
++	}
++	// We know for sure that the last group has ended
++	D_ASSERT(!scan_state.group_state.Started());
++	while (scan_count) {
++		auto to_scan = duckdb::MinValue<idx_t>(scan_count, ChimpPrimitives::CHIMP_SEQUENCE_SIZE);
++		scan_state.template ScanGroup<INTERNAL_TYPE>(current_result_ptr + scanned, to_scan);
++		scan_count -= to_scan;
++		scanned += to_scan;
++	}
++}
++
++template <class T>
++void ChimpSkip(ColumnSegment &segment, ColumnScanState &state, idx_t skip_count) {
++	auto &scan_state = (ChimpScanState<T> &)*state.scan_state;
++	scan_state.Skip(segment, skip_count);
++}
++
++template <class T>
++void ChimpScan(ColumnSegment &segment, ColumnScanState &state, idx_t scan_count, Vector &result) {
++	ChimpScanPartial<T>(segment, state, scan_count, result, 0);
++}
++
++} // namespace duckdb
+diff --git a/src/storage/compression/CMakeLists.txt b/src/storage/compression/CMakeLists.txt
+index c9f598e8c6d8..a76df77edfbd 100644
+--- a/src/storage/compression/CMakeLists.txt
++++ b/src/storage/compression/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ add_library_unity(
+   duckdb_storage_segment
+   OBJECT
++  chimp.cpp
+   numeric_constant.cpp
+   fixed_size_uncompressed.cpp
+   rle.cpp
+diff --git a/src/storage/compression/bitpacking.cpp b/src/storage/compression/bitpacking.cpp
+index 73f4d7aaccb2..c33880070355 100644
+--- a/src/storage/compression/bitpacking.cpp
++++ b/src/storage/compression/bitpacking.cpp
+@@ -195,6 +195,8 @@ struct BitpackingCompressState : public CompressionState {
+ 			auto state = (BitpackingCompressState<T> *)data_ptr;
+ 			auto total_bits_needed = (width * BITPACKING_METADATA_GROUP_SIZE);
+ 			D_ASSERT(total_bits_needed % 8 == 0);
++			// FIXME: we call AlignValue in FlushSegment, this could add up to 7 bytes
++			// That space is unaccounted for here, which on rare occassions might lead to a heap-buffer overflow
+ 			auto total_bytes_needed = total_bits_needed / 8;
+ 			total_bytes_needed += sizeof(bitpacking_width_t);
+ 			total_bytes_needed += sizeof(VALUE_TYPE);
+@@ -230,9 +232,8 @@ struct BitpackingCompressState : public CompressionState {
+ 		auto &buffer_manager = BufferManager::GetBufferManager(db);
+ 		handle = buffer_manager.Pin(current_segment->block);
+ 
+-		data_ptr = handle.Ptr() + current_segment->GetBlockOffset() + BitpackingPrimitives::BITPACKING_HEADER_SIZE;
+-		metadata_ptr =
+-		    handle.Ptr() + current_segment->GetBlockOffset() + Storage::BLOCK_SIZE - sizeof(bitpacking_width_t);
++		data_ptr = handle.Ptr() + BitpackingPrimitives::BITPACKING_HEADER_SIZE;
++		metadata_ptr = handle.Ptr() + Storage::BLOCK_SIZE - sizeof(bitpacking_width_t);
+ 	}
+ 
+ 	void Append(UnifiedVectorFormat &vdata, idx_t count) {
+@@ -263,7 +264,8 @@ struct BitpackingCompressState : public CompressionState {
+ 		auto dataptr = handle.Ptr();
+ 
+ 		// Compact the segment by moving the metadata next to the data.
+-		idx_t metadata_offset = AlignValue(data_ptr - dataptr);
++		idx_t metadata_offset = data_ptr - dataptr;
++		D_ASSERT(ValueIsAligned(metadata_offset));
+ 		idx_t metadata_size = dataptr + Storage::BLOCK_SIZE - metadata_ptr - 1;
+ 		idx_t total_segment_size = metadata_offset + metadata_size;
+ 		memmove(dataptr + metadata_offset, metadata_ptr + 1, metadata_size);
+diff --git a/src/storage/compression/chimp.cpp b/src/storage/compression/chimp.cpp
+new file mode 100644
+index 000000000000..3bc319fa421e
+--- /dev/null
++++ b/src/storage/compression/chimp.cpp
+@@ -0,0 +1,64 @@
++#include "duckdb/storage/compression/chimp/chimp.hpp"
++#include "duckdb/storage/compression/chimp/chimp_compress.hpp"
++#include "duckdb/storage/compression/chimp/chimp_scan.hpp"
++#include "duckdb/storage/compression/chimp/chimp_fetch.hpp"
++#include "duckdb/storage/compression/chimp/chimp_analyze.hpp"
++
++#include "duckdb/common/limits.hpp"
++#include "duckdb/common/types/null_value.hpp"
++#include "duckdb/function/compression/compression.hpp"
++#include "duckdb/function/compression_function.hpp"
++#include "duckdb/main/config.hpp"
++#include "duckdb/storage/buffer_manager.hpp"
++#include "duckdb/storage/statistics/numeric_statistics.hpp"
++#include "duckdb/storage/table/column_data_checkpointer.hpp"
++#include "duckdb/storage/table/column_segment.hpp"
++#include "duckdb/common/operator/subtract.hpp"
++
++#include <functional>
++
++namespace duckdb {
++
++template <class T>
++CompressionFunction GetChimpFunction(PhysicalType data_type) {
++	throw NotImplementedException("GetChimpFunction not implemented for the given datatype");
++}
++
++template <>
++CompressionFunction GetChimpFunction<float>(PhysicalType data_type) {
++	return CompressionFunction(CompressionType::COMPRESSION_CHIMP, data_type, ChimpInitAnalyze<float>,
++	                           ChimpAnalyze<float>, ChimpFinalAnalyze<float>, ChimpInitCompression<float>,
++	                           ChimpCompress<float>, ChimpFinalizeCompress<float>, ChimpInitScan<float>,
++	                           ChimpScan<float>, ChimpScanPartial<float>, ChimpFetchRow<float>, ChimpSkip<float>);
++}
++
++template <>
++CompressionFunction GetChimpFunction<double>(PhysicalType data_type) {
++	return CompressionFunction(CompressionType::COMPRESSION_CHIMP, data_type, ChimpInitAnalyze<double>,
++	                           ChimpAnalyze<double>, ChimpFinalAnalyze<double>, ChimpInitCompression<double>,
++	                           ChimpCompress<double>, ChimpFinalizeCompress<double>, ChimpInitScan<double>,
++	                           ChimpScan<double>, ChimpScanPartial<double>, ChimpFetchRow<double>, ChimpSkip<double>);
++}
++
++CompressionFunction ChimpCompressionFun::GetFunction(PhysicalType type) {
++	switch (type) {
++	case PhysicalType::FLOAT:
++		return GetChimpFunction<float>(type);
++	case PhysicalType::DOUBLE:
++		return GetChimpFunction<double>(type);
++	default:
++		throw InternalException("Unsupported type for Chimp");
++	}
++}
++
++bool ChimpCompressionFun::TypeIsSupported(PhysicalType type) {
++	switch (type) {
++	case PhysicalType::FLOAT:
++	case PhysicalType::DOUBLE:
++		return true;
++	default:
++		return false;
++	}
++}
++
++} // namespace duckdb
+diff --git a/test/sql/storage/compression/chimp/chimp_compression_ratio.test_coverage b/test/sql/storage/compression/chimp/chimp_compression_ratio.test_coverage
+new file mode 100644
+index 000000000000..340a5a1ef1cf
+--- /dev/null
++++ b/test/sql/storage/compression/chimp/chimp_compression_ratio.test_coverage
+@@ -0,0 +1,73 @@
++# name: test/sql/storage/compression/chimp/chimp_compression_ratio.test_coverage
++# description: Assert chimp compression ratio is within reasonable margins
++# group: [chimp]
++
++# ---------------- SETTINGS ----------------
++
++require parquet
++
++require httpfs
++
++# Use a persistent DB for this test
++load __TEST_DIR__/test_chimp.db
++
++# ---------------- SET UP ----------------
++
++# Load and store the dataset with 'chimp' and 'uncompressed',
++# Done for both 'double' and 'float'
++# stored in 'test_chimp_float|double' and 'test_uncompressed_float|double' respectively
++
++foreach compression uncompressed chimp
++
++statement ok
++PRAGMA force_compression='${compression}';
++
++foreach type double float
++
++statement ok
++CREATE TABLE test_${compression}_${type}(
++	temperature ${type}
++);
++
++statement ok
++INSERT INTO test_${compression}_${type} SELECT temp FROM 'https://github.com/duckdb/duckdb-data/releases/download/v1.0/city_temperature.parquet' t(temp), range(12);
++
++#type
++endloop
++
++statement ok
++checkpoint
++
++#compression
++endloop
++
++# ---------------- TESTS ----------------
++
++# Assert that no segments are compressed with anything other than Chimp
++query I
++SELECT compression FROM pragma_storage_info('test_chimp_float') WHERE segment_type != 'VALIDITY' AND compression != 'Chimp';
++----
++
++query I
++SELECT compression FROM pragma_storage_info('test_chimp_double') WHERE segment_type != 'VALIDITY' AND compression != 'Chimp';
++----
++
++# Assert that the compression ratio for this dataset with doubles is higher than 2.5
++query I
++select (uncompressed::DOUBLE / chimped::DOUBLE) > 2.5 FROM (
++    select
++        (select count(distinct block_id) from pragma_storage_info('test_chimp_double') where segment_type not in('VARCHAR', 'VALIDITY')) as chimped,
++        (select count(distinct block_id) from pragma_storage_info('test_uncompressed_double') where segment_type not in('VARCHAR', 'VALIDITY')) as uncompressed
++)
++----
++True
++
++# Assert that the compression ratio for this dataset with floats is higher than 1.3
++query I
++select (uncompressed::DOUBLE / chimped::DOUBLE) > 1.3 FROM (
++    select
++        (select count(distinct block_id) from pragma_storage_info('test_chimp_float') where segment_type not in('VARCHAR', 'VALIDITY')) as chimped,
++        (select count(distinct block_id) from pragma_storage_info('test_uncompressed_float') where segment_type not in('VARCHAR', 'VALIDITY')) as uncompressed
++)
++----
++True
+diff --git a/test/sql/storage/compression/chimp/chimp_min_max.test b/test/sql/storage/compression/chimp/chimp_min_max.test
+new file mode 100644
+index 000000000000..423b675f70c3
+--- /dev/null
++++ b/test/sql/storage/compression/chimp/chimp_min_max.test
+@@ -0,0 +1,31 @@
++# name: test/sql/storage/compression/chimp/chimp_min_max.test
++# group: [chimp]
++
++# load the DB from disk
++load __TEST_DIR__/chimp_min_max.db
++
++statement ok
++PRAGMA enable_verification
++
++statement ok
++pragma force_compression='chimp';
++
++foreach type DOUBLE FLOAT
++
++statement ok
++CREATE TABLE all_types AS SELECT ${type} FROM test_all_types();
++
++loop i 0 15
++
++statement ok
++checkpoint
++
++statement ok
++INSERT INTO all_types SELECT ${type} FROM all_types;
++
++endloop
++
++statement ok
++DROP TABLE all_types;
++
++endloop
+diff --git a/test/sql/storage/compression/chimp/chimp_nulls.test b/test/sql/storage/compression/chimp/chimp_nulls.test
+new file mode 100644
+index 000000000000..886510f752e5
+--- /dev/null
++++ b/test/sql/storage/compression/chimp/chimp_nulls.test
+@@ -0,0 +1,118 @@
++# name: test/sql/storage/compression/chimp/chimp_nulls.test
++# group: [chimp]
++
++foreach compression uncompressed chimp
++
++# Create tables
++
++statement ok
++create table tbl1_${compression}(
++	a INTEGER DEFAULT 5,
++	b VARCHAR DEFAULT 'test',
++	c BOOL DEFAULT false,
++	d DOUBLE,
++	e TEXT default 'null',
++	f FLOAT
++);
++
++statement ok
++create table tbl2_${compression}(
++	a INTEGER DEFAULT 5,
++	b VARCHAR DEFAULT 'test',
++	c BOOL DEFAULT false,
++	d DOUBLE,
++	e TEXT default 'null',
++	f FLOAT
++);
++
++statement ok
++create table tbl3_${compression}(
++	a INTEGER DEFAULT 5,
++	b VARCHAR DEFAULT 'test',
++	c BOOL DEFAULT false,
++	d DOUBLE,
++	e TEXT default 'null',
++	f FLOAT
++);
++
++# Populate tables
++
++# Mixed NULLs
++statement ok
++insert into tbl1_${compression}(d,f) VALUES
++(NULL, 1.2314234),
++(324213.23123, NULL),
++(NULL, NULL),
++(21312.2341234, 12.1232345234),
++(NULL, NULL);
++
++# Only NULLS
++statement ok
++insert into tbl2_${compression}(d,f) VALUES
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL);
++
++# Starting with NULLS
++statement ok
++insert into tbl3_${compression}(d,f) VALUES
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(NULL, NULL),
++(7034.34968234, 93472948.980347532),
++(1.213123, 1.232142134);
++
++# Set the compression algorithm
++
++statement ok
++pragma force_compression='${compression}'
++
++# Force a checkpoint
++
++statement ok
++checkpoint
++
++endloop
++
++# Assert that the scanned results are the same
++
++#tbl1
++
++query II nosort r1
++select d, f from tbl1_uncompressed;
++----
++
++query II nosort r1
++select d, f from tbl1_chimp;
++----
++
++#tbl2
++
++query II nosort r2
++select d, f from tbl2_uncompressed;
++----
++
++query II nosort r2
++select d, f from tbl2_chimp;
++----
++
++# tbl3
++
++query II nosort r3
++select d, f from tbl3_uncompressed;
++----
++
++query II nosort r3
++select d, f from tbl3_chimp;
++----
+diff --git a/test/sql/storage/compression/chimp/chimp_read.test b/test/sql/storage/compression/chimp/chimp_read.test
+new file mode 100644
+index 000000000000..7b3c242d42d8
+--- /dev/null
++++ b/test/sql/storage/compression/chimp/chimp_read.test
+@@ -0,0 +1,48 @@
++# name: test/sql/storage/compression/chimp/chimp_read.test
++# group: [chimp]
++
++require parquet
++
++require httpfs
++
++load __TEST_DIR__/test_chimp.db
++
++statement ok
++DROP TABLE IF EXISTS temperatures;
++
++statement ok
++PRAGMA force_compression='chimp';
++
++statement ok
++CREATE TABLE temperatures (
++	temperature DOUBLE
++);
++
++statement ok
++INSERT INTO temperatures SELECT temp from 'https://github.com/duckdb/duckdb-data/releases/download/v1.0/city_temperature.parquet' t(temp), range(1);
++
++statement ok
++CHECKPOINT;
++
++statement ok
++create table reference_temperatures (
++	temperature DOUBLE
++);
++
++statement ok
++PRAGMA force_compression='uncompressed';
++
++statement ok
++INSERT INTO reference_temperatures SELECT temp from 'https://github.com/duckdb/duckdb-data/releases/download/v1.0/city_temperature.parquet' t(temp), range(1);
++
++statement ok
++checkpoint;
++
++query I nosort r1
++select temperature from reference_temperatures;
++----
++
++query I nosort r1
++select temperature from temperatures
++----
++
+diff --git a/test/sql/storage/compression/chimp/chimp_read_float.test b/test/sql/storage/compression/chimp/chimp_read_float.test
+new file mode 100644
+index 000000000000..f95c276b000b
+--- /dev/null
++++ b/test/sql/storage/compression/chimp/chimp_read_float.test
+@@ -0,0 +1,48 @@
++# name: test/sql/storage/compression/chimp/chimp_read_float.test
++# group: [chimp]
++
++require parquet
++
++require httpfs
++
++load __TEST_DIR__/test_chimp.db
++
++statement ok
++DROP TABLE IF EXISTS temperatures;
++
++statement ok
++PRAGMA force_compression='chimp';
++
++statement ok
++CREATE TABLE temperatures (
++	temperature FLOAT
++);
++
++statement ok
++INSERT INTO temperatures SELECT temp FROM 'https://github.com/duckdb/duckdb-data/releases/download/v1.0/city_temperature.parquet' t(temp), range(1);
++
++statement ok
++CHECKPOINT;
++
++statement ok
++create table reference_temperatures (
++	temperature FLOAT
++);
++
++statement ok
++PRAGMA force_compression='uncompressed';
++
++statement ok
++INSERT INTO reference_temperatures SELECT temp FROM 'https://github.com/duckdb/duckdb-data/releases/download/v1.0/city_temperature.parquet' t(temp), range(1);
++
++statement ok
++checkpoint;
++
++query I nosort r1
++select temperature from reference_temperatures;
++----
++
++query I nosort r1
++select temperature from temperatures
++----
++
+diff --git a/test/sql/storage/compression/chimp/chimp_simple.test b/test/sql/storage/compression/chimp/chimp_simple.test
+new file mode 100644
+index 000000000000..f61ce5e12364
+--- /dev/null
++++ b/test/sql/storage/compression/chimp/chimp_simple.test
+@@ -0,0 +1,43 @@
++# name: test/sql/storage/compression/chimp/chimp_simple.test
++# description: Test storage bitpacking, but simple
++# group: [chimp]
++
++# load the DB from disk
++load __TEST_DIR__/test_chimp.db
++
++statement ok
++PRAGMA force_compression='uncompressed'
++
++# Create a table with random doubles compressed as Uncompressed
++statement ok
++create table random_double as select random()::DOUBLE * 100 as data from range(1024);
++
++statement ok
++checkpoint
++
++query I
++SELECT compression FROM pragma_storage_info('random_double') WHERE segment_type == 'double' AND compression != 'Uncompressed';
++----
++
++# Now create a duplicate of this table, compressed with Chimp instead
++statement ok
++PRAGMA force_compression='chimp'
++
++statement ok
++create table random_chimp_double as select * from random_double;
++
++statement ok
++checkpoint
++
++query I
++SELECT compression FROM pragma_storage_info('random_chimp_double') WHERE segment_type == 'double' AND compression != 'Chimp';
++----
++
++# Assert that the data was not corrupted by compressing to Chimp
++query I sort r1
++select * from random_double;
++----
++
++query I sort r1
++select * from random_chimp_double;
++----
+diff --git a/test/sql/storage/compression/chimp/chimp_stress_test.test_slow b/test/sql/storage/compression/chimp/chimp_stress_test.test_slow
+new file mode 100644
+index 000000000000..02e6cdb9d5e0
+--- /dev/null
++++ b/test/sql/storage/compression/chimp/chimp_stress_test.test_slow
+@@ -0,0 +1,90 @@
++# name: test/sql/storage/compression/chimp/chimp_stress_test.test_slow
++# group: [chimp]
++
++# load the DB from disk
++load __TEST_DIR__/chimp_min_max.db
++
++foreach type DOUBLE FLOAT
++
++# Create the initial data to start with (without this Constant compression will be used at first)
++statement ok
++create table temp_table as select random()::${type} * 100 from range(5);
++
++foreach compression Chimp Uncompressed
++
++# Ensure the correct compression is used
++statement ok
++pragma force_compression='${compression}'
++
++# Setup
++statement ok
++create table ${compression}_tbl(
++	data ${type}
++);
++
++statement ok
++insert into ${compression}_tbl select * from temp_table;
++
++# compression
++endloop
++
++statement ok
++drop table temp_table;
++
++# ---------------- MAIN LOOP ----------------
++
++loop i 0 10240
++
++# Create a temporary table containing the value we want to add to both tables
++statement ok
++create table temp_table as select random()::${type} * 100 + ${i};
++
++foreach compression Chimp Uncompressed
++
++# Ensure the correct compression is used
++statement ok
++pragma force_compression='${compression}'
++
++# Insert a single value into the table
++statement ok
++insert into ${compression}_tbl select * from temp_table;
++
++# Checkpoint the table with the newly added data
++statement ok
++checkpoint
++
++# And verify that no other compression is used
++query I
++SELECT compression FROM pragma_storage_info('${compression}_tbl') WHERE segment_type == '${type}' AND compression != '${compression}';
++----
++
++# compression
++endloop
++
++statement ok
++drop table temp_table;
++
++# ---------------- VERIFY CORRECTNESS ----------------
++
++query I
++select data as chimp_data from chimp_tbl except select data from uncompressed_tbl;
++----
++
++query I
++select data as uncompressed_data from uncompressed_tbl except select data from chimp_tbl;
++----
++
++# i
++endloop
++
++# Teardown
++foreach compression chimp uncompressed
++
++statement ok
++drop table ${compression}_tbl;
++
++# compression
++endloop
++
++# type
++endloop
+diff --git a/test/sql/storage/compression/chimp/chimp_tpcds.test_slow b/test/sql/storage/compression/chimp/chimp_tpcds.test_slow
+new file mode 100644
+index 000000000000..4ebdc6aaa331
+--- /dev/null
++++ b/test/sql/storage/compression/chimp/chimp_tpcds.test_slow
+@@ -0,0 +1,743 @@
++# name: test/sql/storage/compression/chimp/chimp_tpcds.test_slow
++# group: [chimp]
++
++require tpcds
++
++# load the DB from disk
++load __TEST_DIR__/test_chimp.db
++
++#statement ok
++#pragma threads=1
++
++statement ok
++PRAGMA force_compression='chimp';
++
++statement ok
++call dsdgen(sf=1, suffix='_original');
++
++statement ok
++PRAGMA default_null_order='NULLS LAST'
++
++# Test both DOUBLE and FLOAT
++
++foreach type DOUBLE FLOAT
++
++# Create tables
++
++statement ok
++CREATE TABLE web_site(
++	web_site_sk ${type},
++	web_site_id VARCHAR,
++	web_rec_start_date DATE,
++	web_rec_end_date DATE,
++	web_name VARCHAR,
++	web_open_date_sk ${type},
++	web_close_date_sk ${type},
++	web_class VARCHAR,
++	web_manager VARCHAR,
++	web_mkt_id ${type},
++	web_mkt_class VARCHAR,
++	web_mkt_desc VARCHAR,
++	web_market_manager VARCHAR,
++	web_company_id ${type},
++	web_company_name VARCHAR,
++	web_street_number VARCHAR,
++	web_street_name VARCHAR,
++	web_street_type VARCHAR,
++	web_suite_number VARCHAR,
++	web_city VARCHAR,
++	web_county VARCHAR,
++	web_state VARCHAR,
++	web_zip VARCHAR,
++	web_country VARCHAR,
++	web_gmt_offset ${type},
++	web_tax_percentage ${type}
++);
++
++statement ok
++CREATE TABLE web_sales(
++	ws_sold_date_sk ${type},
++	ws_sold_time_sk ${type},
++	ws_ship_date_sk ${type},
++	ws_item_sk ${type},
++	ws_bill_customer_sk ${type},
++	ws_bill_cdemo_sk ${type},
++	ws_bill_hdemo_sk ${type},
++	ws_bill_addr_sk ${type},
++	ws_ship_customer_sk ${type},
++	ws_ship_cdemo_sk ${type},
++	ws_ship_hdemo_sk ${type},
++	ws_ship_addr_sk ${type},
++	ws_web_page_sk ${type},
++	ws_web_site_sk ${type},
++	ws_ship_mode_sk ${type},
++	ws_warehouse_sk ${type},
++	ws_promo_sk ${type},
++	ws_order_number ${type},
++	ws_quantity ${type},
++	ws_wholesale_cost ${type},
++	ws_list_price ${type},
++	ws_sales_price ${type},
++	ws_ext_discount_amt ${type},
++	ws_ext_sales_price ${type},
++	ws_ext_wholesale_cost ${type},
++	ws_ext_list_price ${type},
++	ws_ext_tax ${type},
++	ws_coupon_amt ${type},
++	ws_ext_ship_cost ${type},
++	ws_net_paid ${type},
++	ws_net_paid_inc_tax ${type},
++	ws_net_paid_inc_ship ${type},
++	ws_net_paid_inc_ship_tax ${type},
++	ws_net_profit ${type}
++);
++
++statement ok
++CREATE TABLE web_returns(
++	wr_returned_date_sk ${type},
++	wr_returned_time_sk ${type},
++	wr_item_sk ${type},
++	wr_refunded_customer_sk ${type},
++	wr_refunded_cdemo_sk ${type},
++	wr_refunded_hdemo_sk ${type},
++	wr_refunded_addr_sk ${type},
++	wr_returning_customer_sk ${type},
++	wr_returning_cdemo_sk ${type},
++	wr_returning_hdemo_sk ${type},
++	wr_returning_addr_sk ${type},
++	wr_web_page_sk ${type},
++	wr_reason_sk ${type},
++	wr_order_number ${type},
++	wr_return_quantity ${type},
++	wr_return_amt ${type},
++	wr_return_tax ${type},
++	wr_return_amt_inc_tax ${type},
++	wr_fee ${type},
++	wr_return_ship_cost ${type},
++	wr_refunded_cash ${type},
++	wr_reversed_charge ${type},
++	wr_account_credit ${type},
++	wr_net_loss ${type}
++);
++
++statement ok
++CREATE TABLE web_page(
++	wp_web_page_sk ${type},
++	wp_web_page_id VARCHAR,
++	wp_rec_start_date DATE,
++	wp_rec_end_date DATE,
++	wp_creation_date_sk ${type},
++	wp_access_date_sk ${type},
++	wp_autogen_flag VARCHAR,
++	wp_customer_sk ${type},
++	wp_url VARCHAR,
++	wp_type VARCHAR,
++	wp_char_count ${type},
++	wp_link_count ${type},
++	wp_image_count ${type},
++	wp_max_ad_count ${type}
++);
++
++statement ok
++CREATE TABLE warehouse(
++	w_warehouse_sk ${type},
++	w_warehouse_id VARCHAR,
++	w_warehouse_name VARCHAR,
++	w_warehouse_sq_ft ${type},
++	w_street_number VARCHAR,
++	w_street_name VARCHAR,
++	w_street_type VARCHAR,
++	w_suite_number VARCHAR,
++	w_city VARCHAR,
++	w_county VARCHAR,
++	w_state VARCHAR,
++	w_zip VARCHAR,
++	w_country VARCHAR,
++	w_gmt_offset ${type}
++);
++
++statement ok
++CREATE TABLE time_dim(
++	t_time_sk ${type},
++	t_time_id VARCHAR,
++	t_time ${type},
++	t_hour ${type},
++	t_minute ${type},
++	t_second ${type},
++	t_am_pm VARCHAR,
++	t_shift VARCHAR,
++	t_sub_shift VARCHAR,
++	t_meal_time VARCHAR
++);
++
++statement ok
++CREATE TABLE store_sales(
++	ss_sold_date_sk ${type},
++	ss_sold_time_sk ${type},
++	ss_item_sk ${type},
++	ss_customer_sk ${type},
++	ss_cdemo_sk ${type},
++	ss_hdemo_sk ${type},
++	ss_addr_sk ${type},
++	ss_store_sk ${type},
++	ss_promo_sk ${type},
++	ss_ticket_number ${type},
++	ss_quantity ${type},
++	ss_wholesale_cost ${type},
++	ss_list_price ${type},
++	ss_sales_price ${type},
++	ss_ext_discount_amt ${type},
++	ss_ext_sales_price ${type},
++	ss_ext_wholesale_cost ${type},
++	ss_ext_list_price ${type},
++	ss_ext_tax ${type},
++	ss_coupon_amt ${type},
++	ss_net_paid ${type},
++	ss_net_paid_inc_tax ${type},
++	ss_net_profit ${type}
++);
++
++statement ok
++CREATE TABLE store_returns(
++	sr_returned_date_sk ${type},
++	sr_return_time_sk ${type},
++	sr_item_sk ${type},
++	sr_customer_sk ${type},
++	sr_cdemo_sk ${type},
++	sr_hdemo_sk ${type},
++	sr_addr_sk ${type},
++	sr_store_sk ${type},
++	sr_reason_sk ${type},
++	sr_ticket_number ${type},
++	sr_return_quantity ${type},
++	sr_return_amt ${type},
++	sr_return_tax ${type},
++	sr_return_amt_inc_tax ${type},
++	sr_fee ${type},
++	sr_return_ship_cost ${type},
++	sr_refunded_cash ${type},
++	sr_reversed_charge ${type},
++	sr_store_credit ${type},
++	sr_net_loss ${type}
++);
++
++statement ok
++CREATE TABLE store(
++	s_store_sk ${type},
++	s_store_id VARCHAR,
++	s_rec_start_date DATE,
++	s_rec_end_date DATE,
++	s_closed_date_sk ${type},
++	s_store_name VARCHAR,
++	s_number_employees ${type},
++	s_floor_space ${type},
++	s_hours VARCHAR,
++	s_manager VARCHAR,
++	s_market_id ${type},
++	s_geography_class VARCHAR,
++	s_market_desc VARCHAR,
++	s_market_manager VARCHAR,
++	s_division_id ${type},
++	s_division_name VARCHAR,
++	s_company_id ${type},
++	s_company_name VARCHAR,
++	s_street_number VARCHAR,
++	s_street_name VARCHAR,
++	s_street_type VARCHAR,
++	s_suite_number VARCHAR,
++	s_city VARCHAR,
++	s_county VARCHAR,
++	s_state VARCHAR,
++	s_zip VARCHAR,
++	s_country VARCHAR,
++	s_gmt_offset ${type},
++	s_tax_precentage ${type}
++);
++
++statement ok
++CREATE TABLE ship_mode(
++	sm_ship_mode_sk ${type},
++	sm_ship_mode_id VARCHAR,
++	sm_type VARCHAR,
++	sm_code VARCHAR,
++	sm_carrier VARCHAR,
++	sm_contract VARCHAR
++);
++
++statement ok
++CREATE TABLE reason(
++	r_reason_sk ${type},
++	r_reason_id VARCHAR,
++	r_reason_desc VARCHAR
++);
++
++statement ok
++CREATE TABLE promotion(
++	p_promo_sk ${type},
++	p_promo_id VARCHAR,
++	p_start_date_sk ${type},
++	p_end_date_sk ${type},
++	p_item_sk ${type},
++	p_cost ${type},
++	p_response_target ${type},
++	p_promo_name VARCHAR,
++	p_channel_dmail VARCHAR,
++	p_channel_email VARCHAR,
++	p_channel_catalog VARCHAR,
++	p_channel_tv VARCHAR,
++	p_channel_radio VARCHAR,
++	p_channel_press VARCHAR,
++	p_channel_event VARCHAR,
++	p_channel_demo VARCHAR,
++	p_channel_details VARCHAR,
++	p_purpose VARCHAR,
++	p_discount_active VARCHAR
++);
++
++statement ok
++CREATE TABLE item(
++	i_item_sk ${type},
++	i_item_id VARCHAR,
++	i_rec_start_date DATE,
++	i_rec_end_date DATE,
++	i_item_desc VARCHAR,
++	i_current_price ${type},
++	i_wholesale_cost ${type},
++	i_brand_id ${type},
++	i_brand VARCHAR,
++	i_class_id ${type},
++	i_class VARCHAR,
++	i_category_id ${type},
++	i_category VARCHAR,
++	i_manufact_id ${type},
++	i_manufact VARCHAR,
++	i_size VARCHAR,
++	i_formulation VARCHAR,
++	i_color VARCHAR,
++	i_units VARCHAR,
++	i_container VARCHAR,
++	i_manager_id ${type},
++	i_product_name VARCHAR
++);
++
++statement ok
++CREATE TABLE inventory(
++	inv_date_sk ${type},
++	inv_item_sk ${type},
++	inv_warehouse_sk ${type},
++	inv_quantity_on_hand ${type}
++);
++
++statement ok
++CREATE TABLE income_band(
++	ib_income_band_sk ${type},
++	ib_lower_bound ${type},
++	ib_upper_bound ${type}
++);
++
++statement ok
++CREATE TABLE household_demographics(
++	hd_demo_sk ${type},
++	hd_income_band_sk ${type},
++	hd_buy_potential VARCHAR,
++	hd_dep_count ${type},
++	hd_vehicle_count ${type}
++);
++
++statement ok
++CREATE TABLE date_dim(
++	d_date_sk ${type},
++	d_date_id VARCHAR,
++	d_date DATE,
++	d_month_seq ${type},
++	d_week_seq ${type},
++	d_quarter_seq ${type},
++	d_year ${type},
++	d_dow ${type},
++	d_moy ${type},
++	d_dom ${type},
++	d_qoy ${type},
++	d_fy_year ${type},
++	d_fy_quarter_seq ${type},
++	d_fy_week_seq ${type},
++	d_day_name VARCHAR,
++	d_quarter_name VARCHAR,
++	d_holiday VARCHAR,
++	d_weekend VARCHAR,
++	d_following_holiday VARCHAR,
++	d_first_dom ${type},
++	d_last_dom ${type},
++	d_same_day_ly ${type},
++	d_same_day_lq ${type},
++	d_current_day VARCHAR,
++	d_current_week VARCHAR,
++	d_current_month VARCHAR,
++	d_current_quarter VARCHAR,
++	d_current_year VARCHAR
++);
++
++statement ok
++CREATE TABLE customer_demographics(
++	cd_demo_sk ${type},
++	cd_gender VARCHAR,
++	cd_marital_status VARCHAR,
++	cd_education_status VARCHAR,
++	cd_purchase_estimate ${type},
++	cd_credit_rating VARCHAR,
++	cd_dep_count ${type},
++	cd_dep_employed_count ${type},
++	cd_dep_college_count ${type}
++);
++
++statement ok
++CREATE TABLE customer_address(
++	ca_address_sk ${type},
++	ca_address_id VARCHAR,
++	ca_street_number VARCHAR,
++	ca_street_name VARCHAR,
++	ca_street_type VARCHAR,
++	ca_suite_number VARCHAR,
++	ca_city VARCHAR,
++	ca_county VARCHAR,
++	ca_state VARCHAR,
++	ca_zip VARCHAR,
++	ca_country VARCHAR,
++	ca_gmt_offset ${type},
++	ca_location_type VARCHAR
++);
++
++statement ok
++CREATE TABLE customer(
++	c_customer_sk ${type},
++	c_customer_id VARCHAR,
++	c_current_cdemo_sk ${type},
++	c_current_hdemo_sk ${type},
++	c_current_addr_sk ${type},
++	c_first_shipto_date_sk ${type},
++	c_first_sales_date_sk ${type},
++	c_salutation VARCHAR,
++	c_first_name VARCHAR,
++	c_last_name VARCHAR,
++	c_preferred_cust_flag VARCHAR,
++	c_birth_day ${type},
++	c_birth_month ${type},
++	c_birth_year ${type},
++	c_birth_country VARCHAR,
++	c_login VARCHAR,
++	c_email_address VARCHAR,
++	c_last_review_date_sk ${type}
++);
++
++statement ok
++CREATE TABLE catalog_sales(
++	cs_sold_date_sk ${type},
++	cs_sold_time_sk ${type},
++	cs_ship_date_sk ${type},
++	cs_bill_customer_sk ${type},
++	cs_bill_cdemo_sk ${type},
++	cs_bill_hdemo_sk ${type},
++	cs_bill_addr_sk ${type},
++	cs_ship_customer_sk ${type},
++	cs_ship_cdemo_sk ${type},
++	cs_ship_hdemo_sk ${type},
++	cs_ship_addr_sk ${type},
++	cs_call_center_sk ${type},
++	cs_catalog_page_sk ${type},
++	cs_ship_mode_sk ${type},
++	cs_warehouse_sk ${type},
++	cs_item_sk ${type},
++	cs_promo_sk ${type},
++	cs_order_number ${type},
++	cs_quantity ${type},
++	cs_wholesale_cost ${type},
++	cs_list_price ${type},
++	cs_sales_price ${type},
++	cs_ext_discount_amt ${type},
++	cs_ext_sales_price ${type},
++	cs_ext_wholesale_cost ${type},
++	cs_ext_list_price ${type},
++	cs_ext_tax ${type},
++	cs_coupon_amt ${type},
++	cs_ext_ship_cost ${type},
++	cs_net_paid ${type},
++	cs_net_paid_inc_tax ${type},
++	cs_net_paid_inc_ship ${type},
++	cs_net_paid_inc_ship_tax ${type},
++	cs_net_profit ${type}
++);
++
++statement ok
++CREATE TABLE catalog_returns(
++	cr_returned_date_sk ${type},
++	cr_returned_time_sk ${type},
++	cr_item_sk ${type},
++	cr_refunded_customer_sk ${type},
++	cr_refunded_cdemo_sk ${type},
++	cr_refunded_hdemo_sk ${type},
++	cr_refunded_addr_sk ${type},
++	cr_returning_customer_sk ${type},
++	cr_returning_cdemo_sk ${type},
++	cr_returning_hdemo_sk ${type},
++	cr_returning_addr_sk ${type},
++	cr_call_center_sk ${type},
++	cr_catalog_page_sk ${type},
++	cr_ship_mode_sk ${type},
++	cr_warehouse_sk ${type},
++	cr_reason_sk ${type},
++	cr_order_number ${type},
++	cr_return_quantity ${type},
++	cr_return_amount ${type},
++	cr_return_tax ${type},
++	cr_return_amt_inc_tax ${type},
++	cr_fee ${type},
++	cr_return_ship_cost ${type},
++	cr_refunded_cash ${type},
++	cr_reversed_charge ${type},
++	cr_store_credit ${type},
++	cr_net_loss ${type}
++);
++
++statement ok
++CREATE TABLE catalog_page(
++	cp_catalog_page_sk ${type},
++	cp_catalog_page_id VARCHAR,
++	cp_start_date_sk ${type},
++	cp_end_date_sk ${type},
++	cp_department VARCHAR,
++	cp_catalog_number ${type},
++	cp_catalog_page_number ${type},
++	cp_description VARCHAR,
++	cp_type VARCHAR
++);
++
++statement ok
++CREATE TABLE call_center(
++	cc_call_center_sk ${type},
++	cc_call_center_id VARCHAR,
++	cc_rec_start_date DATE,
++	cc_rec_end_date DATE,
++	cc_closed_date_sk ${type},
++	cc_open_date_sk ${type},
++	cc_name VARCHAR,
++	cc_class VARCHAR,
++	cc_employees ${type},
++	cc_sq_ft ${type},
++	cc_hours VARCHAR,
++	cc_manager VARCHAR,
++	cc_mkt_id ${type},
++	cc_mkt_class VARCHAR,
++	cc_mkt_desc VARCHAR,
++	cc_market_manager VARCHAR,
++	cc_division ${type},
++	cc_division_name VARCHAR,
++	cc_company ${type},
++	cc_company_name VARCHAR,
++	cc_street_number VARCHAR,
++	cc_street_name VARCHAR,
++	cc_street_type VARCHAR,
++	cc_suite_number VARCHAR,
++	cc_city VARCHAR,
++	cc_county VARCHAR,
++	cc_state VARCHAR,
++	cc_zip VARCHAR,
++	cc_country VARCHAR,
++	cc_gmt_offset ${type},
++	cc_tax_percentage ${type}
++);
++
++# Populate tables
++
++statement ok
++insert into web_site select * from web_site_original;
++
++statement ok
++insert into web_sales select * from web_sales_original;
++
++statement ok
++insert into web_returns select * from web_returns_original;
++
++statement ok
++insert into web_page select * from web_page_original;
++
++statement ok
++insert into warehouse select * from warehouse_original;
++
++statement ok
++insert into time_dim select * from time_dim_original;
++
++statement ok
++insert into store_sales select * from store_sales_original;
++
++statement ok
++insert into store_returns select * from store_returns_original;
++
++statement ok
++insert into store select * from store_original;
++
++statement ok
++insert into ship_mode select * from ship_mode_original;
++
++statement ok
++insert into reason select * from reason_original;
++
++statement ok
++insert into promotion select * from promotion_original;
++
++statement ok
++insert into item select * from item_original;
++
++statement ok
++insert into inventory select * from inventory_original;
++
++statement ok
++insert into income_band select * from income_band_original;
++
++statement ok
++insert into household_demographics select * from household_demographics_original;
++
++statement ok
++insert into date_dim select * from date_dim_original;
++
++statement ok
++insert into customer_demographics select * from customer_demographics_original;
++
++statement ok
++insert into customer_address select * from customer_address_original;
++
++statement ok
++insert into customer select * from customer_original;
++
++statement ok
++insert into catalog_sales select * from catalog_sales_original;
++
++statement ok
++insert into catalog_returns select * from catalog_returns_original;
++
++statement ok
++insert into catalog_page select * from catalog_page_original;
++
++statement ok
++insert into call_center select * from call_center_original;
++
++# Checkpoint to compress the data
++
++statement ok
++checkpoint
++
++# And verify that no other compression is used
++foreach tbl web_site web_sales web_returns web_page warehouse time_dim store_sales store_returns store ship_mode reason promotion item inventory income_band household_demographics date_dim customer_demographics customer_address customer catalog_sales catalog_returns catalog_page call_center
++
++# Cant turn off the creation of constant segments, so we have to just accept that some of the segments are Constant
++query I
++SELECT compression FROM pragma_storage_info('${tbl}') WHERE segment_type == '${type}' AND compression != 'Chimp' AND compression != 'Constant';
++----
++
++endloop
++
++# Run the tpcds queries
++
++loop i 1 9
++
++query I
++PRAGMA tpcds(${i})
++----
++<FILE>:extension/tpcds/dsdgen/answers/sf1/0${i}.csv
++
++endloop
++
++loop i 10 49
++
++#Skip tpcds 49 because it doesn't work without decimals
++
++query I
++PRAGMA tpcds(${i})
++----
++<FILE>:extension/tpcds/dsdgen/answers/sf1/${i}.csv
++
++endloop
++
++loop i 50 99
++
++query I
++PRAGMA tpcds(${i})
++----
++<FILE>:extension/tpcds/dsdgen/answers/sf1/${i}.csv
++
++endloop
++
++# Drop tables
++
++statement ok
++DROP TABLE web_site;
++
++statement ok
++DROP TABLE web_sales;
++
++statement ok
++DROP TABLE web_returns;
++
++statement ok
++DROP TABLE web_page;
++
++statement ok
++DROP TABLE warehouse;
++
++statement ok
++DROP TABLE time_dim;
++
++statement ok
++DROP TABLE store_sales;
++
++statement ok
++DROP TABLE store_returns;
++
++statement ok
++DROP TABLE store;
++
++statement ok
++DROP TABLE ship_mode;
++
++statement ok
++DROP TABLE reason;
++
++statement ok
++DROP TABLE promotion;
++
++statement ok
++DROP TABLE item;
++
++statement ok
++DROP TABLE inventory;
++
++statement ok
++DROP TABLE income_band;
++
++statement ok
++DROP TABLE household_demographics;
++
++statement ok
++DROP TABLE date_dim;
++
++statement ok
++DROP TABLE customer_demographics;
++
++statement ok
++DROP TABLE customer_address;
++
++statement ok
++DROP TABLE customer;
++
++statement ok
++DROP TABLE catalog_sales;
++
++statement ok
++DROP TABLE catalog_returns;
++
++statement ok
++DROP TABLE catalog_page;
++
++statement ok
++DROP TABLE call_center;
++
++
++endloop
+diff --git a/test/sql/storage/compression/chimp/chimp_tpch.test_slow b/test/sql/storage/compression/chimp/chimp_tpch.test_slow
+new file mode 100644
+index 000000000000..1b3a57420f6c
+--- /dev/null
++++ b/test/sql/storage/compression/chimp/chimp_tpch.test_slow
+@@ -0,0 +1,247 @@
++# name: test/sql/storage/compression/chimp/chimp_tpch.test_slow
++# group: [chimp]
++
++require tpch
++
++# load the DB from disk
++load __TEST_DIR__/test_chimp.db
++
++# This needs to be single-threaded to be consistent (because of floating point issues)
++statement ok
++pragma threads=1
++
++statement ok
++PRAGMA force_compression='chimp';
++
++statement ok
++call dbgen(sf=1, suffix='_original');
++
++# Test both DOUBLE and FLOAT
++
++foreach type DOUBLE FLOAT
++
++# Create tables
++
++statement ok
++CREATE TABLE lineitem(
++	l_orderkey ${type} NOT NULL,
++	l_partkey ${type} NOT NULL,
++	l_suppkey ${type} NOT NULL,
++	l_linenumber ${type} NOT NULL,
++	l_quantity ${type} NOT NULL,
++	l_extendedprice ${type} NOT NULL,
++	l_discount ${type} NOT NULL,
++	l_tax ${type} NOT NULL,
++	l_returnflag VARCHAR NOT NULL,
++	l_linestatus VARCHAR NOT NULL,
++	l_shipdate DATE NOT NULL,
++	l_commitdate DATE NOT NULL,
++	l_receiptdate DATE NOT NULL,
++	l_shipinstruct VARCHAR NOT NULL,
++	l_shipmode VARCHAR NOT NULL,
++	l_comment VARCHAR NOT NULL
++);
++
++statement ok
++CREATE TABLE orders(
++	o_orderkey ${type} NOT NULL,
++	o_custkey ${type} NOT NULL,
++	o_orderstatus VARCHAR NOT NULL,
++	o_totalprice ${type} NOT NULL,
++	o_orderdate DATE NOT NULL,
++	o_orderpriority VARCHAR NOT NULL,
++	o_clerk VARCHAR NOT NULL,
++	o_shippriority ${type} NOT NULL,
++	o_comment VARCHAR NOT NULL
++);
++
++statement ok
++CREATE TABLE partsupp(
++	ps_partkey ${type} NOT NULL,
++	ps_suppkey ${type} NOT NULL,
++	ps_availqty ${type} NOT NULL,
++	ps_supplycost ${type} NOT NULL,
++	ps_comment VARCHAR NOT NULL
++);
++
++# 'p_partkey' being INTEGER is imperative to TPCH(17)
++statement ok
++CREATE TABLE part(
++	p_partkey INTEGER NOT NULL,
++	p_name VARCHAR NOT NULL,
++	p_mfgr VARCHAR NOT NULL,
++	p_brand VARCHAR NOT NULL,
++	p_type VARCHAR NOT NULL,
++	p_size ${type} NOT NULL,
++	p_container VARCHAR NOT NULL,
++	p_retailprice ${type} NOT NULL,
++	p_comment VARCHAR NOT NULL
++);
++
++statement ok
++CREATE TABLE customer(
++	c_custkey ${type} NOT NULL,
++	c_name VARCHAR NOT NULL,
++	c_address VARCHAR NOT NULL,
++	c_nationkey ${type} NOT NULL,
++	c_phone VARCHAR NOT NULL,
++	c_acctbal ${type} NOT NULL,
++	c_mktsegment VARCHAR NOT NULL,
++	c_comment VARCHAR NOT NULL
++);
++
++statement ok
++CREATE TABLE supplier(
++	s_suppkey ${type} NOT NULL,
++	s_name VARCHAR NOT NULL,
++	s_address VARCHAR NOT NULL,
++	s_nationkey ${type} NOT NULL,
++	s_phone VARCHAR NOT NULL,
++	s_acctbal ${type} NOT NULL,
++	s_comment VARCHAR NOT NULL
++);
++
++statement ok
++CREATE TABLE nation(
++	n_nationkey ${type} NOT NULL,
++	n_name VARCHAR NOT NULL,
++	n_regionkey ${type} NOT NULL,
++	n_comment VARCHAR NOT NULL
++);
++
++statement ok
++CREATE TABLE region(
++	r_regionkey ${type} NOT NULL,
++	r_name VARCHAR NOT NULL,
++	r_comment VARCHAR NOT NULL
++);
++
++# Populate tables
++
++statement ok
++insert into lineitem select * from lineitem_original;
++
++statement ok
++insert into orders select * from orders_original;
++
++statement ok
++insert into partsupp select * from partsupp_original;
++
++statement ok
++insert into part select * from part_original;
++
++statement ok
++insert into customer select * from customer_original;
++
++statement ok
++insert into supplier select * from supplier_original;
++
++statement ok
++insert into nation select * from nation_original;
++
++statement ok
++insert into region select * from region_original;
++
++# Checkpoint to compress the data
++
++statement ok
++checkpoint
++
++# Run the tpch queries
++
++loop i 1 9
++
++query I
++PRAGMA tpch(${i})
++----
++<FILE>:extension/tpch/dbgen/answers/sf1/q0${i}.csv
++
++endloop
++
++loop i 10 15
++
++query I
++PRAGMA tpch(${i})
++----
++<FILE>:extension/tpch/dbgen/answers/sf1/q${i}.csv
++
++endloop
++
++#TPCH 15 - 'sum' replaced with 'kahan_sum'
++query I
++SELECT
++    s_suppkey,
++    s_name,
++    s_address,
++    s_phone,
++    total_revenue
++FROM
++    supplier,
++    (
++        SELECT
++            l_suppkey AS supplier_no,
++            kahan_sum(l_extendedprice * (1 - l_discount)) AS total_revenue
++        FROM
++            lineitem
++        WHERE
++            l_shipdate >= CAST('1996-01-01' AS date)
++            AND l_shipdate < CAST('1996-04-01' AS date)
++        GROUP BY
++            supplier_no) revenue0
++WHERE
++    s_suppkey = supplier_no
++    AND total_revenue = (
++        SELECT
++            max(total_revenue)
++        FROM (
++            SELECT
++                l_suppkey AS supplier_no,
++                kahan_sum(l_extendedprice * (1 - l_discount)) AS total_revenue
++            FROM
++                lineitem
++            WHERE
++                l_shipdate >= CAST('1996-01-01' AS date)
++                AND l_shipdate < CAST('1996-04-01' AS date)
++            GROUP BY
++                supplier_no) revenue1)
++ORDER BY
++    s_suppkey;
++----
++<FILE>:extension/tpch/dbgen/answers/sf1/q15.csv
++
++loop i 16 23
++
++query I
++PRAGMA tpch(${i})
++----
++<FILE>:extension/tpch/dbgen/answers/sf1/q${i}.csv
++
++endloop
++
++# Drop tables
++
++statement ok
++DROP TABLE lineitem;
++
++statement ok
++DROP TABLE orders;
++
++statement ok
++DROP TABLE partsupp;
++
++statement ok
++DROP TABLE part;
++
++statement ok
++DROP TABLE customer;
++
++statement ok
++DROP TABLE supplier;
++
++statement ok
++DROP TABLE nation;
++
++statement ok
++DROP TABLE region;
++
++endloop
+diff --git a/test/sql/storage/test_repeated_checkpoint.cpp b/test/sql/storage/test_repeated_checkpoint.cpp
+index 2f6486ce6593..2dace9871634 100644
+--- a/test/sql/storage/test_repeated_checkpoint.cpp
++++ b/test/sql/storage/test_repeated_checkpoint.cpp
+@@ -24,9 +24,10 @@ TEST_CASE("Test repeated load and checkpoint of storage", "[storage][.]") {
+ 	vector<string> brand {"AAAAA", "BBBBB", "CCCC", "DDDDDD", "PPPP"};
+ 	vector<string> color {"violet", "indigo", "blue", "green", "yellow", "orange", "red"};
+ 	idx_t row_count = 1000;
++	const idx_t checkpoint_loop_count = 100;
+ 
+ 	DeleteDatabase(storage_database);
+-	for (idx_t counter = 0; counter < 100; counter++) {
++	for (idx_t counter = 0; counter < checkpoint_loop_count; counter++) {
+ 		DuckDB db(storage_database);
+ 		Connection con(db);
+ 
+diff --git a/test/sqlite/sqllogic_test_runner.cpp b/test/sqlite/sqllogic_test_runner.cpp
+index 447e3675d67f..60389bade01c 100644
+--- a/test/sqlite/sqllogic_test_runner.cpp
++++ b/test/sqlite/sqllogic_test_runner.cpp
+@@ -170,6 +170,7 @@ bool SQLLogicTestRunner::ForEachTokenReplace(const string &parameter, vector<str
+ 		result.push_back("bitpacking");
+ 		result.push_back("dictionary");
+ 		result.push_back("fsst");
++		result.push_back("chimp");
+ 		collection = true;
+ 	}
+ 	return collection;

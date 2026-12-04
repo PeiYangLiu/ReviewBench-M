@@ -1,0 +1,14 @@
+{
+  "id": "github__libp2p__rust-libp2p__pull_4811__comment_1388724471__complexity",
+  "repo": "libp2p/rust-libp2p",
+  "start_sha": "838b14f96357d130f31641a32ce0d6016ea3745c",
+  "locality": {
+    "diff_hunk": "@@ -576,15 +571,10 @@ where\n         // announce to all peers\n         let peer_list = self.peer_topics.keys().cloned().collect::<Vec<_>>();\n         if !peer_list.is_empty() {\n-            let event = Rpc {\n-                messages: Vec::new(),\n-                subscriptions: vec![Subscription {\n-                    topic_hash: topic_hash.clone(),\n-                    action: SubscriptionAction::Unsubscribe,\n-                }],\n-                control_msgs: Vec::new(),\n-            }\n-            .into_protobuf();\n+            let event = RpcOut::Subscriptions(vec![Subscription {\n+                topic_hash: topic_hash.clone(),\n+                action: SubscriptionAction::Unsubscribe,\n+            }]);",
+    "line": 577,
+    "path": "protocols/gossipsub/src/behaviour.rs",
+    "start_line": 574
+  },
+  "category": "complexity",
+  "task_instruction": "I would like to remove as many of the nested lists as possible. If we ever need to send multiple subscriptions at once somewhere (here we don't seem to be?), then we can just send multiple events instead.",
+  "inferred_language": "Rust"
+}

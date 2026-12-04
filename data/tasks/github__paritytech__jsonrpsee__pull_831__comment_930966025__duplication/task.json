@@ -1,0 +1,14 @@
+{
+  "id": "github__paritytech__jsonrpsee__pull_831__comment_930966025__duplication",
+  "repo": "paritytech/jsonrpsee",
+  "start_sha": "26871deabbc5f15e89b25feb3ddf78228d75585e",
+  "locality": {
+    "diff_hunk": "@@ -383,11 +400,208 @@ impl Future for ServerHandle {\n \t}\n }\n \n+/// Data required by the server to expose the a tower service.\n+#[derive(Debug, Clone)]\n+struct RPSeeSvcData<M> {\n+\t/// Remote server address.\n+\tremote_addr: Option<SocketAddr>,\n+\t/// Registered server methods.\n+\tmethods: Methods,\n+\t/// Access control.\n+\tacl: AccessControl,\n+\t/// Tracker for currently used resources on the server.\n+\tresources: Resources,\n+\t/// User provided middleware.\n+\tmiddleware: M,\n+\t/// Health API.\n+\thealth_api: Option<HealthApi>,\n+\t/// Max request body size.\n+\tmax_request_body_size: u32,\n+\t/// Max response body size.\n+\tmax_response_body_size: u32,\n+\t/// Max length for logging for request and response\n+\t///\n+\t/// Logs bigger than this limit will be truncated.\n+\tmax_log_length: u32,\n+\t/// Whether batch requests are supported by this server or not.\n+\tbatch_requests_supported: bool,\n+}\n+\n+impl<M: Middleware> RPSeeSvcData<M> {\n+\t/// Default behavior for RPSee handling of requests.\n+\tasync fn handle_request(",
+    "line": 432,
+    "path": "http-server/src/server.rs",
+    "start_line": 432
+  },
+  "category": "duplication",
+  "task_instruction": "Is all of this copy-pasted from the http impl, and if so, is there a way to avoid the duplication?",
+  "inferred_language": "Rust"
+}

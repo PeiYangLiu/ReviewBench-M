@@ -1,0 +1,34 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "server/src/main/java/*.java",
+    "server/src/main/java/*.kt"
+  ],
+  "test_files": [
+    "**/*Spec.scala",
+    "**/*Suite.scala",
+    "**/*Test.java",
+    "**/*Test.kt",
+    "**/*Test.scala",
+    "**/*Tests.java",
+    "**/fixtures/**",
+    "**/src/androidTest/**",
+    "**/src/integrationTest/**",
+    "**/src/test/**",
+    "**/src/testFixtures/**",
+    "**/test/**",
+    "**/testdata/**",
+    "**/tests/**",
+    "test/**",
+    "tests/**"
+  ],
+  "allow_test_callsite_sync_files": [
+    "server/src/test/java/org/apache/iotdb/db/metadata/mtree/schemafile/**/*.java"
+  ],
+  "test_command": "bash /opt/oracle/session-tests/schemafile-public-behavior.sh",
+  "test_timeout_seconds": 7200,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "JDK 21; maven; fresh git 08273289aff1b80ae302c71e19c5712a239b21bb at /workspace. Oracle fixtures are grader-only at /opt/oracle.",
+  "apply_oracle_repairs": true
+}

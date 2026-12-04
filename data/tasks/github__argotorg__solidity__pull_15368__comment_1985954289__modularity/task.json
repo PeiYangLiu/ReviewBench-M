@@ -1,0 +1,14 @@
+{
+  "id": "github__argotorg__solidity__pull_15368__comment_1985954289__modularity",
+  "repo": "argotorg/solidity",
+  "start_sha": "539b53e557467e02795dc7384f77be88885a130f",
+  "locality": {
+    "diff_hunk": "@@ -1355,23 +1366,35 @@ LinkerObject const& Assembly::assembleLegacy() const\n \t\t{\n \t\t\t// Expect 2 elements on stack (source, dest_base)\n \t\t\tauto const& offsets = immutableReferencesBySub[item.data()].second;\n+\t\t\tret.instructionOffsets.pop_back(); // remove last offset - this simplifies instruction offset handling in the following control flow.\n \t\t\tfor (size_t i = 0; i < offsets.size(); ++i)\n \t\t\t{\n \t\t\t\tif (i != offsets.size() - 1)\n \t\t\t\t{\n+\t\t\t\t\taddInstructionOffset();",
+    "line": 1374,
+    "path": "libevmasm/Assembly.cpp",
+    "start_line": 1369
+  },
+  "category": "modularity",
+  "task_instruction": "This seems really brittle. It will be too easy to forget it for a new instruction and have it silently slurped into another instruction's arguments. Especially this manual popping is something that one should not really have to think about. It should be very simple to do and hard to get wrong. IMO what we need is a helper that takes an instruction and its arguments and safely appends that to a given linker object. It can then automatically update instruction offsets and code section size for you.",
+  "inferred_language": "C++"
+}

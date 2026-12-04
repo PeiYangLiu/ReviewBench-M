@@ -1,0 +1,421 @@
+diff --git a/examples/Cargo.toml b/examples/Cargo.toml
+index 453b3b240e..69ec279d07 100644
+--- a/examples/Cargo.toml
++++ b/examples/Cargo.toml
+@@ -15,3 +15,6 @@ tracing-subscriber = { version = "0.3.3", features = ["env-filter"] }
+ tokio = { version = "1.16", features = ["full"] }
+ tokio-stream = { version = "0.1", features = ["sync"] }
+ serde_json = { version = "1" }
++tower-http = { version = "0.3.4", features = ["full"] }
++tower = { version = "0.4.13", features = ["full"] }
++hyper = "0.14.20"
+diff --git a/examples/examples/tower_http.rs b/examples/examples/tower_http.rs
+new file mode 100644
+index 0000000000..49aea38174
+--- /dev/null
++++ b/examples/examples/tower_http.rs
+@@ -0,0 +1,102 @@
++// Copyright 2019-2021 Parity Technologies (UK) Ltd.
++//
++// Permission is hereby granted, free of charge, to any
++// person obtaining a copy of this software and associated
++// documentation files (the "Software"), to deal in the
++// Software without restriction, including without
++// limitation the rights to use, copy, modify, merge,
++// publish, distribute, sublicense, and/or sell copies of
++// the Software, and to permit persons to whom the Software
++// is furnished to do so, subject to the following
++// conditions:
++//
++// The above copyright notice and this permission notice
++// shall be included in all copies or substantial portions
++// of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
++// ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
++// TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
++// PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
++// SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
++// CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
++// OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
++// IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++// DEALINGS IN THE SOFTWARE.
++
++use hyper::Server;
++use std::iter::once;
++use std::net::SocketAddr;
++use std::time::Instant;
++use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
++
++use jsonrpsee::core::client::ClientT;
++use jsonrpsee::core::middleware::{self, Headers, Params};
++use jsonrpsee::http_client::HttpClientBuilder;
++use jsonrpsee::http_server::{HttpServerBuilder, RpcModule};
++
++#[derive(Clone)]
++struct Timings;
++
++impl middleware::HttpMiddleware for Timings {
++	type Instant = Instant;
++
++	fn on_request(&self, remote_addr: SocketAddr, headers: &Headers) -> Self::Instant {
++		println!("[Middleware::on_request] remote_addr {}, headers: {:?}", remote_addr, headers);
++		Instant::now()
++	}
++
++	fn on_call(&self, name: &str, params: Params, kind: middleware::MethodKind) {
++		println!("[Middleware::on_call] method: '{}', params: {:?}, kind: {}", name, params, kind);
++	}
++
++	fn on_result(&self, name: &str, succeess: bool, started_at: Self::Instant) {
++		println!("[Middleware::on_result] '{}', worked? {}, time elapsed {:?}", name, succeess, started_at.elapsed());
++	}
++
++	fn on_response(&self, result: &str, started_at: Self::Instant) {
++		println!("[Middleware::on_response] result: {}, time elapsed {:?}", result, started_at.elapsed());
++	}
++}
++
++#[tokio::main]
++async fn main() -> anyhow::Result<()> {
++	tracing_subscriber::FmtSubscriber::builder()
++		.with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
++		.try_init()
++		.expect("setting default subscriber failed");
++
++	let addr = run_server().await?;
++	let url = format!("http://{}", addr);
++	println!("[main]: URL {:?}", url);
++
++	let client = HttpClientBuilder::default().build(&url)?;
++	let response: String = client.request("say_hello", None).await?;
++	println!("[main]: response: {:?}", response);
++	let _response: Result<String, _> = client.request("unknown_method", None).await;
++	let _ = client.request::<String>("say_hello", None).await?;
++
++	Ok(())
++}
++
++async fn run_server() -> anyhow::Result<SocketAddr> {
++	let mut module = RpcModule::new(());
++	module.register_method("say_hello", |_, _| Ok("lo"))?;
++
++	println!("[run_server]: Creating RPC service");
++	let rpc_service = HttpServerBuilder::new().set_middleware(Timings).pre_build().to_service(module);
++
++	println!("[run_server]: Tower builder");
++	let service_builder = tower::ServiceBuilder::new()
++		// Mark the `Authorization` request header as sensitive so it doesn't show in logs
++		.layer(SetSensitiveRequestHeadersLayer::new(once(hyper::header::AUTHORIZATION)))
++		.service(rpc_service);
++
++	let addr = SocketAddr::from(([127, 0, 0, 1], 9935));
++
++	println!("[run_server]: Bind server");
++
++	tokio::spawn(async move { Server::bind(&addr).serve(service_builder) });
++
++	Ok(addr)
++}
+diff --git a/http-server/src/server.rs b/http-server/src/server.rs
+index 40943e4808..1c3025ce19 100644
+--- a/http-server/src/server.rs
++++ b/http-server/src/server.rs
+@@ -251,7 +251,7 @@ impl<M> Builder<M> {
+ 	) -> Result<Server<M>, Error> {
+ 		Ok(Server {
+ 			access_control: self.access_control,
+-			listener,
++			listener: Some(listener),
+ 			local_addr: Some(local_addr),
+ 			max_request_body_size: self.max_request_body_size,
+ 			max_response_body_size: self.max_response_body_size,
+@@ -295,7 +295,7 @@ impl<M> Builder<M> {
+ 		let listener = hyper::Server::from_tcp(listener)?;
+ 
+ 		Ok(Server {
+-			listener,
++			listener: Some(listener),
+ 			local_addr,
+ 			access_control: self.access_control,
+ 			max_request_body_size: self.max_request_body_size,
+@@ -331,7 +331,7 @@ impl<M> Builder<M> {
+ 		let listener = hyper::Server::from_tcp(listener)?.tcp_nodelay(true);
+ 
+ 		Ok(Server {
+-			listener,
++			listener: Some(listener),
+ 			local_addr,
+ 			access_control: self.access_control,
+ 			max_request_body_size: self.max_request_body_size,
+@@ -344,6 +344,23 @@ impl<M> Builder<M> {
+ 			health_api: self.health_api,
+ 		})
+ 	}
++
++	/// Pre-build the server as is.
++	pub fn pre_build(self) -> Server<M> {
++		Server {
++			listener: None,
++			local_addr: None,
++			access_control: self.access_control,
++			max_request_body_size: self.max_request_body_size,
++			max_response_body_size: self.max_response_body_size,
++			batch_requests_supported: self.batch_requests_supported,
++			resources: self.resources,
++			tokio_runtime: self.tokio_runtime,
++			middleware: self.middleware,
++			max_log_length: self.max_log_length,
++			health_api: self.health_api,
++		}
++	}
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -383,11 +400,208 @@ impl Future for ServerHandle {
+ 	}
+ }
+ 
++/// Data required by the server to expose the a tower service.
++#[derive(Debug, Clone)]
++struct RPSeeSvcData<M> {
++	/// Remote server address.
++	remote_addr: Option<SocketAddr>,
++	/// Registered server methods.
++	methods: Methods,
++	/// Access control.
++	acl: AccessControl,
++	/// Tracker for currently used resources on the server.
++	resources: Resources,
++	/// User provided middleware.
++	middleware: M,
++	/// Health API.
++	health_api: Option<HealthApi>,
++	/// Max request body size.
++	max_request_body_size: u32,
++	/// Max response body size.
++	max_response_body_size: u32,
++	/// Max length for logging for request and response
++	///
++	/// Logs bigger than this limit will be truncated.
++	max_log_length: u32,
++	/// Whether batch requests are supported by this server or not.
++	batch_requests_supported: bool,
++}
++
++impl<M: Middleware> RPSeeSvcData<M> {
++	/// Default behavior for RPSee handling of requests.
++	async fn handle_request(
++		self,
++		request: hyper::Request<hyper::Body>,
++	) -> Result<hyper::Response<hyper::Body>, HyperError> {
++		let RPSeeSvcData {
++			remote_addr,
++			methods,
++			acl,
++			resources,
++			middleware,
++			health_api,
++			max_request_body_size,
++			max_response_body_size,
++			max_log_length,
++			batch_requests_supported,
++		} = self;
++
++		let remote_addr = match remote_addr {
++			Some(addr) => addr,
++			// Default RPC port
++			None => SocketAddr::from(([127, 0, 0, 1], 9944)),
++		};
++
++		let request_start = middleware.on_request(remote_addr, request.headers());
++
++		let keys = request.headers().keys().map(|k| k.as_str());
++		let cors_request_headers = http_helpers::get_cors_request_headers(request.headers());
++
++		let host = match http_helpers::read_header_value(request.headers(), "host") {
++			Some(origin) => origin,
++			None => return Ok(malformed()),
++		};
++		let maybe_origin = http_helpers::read_header_value(request.headers(), "origin");
++
++		if let Err(e) = acl.verify_host(host) {
++			tracing::warn!("Denied request: {:?}", e);
++			return Ok(response::host_not_allowed());
++		}
++
++		if let Err(e) = acl.verify_origin(maybe_origin, host) {
++			tracing::warn!("Denied request: {:?}", e);
++			return Ok(response::invalid_allow_origin());
++		}
++
++		if let Err(e) = acl.verify_headers(keys, cors_request_headers) {
++			tracing::warn!("Denied request: {:?}", e);
++			return Ok(response::invalid_allow_headers());
++		}
++
++		// Only `POST` and `OPTIONS` methods are allowed.
++		match *request.method() {
++			// An OPTIONS request is a CORS preflight request. We've done our access check
++			// above so we just need to tell the browser that the request is OK.
++			Method::OPTIONS => {
++				let origin = match maybe_origin {
++					Some(origin) => origin,
++					None => return Ok(malformed()),
++				};
++
++				let allowed_headers = acl.allowed_headers().to_cors_header_value();
++				let allowed_header_bytes = allowed_headers.as_bytes();
++
++				let res = hyper::Response::builder()
++					.header("access-control-allow-origin", origin)
++					.header("access-control-allow-methods", "POST")
++					.header("access-control-allow-headers", allowed_header_bytes)
++					.body(hyper::Body::empty())
++					.unwrap_or_else(|e| {
++						tracing::error!("Error forming preflight response: {}", e);
++						internal_error()
++					});
++
++				Ok(res)
++			}
++			// The actual request. If it's a CORS request we need to remember to add
++			// the access-control-allow-origin header (despite preflight) to allow it
++			// to be read in a browser.
++			Method::POST if content_type_is_json(&request) => {
++				let origin = return_origin_if_different_from_host(request.headers()).cloned();
++				let mut res = process_validated_request(ProcessValidatedRequest {
++					request,
++					middleware,
++					methods,
++					resources,
++					max_request_body_size,
++					max_response_body_size,
++					max_log_length,
++					batch_requests_supported,
++					request_start,
++				})
++				.await?;
++
++				if let Some(origin) = origin {
++					res.headers_mut().insert("access-control-allow-origin", origin);
++				}
++				Ok(res)
++			}
++			Method::GET => match health_api.as_ref() {
++				Some(health) if health.path.as_str() == request.uri().path() => {
++					process_health_request(
++						health,
++						middleware,
++						methods,
++						max_response_body_size,
++						request_start,
++						max_log_length,
++					)
++					.await
++				}
++				_ => Ok(response::method_not_allowed()),
++			},
++			// Error scenarios:
++			Method::POST => Ok(response::unsupported_content_type()),
++			_ => Ok(response::method_not_allowed()),
++		}
++	}
++}
++
++/// JsonRPSee service compatible with `tower`.
++///
++/// # Note
++/// This is similar to [`hyper::service::service_fn`].
++#[derive(Debug)]
++pub struct RPSeeServerSvc<M> {
++	inner: RPSeeSvcData<M>,
++}
++
++impl<M: Middleware> hyper::service::Service<hyper::Request<hyper::Body>> for RPSeeServerSvc<M> {
++	type Response = hyper::Response<hyper::Body>;
++	type Error = hyper::Error;
++	type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
++
++	/// Opens door for back pressure implementation.
++	fn poll_ready(&mut self, _: &mut Context) -> Poll<Result<(), Self::Error>> {
++		Poll::Ready(Ok(()))
++	}
++
++	fn call(&mut self, request: hyper::Request<hyper::Body>) -> Self::Future {
++		let data = self.inner.clone();
++		Box::pin(data.handle_request(request))
++	}
++}
++
++/// JsonRPSee service compatible with `tower`.
++///
++/// # Note
++/// This is similar to [`hyper::service::make_service_fn`].
++#[derive(Debug)]
++pub struct RPSeeServerMakeSvc<M> {
++	inner: RPSeeSvcData<M>,
++}
++
++impl<T, M: Clone + Send + 'static> hyper::service::Service<T> for RPSeeServerMakeSvc<M> {
++	type Response = RPSeeServerSvc<M>;
++	type Error = hyper::Error;
++	type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
++
++	fn poll_ready(&mut self, _: &mut Context) -> Poll<Result<(), Self::Error>> {
++		Poll::Ready(Ok(()))
++	}
++
++	fn call(&mut self, _connection: T) -> Self::Future {
++		let inner = self.inner.clone();
++		let fut = async move { Ok(RPSeeServerSvc { inner }) };
++		Box::pin(fut)
++	}
++}
++
+ /// An HTTP JSON RPC server.
+ #[derive(Debug)]
+ pub struct Server<M = ()> {
+ 	/// Hyper server.
+-	listener: HyperBuilder<AddrIncoming>,
++	listener: Option<HyperBuilder<AddrIncoming>>,
+ 	/// Local address
+ 	local_addr: Option<SocketAddr>,
+ 	/// Max request body size.
+@@ -416,6 +630,26 @@ impl<M: Middleware> Server<M> {
+ 		self.local_addr.ok_or_else(|| Error::Custom("Local address not found".into()))
+ 	}
+ 
++	/// Returns a service that can be utilised with `tower` compatible crates.
++	pub fn to_service(self, methods: impl Into<Methods>) -> Result<RPSeeServerMakeSvc<M>, Error> {
++		let methods = methods.into().initialize_resources(&self.resources)?;
++
++		Ok(RPSeeServerMakeSvc {
++			inner: RPSeeSvcData {
++				remote_addr: None,
++				methods,
++				acl: self.access_control,
++				resources: self.resources,
++				middleware: self.middleware,
++				health_api: self.health_api,
++				max_request_body_size: self.max_response_body_size,
++				max_response_body_size: self.max_response_body_size,
++				max_log_length: self.max_log_length,
++				batch_requests_supported: self.batch_requests_supported,
++			},
++		})
++	}
++
+ 	/// Start the server.
+ 	pub fn start(mut self, methods: impl Into<Methods>) -> Result<ServerHandle, Error> {
+ 		let max_request_body_size = self.max_request_body_size;
+@@ -552,7 +786,8 @@ impl<M: Middleware> Server<M> {
+ 		};
+ 
+ 		let handle = rt.spawn(async move {
+-			let server = listener.serve(make_service);
++			// TODO: Hande unwrap.
++			let server = listener.unwrap().serve(make_service);
+ 			let _ = server.with_graceful_shutdown(async move { rx.next().await.map_or((), |_| ()) }).await;
+ 		});
+ 

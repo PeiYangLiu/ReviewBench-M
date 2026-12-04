@@ -1,0 +1,26 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "kokkos-execution/**",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\nset -e; git submodule update --init external/stdexec; rm -rf oracle-kokkos oracle-kokkos-cmake; mkdir oracle-kokkos-cmake; cp '/opt/oracle/harnesses/CMakeLists.kokkos126.txt' oracle-kokkos-cmake/CMakeLists.txt; cmake -S oracle-kokkos-cmake -B oracle-kokkos -GNinja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_PREFIX_PATH='/opt/oracle/cache/kokkos-1f5f4b6d82c07939f036263e4651d27a543c2049/install-oracle-gcc14' -DORACLE_SOURCE='/opt/oracle/harnesses/kokkos_execution_nested.cpp' -DPRODUCTION_ROOT=$PWD; cmake --build oracle-kokkos -j2\nset -e; out=$(./oracle-kokkos/kokkos_execution_oracle); printf '%s\\n' \"$out\"; test \"$out\" = '16 48'",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++/gcov 14.2, CMake/Ninja, exact stdexec submodule, exact Kokkos 5.0.99 Serial build; repository is /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

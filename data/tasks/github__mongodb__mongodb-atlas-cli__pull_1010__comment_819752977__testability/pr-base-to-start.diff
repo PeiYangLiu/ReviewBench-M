@@ -1,0 +1,1992 @@
+diff --git a/go.sum b/go.sum
+index 9828387913d..d5141909ac8 100644
+--- a/go.sum
++++ b/go.sum
+@@ -78,6 +78,7 @@ github.com/beorn7/perks v0.0.0-20180321164747-3a771d992973/go.mod h1:Dwedo/Wpr24
+ github.com/beorn7/perks v1.0.0/go.mod h1:KWe93zE9D1o94FZ5RNwFwVgaQK1VOXiVxmqh+CedLV8=
+ github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
+ github.com/bgentry/speakeasy v0.1.0/go.mod h1:+zsyZBPWlz7T6j88CTgSN5bM796AkVf0kBD4zp0CCIs=
++github.com/bradleyfalzon/ghinstallation/v2 v2.0.3/go.mod h1:tlgi+JWCXnKFx/Y4WtnDbZEINo31N5bcvnCoqieefmk=
+ github.com/briandowns/spinner v1.18.1 h1:yhQmQtM1zsqFsouh09Bk/jCjd50pC3EOGsh28gLVvwY=
+ github.com/briandowns/spinner v1.18.1/go.mod h1:mQak9GHqbspjC/5iUx3qMlIho8xBS/ppAL/hX5SmPJU=
+ github.com/census-instrumentation/opencensus-proto v0.2.1/go.mod h1:f6KPmirojxKA12rnyqOA5BBL4O983OfeGPqjHWSTneU=
+@@ -138,6 +139,7 @@ github.com/go-test/deep v1.0.8/go.mod h1:5C2ZWiW0ErCdrYzpqxLbTX7MG14M9iiw8DgHncV
+ github.com/godbus/dbus/v5 v5.0.4/go.mod h1:xhWf0FNVPg57R7Z0UbKHbJfkEywrmjJnf7w5xrFpKfA=
+ github.com/gogo/protobuf v1.1.1/go.mod h1:r8qH/GZQm5c6nD/R0oafs1akxWv10x8SbQlK7atdtwQ=
+ github.com/gogo/protobuf v1.3.2/go.mod h1:P1XiOD3dCwIKUDQYPy72D8LYyHL2YPYrpS2s69NZV8Q=
++github.com/golang-jwt/jwt/v4 v4.0.0/go.mod h1:/xlHOz8bRuivTWchD4jCa+NbatV+wEUSzwAxVc6locg=
+ github.com/golang-jwt/jwt/v4 v4.3.0 h1:kHL1vqdqWNfATmA0FNMdmZNMyZI1U6O31X4rlIPoBog=
+ github.com/golang-jwt/jwt/v4 v4.3.0/go.mod h1:/xlHOz8bRuivTWchD4jCa+NbatV+wEUSzwAxVc6locg=
+ github.com/golang/glog v0.0.0-20160126235308-23def4e6c14b/go.mod h1:SBH7ygxi8pfUlaOkMMuAQtPIUF8ecWP5IEl/CR7VP2Q=
+@@ -188,9 +190,9 @@ github.com/google/go-cmp v0.5.4/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/
+ github.com/google/go-cmp v0.5.5/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/gNBxE=
+ github.com/google/go-cmp v0.5.6 h1:BKbKCqvP6I+rmFHt06ZmyQtvB8xAkWdhFyr0ZUNZcxQ=
+ github.com/google/go-cmp v0.5.6/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/gNBxE=
++github.com/google/go-github/v39 v39.0.0/go.mod h1:C1s8C5aCC9L+JXIYpJM5GYytdX52vC1bLvHEF1IhBrE=
+ github.com/google/go-github/v42 v42.0.0 h1:YNT0FwjPrEysRkLIiKuEfSvBPCGKphW5aS5PxwaoLec=
+ github.com/google/go-github/v42 v42.0.0/go.mod h1:jgg/jvyI0YlDOM1/ps6XYh04HNQ3vKf0CVko62/EhRg=
+-github.com/google/go-querystring v1.0.0/go.mod h1:odCYkC5MyYFN7vkCjXpyrEuKhc/BUO6wN/zVPAxq5ck=
+ github.com/google/go-querystring v1.1.0 h1:AnCroh3fv4ZBgVIf1Iwtovgjaw/GiKJo8M8yD/fhyJ8=
+ github.com/google/go-querystring v1.1.0/go.mod h1:Kcdr2DB4koayq7X8pmAG4sNG59So17icRSOU623lUBU=
+ github.com/google/gofuzz v1.0.0/go.mod h1:dBl0BpW6vV/+mYPU4Po3pmUjxk6FQPldtuIdl/M65Eg=
+diff --git a/internal/cli/root/atlas/builder.go b/internal/cli/root/atlas/builder.go
+index 28b913a3828..601731c8bea 100644
+--- a/internal/cli/root/atlas/builder.go
++++ b/internal/cli/root/atlas/builder.go
+@@ -15,7 +15,6 @@
+ package atlas
+ 
+ import (
+-	"context"
+ 	"fmt"
+ 	"runtime"
+ 	"strings"
+@@ -63,10 +62,6 @@ import (
+ 
+ const atlas = "atlas"
+ 
+-type BuilderOpts struct {
+-	store latestrelease.Printer
+-}
+-
+ // Builder conditionally adds children commands as needed.
+ func Builder(profile *string) *cobra.Command {
+ 	rootCmd := &cobra.Command{
+@@ -105,11 +100,9 @@ func Builder(profile *string) *cobra.Command {
+ 			w := cmd.ErrOrStderr()
+ 
+ 			if !config.SkipUpdateCheck() && cli.IsTerminal(w) {
+-				opts := &BuilderOpts{
+-					store: latestrelease.NewPrinter(context.Background()),
+-				}
+-
+-				_ = opts.store.PrintNewVersionAvailable(w, version.Version, config.ToolName, config.BinName())
++				printer := latestrelease.NewPrinter(w, config.ToolName, config.BinName())
++				checker := latestrelease.NewChecker(version.Version, config.ToolName, printer)
++				_ = checker.CheckAvailable()
+ 			}
+ 		},
+ 	}
+diff --git a/internal/cli/root/mongocli/builder.go b/internal/cli/root/mongocli/builder.go
+index b4e1f1c5d4c..0a34e12ff35 100644
+--- a/internal/cli/root/mongocli/builder.go
++++ b/internal/cli/root/mongocli/builder.go
+@@ -15,7 +15,6 @@
+ package mongocli
+ 
+ import (
+-	"context"
+ 	"fmt"
+ 	"io"
+ 	"runtime"
+@@ -36,10 +35,6 @@ import (
+ 	"github.com/spf13/cobra"
+ )
+ 
+-type BuilderOpts struct {
+-	store latestrelease.Printer
+-}
+-
+ // Builder conditionally adds children commands as needed.
+ // This is important in particular for Atlas as it dynamically sets flags for cluster creation and
+ // this can be slow to timeout on environments with limited internet access (Ops Manager).
+@@ -61,11 +56,10 @@ func Builder(profile *string, argsWithoutProg []string) *cobra.Command {
+ 			if shouldSkipPrintNewVersion(w) {
+ 				return
+ 			}
+-			opts := &BuilderOpts{
+-				store: latestrelease.NewPrinter(context.Background()),
+-			}
+ 
+-			_ = opts.store.PrintNewVersionAvailable(w, version.Version, config.ToolName, config.BinName())
++			printer := latestrelease.NewPrinter(w, config.ToolName, config.BinName())
++			checker := latestrelease.NewChecker(version.Version, config.ToolName, printer)
++			_ = checker.CheckAvailable()
+ 		},
+ 	}
+ 	rootCmd.SetVersionTemplate(formattedVersion())
+diff --git a/internal/file/file.go b/internal/file/file.go
+index 5e2bf015ee0..ce709184901 100644
+--- a/internal/file/file.go
++++ b/internal/file/file.go
+@@ -15,16 +15,43 @@
+ package file
+ 
+ import (
++	"bytes"
+ 	"encoding/json"
+ 	"fmt"
+ 	"path/filepath"
++	"strings"
+ 
++	"github.com/mongodb/mongocli/internal/config"
+ 	"github.com/mongodb/mongocli/internal/search"
++	"github.com/mongodb/mongocli/internal/version"
+ 	"github.com/spf13/afero"
+ 	"gopkg.in/yaml.v2"
+ )
+ 
+-var supportedExts = []string{"json", "yaml", "yml"}
++const (
++	yamlName         = "yaml"
++	jsonName         = "json"
++	ymlName          = "yml"
++	configPermission = 0700
++	filePermission   = 0600
++)
++
++var supportedExts = []string{jsonName, yamlName, ymlName}
++
++// configType gets the config type from a given file path.
++func configType(filename string) (string, error) {
++	ext := filepath.Ext(filename)
++
++	if len(ext) <= 1 {
++		return "", fmt.Errorf("filename: %s requires valid extension", filename)
++	}
++
++	configType := ext[1:]
++	if !search.StringInSlice(supportedExts, configType) {
++		return "", fmt.Errorf("unsupported file type: %s", configType)
++	}
++	return configType, nil
++}
+ 
+ // Load loads a given filename into the out interface.
+ // The file should be a valid json or yaml format.
+@@ -32,25 +59,23 @@ func Load(fs afero.Fs, filename string, out interface{}) error {
+ 	if exists, err := afero.Exists(fs, filename); !exists || err != nil {
+ 		return fmt.Errorf("file not found: %s", filename)
+ 	}
+-	ext := filepath.Ext(filename)
+-	if len(ext) <= 1 {
+-		return fmt.Errorf("filename: %s requires valid extension", filename)
+-	}
+-	configType := ext[1:]
+-	if !search.StringInSlice(supportedExts, configType) {
+-		return fmt.Errorf("unsupported file type: %s", configType)
++
++	configType, err := configType(filename)
++	if err != nil {
++		return err
+ 	}
++
+ 	file, err := afero.ReadFile(fs, filename)
+ 	if err != nil {
+ 		return err
+ 	}
+ 
+ 	switch configType {
+-	case "yaml", "yml":
++	case yamlName, ymlName:
+ 		if err := yaml.Unmarshal(file, out); err != nil {
+ 			return err
+ 		}
+-	case "json":
++	case jsonName:
+ 		if err := json.Unmarshal(file, out); err != nil {
+ 			return err
+ 		}
+@@ -58,3 +83,59 @@ func Load(fs afero.Fs, filename string, out interface{}) error {
+ 
+ 	return nil
+ }
++
++// Save saves a given data interface into a given file path
++// The file should be a valid json or yaml format.
++func Save(fs afero.Fs, filePath string, data interface{}) error {
++	var content []byte
++
++	configType, err := configType(filePath)
++	if err != nil {
++		return err
++	}
++
++	switch configType {
++	case yamlName, ymlName:
++		content, err = yaml.Marshal(data)
++		if err != nil {
++			return err
++		}
++	case jsonName:
++		content, err = json.Marshal(data)
++		if err != nil {
++			return err
++		}
++	}
++
++	err = fs.MkdirAll(filepath.Dir(filePath), configPermission)
++	if err != nil {
++		return err
++	}
++
++	err = afero.WriteFile(fs, filePath, content, filePermission)
++	return err
++}
++
++func Path(tool, fileName string) (string, error) {
++	var path bytes.Buffer
++	var home string
++	var err error
++
++	if tool == version.AtlasCLI {
++		home, err = config.AtlasCLIConfigHome()
++	} else {
++		home, err = config.MongoCLIConfigHome()
++	}
++	if err != nil {
++		return "", err
++	}
++
++	path.WriteString(home)
++	// Temporary until config home is changed
++	if !strings.Contains(home, tool) && tool == version.MongoCLI {
++		path.WriteString("/" + tool)
++	}
++
++	path.WriteString(fileName)
++	return path.String(), nil
++}
+diff --git a/internal/file/file_test.go b/internal/file/file_test.go
+index 05e99739663..aa1e87c92af 100644
+--- a/internal/file/file_test.go
++++ b/internal/file/file_test.go
+@@ -18,15 +18,25 @@
+ package file_test
+ 
+ import (
++	"encoding/json"
+ 	"fmt"
+ 	"testing"
+ 
+ 	"github.com/mongodb/mongocli/internal/file"
+ 	"github.com/spf13/afero"
++	"gopkg.in/yaml.v2"
+ )
+ 
+-func TestLoad(t *testing.T) {
+-	t.Run("file does not exists", func(t *testing.T) {
++const (
++	noExtFileName  = "test"
++	txtFileName    = "test.txt"
++	jsonFileName   = "test.json"
++	yamlFileName   = "test.yaml"
++	unsupportedMsg = "unsupported file type: txt"
++)
++
++func TestFile(t *testing.T) {
++	t.Run("load file does not exists", func(t *testing.T) {
+ 		appFS := afero.NewMemMapFs()
+ 		filename := "test.xml"
+ 		err := file.Load(appFS, filename, nil)
+@@ -34,27 +44,27 @@ func TestLoad(t *testing.T) {
+ 			t.Errorf("Load() unexpected error: %v", err)
+ 		}
+ 	})
+-	t.Run("file with no ext", func(t *testing.T) {
++	t.Run("load file with no ext", func(t *testing.T) {
+ 		appFS := afero.NewMemMapFs()
+-		filename := "test"
++		filename := noExtFileName
+ 		_ = afero.WriteFile(appFS, filename, []byte(""), 0600)
+ 		err := file.Load(appFS, filename, nil)
+ 		if err == nil || err.Error() != fmt.Sprintf("filename: %s requires valid extension", filename) {
+ 			t.Errorf("Load() unexpected error: %v", err)
+ 		}
+ 	})
+-	t.Run("file with invalid ext", func(t *testing.T) {
++	t.Run("load file with invalid ext", func(t *testing.T) {
+ 		appFS := afero.NewMemMapFs()
+-		filename := "test.test"
++		filename := txtFileName
+ 		_ = afero.WriteFile(appFS, filename, []byte(""), 0600)
+ 		err := file.Load(appFS, filename, nil)
+-		if err == nil || err.Error() != "unsupported file type: test" {
++		if err == nil || err.Error() != unsupportedMsg {
+ 			t.Errorf("Load() unexpected error: %v", err)
+ 		}
+ 	})
+-	t.Run("valid json file", func(t *testing.T) {
++	t.Run("load valid json file", func(t *testing.T) {
+ 		appFS := afero.NewMemMapFs()
+-		filename := "test.json"
++		filename := jsonFileName
+ 		_ = afero.WriteFile(appFS, filename, []byte("{}"), 0600)
+ 		out := new(map[string]interface{})
+ 		err := file.Load(appFS, filename, out)
+@@ -62,9 +72,9 @@ func TestLoad(t *testing.T) {
+ 			t.Fatalf("Load() unexpected error: %v", err)
+ 		}
+ 	})
+-	t.Run("valid yaml file", func(t *testing.T) {
++	t.Run("load valid yaml file", func(t *testing.T) {
+ 		appFS := afero.NewMemMapFs()
+-		filename := "test.yaml"
++		filename := yamlFileName
+ 		_ = afero.WriteFile(appFS, filename, []byte(""), 0600)
+ 		out := new(map[string]interface{})
+ 		err := file.Load(appFS, filename, out)
+@@ -72,4 +82,53 @@ func TestLoad(t *testing.T) {
+ 			t.Fatalf("Load() unexpected error: %v", err)
+ 		}
+ 	})
++	t.Run("save file with no ext", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		filename := "test"
++		err := file.Save(appFS, filename, nil)
++		if err == nil || err.Error() != "filename: test requires valid extension" {
++			t.Errorf("Save() unexpected error: %v", err)
++		}
++	})
++	t.Run("save file with wrong ext", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		filename := txtFileName
++		err := file.Save(appFS, filename, nil)
++		if err == nil || err.Error() != unsupportedMsg {
++			t.Errorf("Save() unexpected error: %v", err)
++		}
++	})
++	t.Run("save valid json file", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		filename := jsonFileName
++
++		b := []byte(`{"Name":"MongoDB","Age":100,"Children":["mongocli", "atlascli"]}`)
++		j, _ := json.Marshal(b)
++
++		err := file.Save(appFS, filename, j)
++		if err != nil {
++			t.Fatalf("Save() unexpected error: %v", err)
++		}
++	})
++	t.Run("save valid yaml file", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		filename := yamlFileName
++
++		type Test struct {
++			name string
++			age  int
++		}
++
++		tYaml := Test{
++			name: "MongoDB",
++			age:  100,
++		}
++
++		yamlData, _ := yaml.Marshal(&tYaml)
++
++		err := file.Save(appFS, filename, yamlData)
++		if err != nil {
++			t.Fatalf("Save() unexpected error: %v", err)
++		}
++	})
+ }
+diff --git a/internal/homebrew/loadersaver.go b/internal/homebrew/loadersaver.go
+new file mode 100644
+index 00000000000..514cc604c78
+--- /dev/null
++++ b/internal/homebrew/loadersaver.go
+@@ -0,0 +1,80 @@
++// Copyright 2022 MongoDB Inc
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package homebrew
++
++import (
++	"time"
++
++	"github.com/mongodb/mongocli/internal/file"
++	"github.com/spf13/afero"
++)
++
++//go:generate mockgen -destination=../mocks/mock_brew_store.go -package=mocks github.com/mongodb/mongocli/internal/homebrew PathStore
++
++type brewPath struct {
++	CheckedPathAt  time.Time `yaml:"checked_path_at"`
++	ExecutablePath string    `yaml:"path"`
++	HomePath       string    `yaml:"home_path"`
++}
++
++type LoaderSaver interface {
++	LoadBrewPath() (string, string, error)
++	SaveBrewPath(execPath, homePath string) error
++}
++
++func NewLoaderSaver(fileSystem afero.Fs, t string) LoaderSaver {
++	return &loaderSaver{fs: fileSystem, tool: t}
++}
++
++type loaderSaver struct {
++	fs   afero.Fs
++	tool string
++}
++
++const (
++	brewFileSubPath = "/brew.yaml"
++)
++
++// LoadBrewPath will load the latest calculated brew path.
++func (s *loaderSaver) LoadBrewPath() (execPath, homePath string, err error) {
++	path := new(brewPath)
++
++	filePath, err := file.Path(s.tool, brewFileSubPath)
++	if err != nil {
++		return "", "", err
++	}
++
++	err = file.Load(s.fs, filePath, path)
++	if err != nil {
++		return "", "", err
++	}
++
++	if path != nil && time.Since(path.CheckedPathAt).Hours() < 24 {
++		return path.ExecutablePath, path.HomePath, nil
++	}
++	return "", "", nil
++}
++
++// SaveBrewPath will save the latest calculated brew path.
++func (s *loaderSaver) SaveBrewPath(execPath, homePath string) error {
++	data := brewPath{CheckedPathAt: time.Now(), ExecutablePath: execPath, HomePath: homePath}
++
++	filePath, err := file.Path(s.tool, brewFileSubPath)
++	if err != nil {
++		return err
++	}
++
++	return file.Save(s.fs, filePath, data)
++}
+diff --git a/internal/homebrew/loadersaver_test.go b/internal/homebrew/loadersaver_test.go
+new file mode 100644
+index 00000000000..7337a818eaf
+--- /dev/null
++++ b/internal/homebrew/loadersaver_test.go
+@@ -0,0 +1,88 @@
++// Copyright 2022 MongoDB Inc
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build unit
++// +build unit
++
++package homebrew
++
++import (
++	"testing"
++
++	"github.com/mongodb/mongocli/internal/file"
++	"github.com/spf13/afero"
++)
++
++func TestFile(t *testing.T) {
++	t.Run("save brewpath mcli", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "mongocli")
++
++		err := s.SaveBrewPath("a/b/c", "d/e/f")
++		if err != nil {
++			t.Errorf("LoadLatestVersion() unexpected error: %v", err)
++		}
++	})
++	t.Run("load brewpath mcli", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "mongocli")
++
++		path, _ := file.Path("mongocli", brewFileSubPath)
++		_ = afero.WriteFile(appFS, path, []byte(""), 0600)
++
++		p1, p2, err := s.LoadBrewPath()
++		if err != nil || p1 != "" || p2 != "" {
++			t.Errorf("LoadLatestVersion() unexpected error: %v", err)
++		}
++	})
++	t.Run("load brewpath mcli is empty", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "mongocli")
++
++		_, _, err := s.LoadBrewPath()
++		if err == nil {
++			t.Errorf("LoadLatestVersion() expected error: file not found")
++		}
++	})
++	t.Run("save brewpath atlascli", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "atlascli")
++
++		err := s.SaveBrewPath("a/b/c", "d/e/f")
++		if err != nil {
++			t.Errorf("LoadLatestVersion() unexpected error: %v", err)
++		}
++	})
++	t.Run("load brewpath atlascli", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "atlascli")
++
++		path, _ := file.Path("atlascli", brewFileSubPath)
++		_ = afero.WriteFile(appFS, path, []byte(""), 0600)
++
++		p1, p2, err := s.LoadBrewPath()
++		if err != nil || p1 != "" || p2 != "" {
++			t.Errorf("LoadLatestVersion() unexpected error: %v", err)
++		}
++	})
++	t.Run("load brewpath atlascli is empty", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "atlascli")
++
++		_, _, err := s.LoadBrewPath()
++		if err == nil {
++			t.Errorf("LoadLatestVersion() expected error: file not found")
++		}
++	})
++}
+diff --git a/internal/homebrew/path.go b/internal/homebrew/path.go
+new file mode 100644
+index 00000000000..2d6e3e886cb
+--- /dev/null
++++ b/internal/homebrew/path.go
+@@ -0,0 +1,90 @@
++// Copyright 2022 MongoDB Inc
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package homebrew
++
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++
++	"github.com/mongodb/mongocli/internal/version"
++)
++
++const (
++	atlasToolFullName = "mongodb-atlas"
++)
++
++// Command get homebrew suitable command for a given tool.
++func Command(tool string) string {
++	if strings.Contains(tool, version.AtlasCLI) {
++		return atlasToolFullName
++	}
++	return tool
++}
++
++// IsHomebrew checks if the cli was installed with homebrew.
++func IsHomebrew(tool string, store LoaderSaver) bool {
++	executablePath, brewFormulaPath, err := store.LoadBrewPath()
++	// If one of the values was not found previously it is still a valid case - rely on the file.
++	if (executablePath != "" || brewFormulaPath != "") && err == nil {
++		return strings.HasPrefix(executablePath, brewFormulaPath)
++	}
++
++	executablePath, err = executableCurrentPath()
++	if err != nil {
++		_ = store.SaveBrewPath(executablePath, brewFormulaPath)
++		return false
++	}
++
++	brewFormulaPath, err = homebrewFormulaPath(tool)
++	if err != nil {
++		_ = store.SaveBrewPath(executablePath, brewFormulaPath)
++		return false
++	}
++
++	_ = store.SaveBrewPath(executablePath, brewFormulaPath)
++	return strings.HasPrefix(executablePath, brewFormulaPath)
++}
++
++func homebrewFormulaPath(tool string) (string, error) {
++	formula := tool
++
++	if tool == version.AtlasCLI {
++		formula = version.AtlasBinary
++	}
++
++	brewFormulaPathBytes, err := exec.Command("brew", "--prefix", "--installed", formula).Output()
++	if err != nil {
++		return "", err
++	}
++
++	brewFormulaPath := strings.TrimSpace(string(brewFormulaPathBytes))
++
++	brewFormulaPath, err = filepath.EvalSymlinks(brewFormulaPath)
++	if err != nil {
++		return "", err
++	}
++
++	return brewFormulaPath, nil
++}
++
++func executableCurrentPath() (string, error) {
++	executablePath, err := os.Executable()
++	if err != nil {
++		return "", err
++	}
++	return filepath.EvalSymlinks(executablePath)
++}
+diff --git a/internal/homebrew/path_test.go b/internal/homebrew/path_test.go
+new file mode 100644
+index 00000000000..6ae91ff582d
+--- /dev/null
++++ b/internal/homebrew/path_test.go
+@@ -0,0 +1,52 @@
++// Copyright 2022 MongoDB Inc
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build unit
++// +build unit
++
++package homebrew
++
++import (
++	"fmt"
++	"testing"
++
++	"github.com/golang/mock/gomock"
++	"github.com/mongodb/mongocli/internal/mocks"
++)
++
++func TestOutputOpts_testIsHomebrew(t *testing.T) {
++	tests := []struct {
++		tool string
++		isHb bool
++	}{
++		{"atlascli", false},
++		{"mongocli", false},
++	}
++
++	for _, tt := range tests {
++		t.Run(fmt.Sprintf("%v_ishomebrew_%v", tt.tool, tt.isHb), func(t *testing.T) {
++			ctrl := gomock.NewController(t)
++			mockStore := mocks.NewMockPathStore(ctrl)
++			defer ctrl.Finish()
++
++			mockStore.EXPECT().LoadBrewPath().Return("", "", nil)
++			mockStore.EXPECT().SaveBrewPath(gomock.Any(), gomock.Any()).Return(nil)
++
++			result := IsHomebrew(tt.tool, mockStore)
++			if result != tt.isHb {
++				t.Errorf("got = %v, want %v", result, tt.isHb)
++			}
++		})
++	}
++}
+diff --git a/internal/latestrelease/checker.go b/internal/latestrelease/checker.go
+new file mode 100644
+index 00000000000..3b100ca217c
+--- /dev/null
++++ b/internal/latestrelease/checker.go
+@@ -0,0 +1,99 @@
++// Copyright 2022 MongoDB Inc
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package latestrelease
++
++import (
++	"github.com/mongodb/mongocli/internal/homebrew"
++	"github.com/mongodb/mongocli/internal/version"
++	"github.com/spf13/afero"
++)
++
++type Checker interface {
++	CheckAvailable() error
++}
++
++func NewChecker(cv, t string, p Printer) Checker {
++	return &checker{
++		currentVersion: versionFromTag(cv, t),
++		tool:           t,
++		printer:        p,
++		finder:         nil,
++		filesystem:     afero.NewOsFs(),
++	}
++}
++
++type checker struct {
++	currentVersion string
++	tool           string
++	printer        Printer
++	finder         VersionFinder
++	filesystem     afero.Fs
++}
++
++func newCheckerForTest(cv, t string, p Printer, f VersionFinder, fs afero.Fs) Checker {
++	return &checker{
++		currentVersion: versionFromTag(cv, t),
++		tool:           t,
++		printer:        p,
++		finder:         f,
++		filesystem:     fs,
++	}
++}
++
++func (c *checker) latestVersion() (isHomebrew bool, latestVersion string, err error) {
++	releaseStore := NewLoaderSaver(c.filesystem, c.tool)
++
++	if c.finder == nil {
++		c.finder = NewVersionFinder(
++			version.NewReleaseVersionDescriber(),
++			releaseStore,
++			c.tool,
++			c.currentVersion,
++		)
++	}
++
++	needRefresh, latestVersion, err := c.finder.StoredLatestVersionAvailable()
++	if !needRefresh && latestVersion == "" {
++		return false, "", err
++	}
++
++	brewStore := homebrew.NewLoaderSaver(c.filesystem, c.tool)
++	isHomebrew = homebrew.IsHomebrew(c.tool, brewStore)
++
++	if !needRefresh {
++		return isHomebrew, latestVersion, nil
++	}
++
++	latestVersion, err = c.finder.NewVersionAvailable(isHomebrew)
++
++	return isHomebrew, latestVersion, err
++}
++
++// CheckAvailable latest release version and returns it if found.
++func (c *checker) CheckAvailable() error {
++	cmd := ""
++	isHomebrew, latestVersion, err := c.latestVersion()
++	if err != nil || latestVersion == "" {
++		return err
++	}
++
++	if isHomebrew {
++		cmd = homebrew.Command(c.tool)
++	}
++
++	_ = c.printer.PrintNewVersionAvailable(latestVersion, cmd)
++
++	return nil
++}
+diff --git a/internal/latestrelease/checker_test.go b/internal/latestrelease/checker_test.go
+new file mode 100644
+index 00000000000..6b944744d36
+--- /dev/null
++++ b/internal/latestrelease/checker_test.go
+@@ -0,0 +1,88 @@
++// Copyright 2022 MongoDB Inc
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++//go:build unit
++// +build unit
++
++package latestrelease
++
++import (
++	"bytes"
++	"fmt"
++	"strings"
++	"testing"
++
++	"github.com/golang/mock/gomock"
++	"github.com/mongodb/mongocli/internal/mocks"
++	"github.com/mongodb/mongocli/internal/version"
++	"github.com/spf13/afero"
++)
++
++func TestOutputOpts_CheckAvailable(t *testing.T) {
++	tests := TestCases()
++	for _, tt := range tests {
++		t.Run(fmt.Sprintf("%v / %v", tt.currentVersion, tt.release.GetTagName()), func(t *testing.T) {
++			var bin string
++			if tt.tool == version.AtlasCLI {
++				bin = version.AtlasBinary
++			} else {
++				bin = tt.tool
++			}
++
++			ctrl := gomock.NewController(t)
++			mockDescriber := mocks.NewMockReleaseVersionDescriber(ctrl)
++			mockStore := mocks.NewMockStore(ctrl)
++			defer ctrl.Finish()
++
++			mockStore.
++				EXPECT().
++				LoadLatestVersion().
++				Return("", nil).
++				Times(1)
++
++			mockStore.EXPECT().SaveLatestVersion(gomock.Any()).Return(nil)
++
++			mockDescriber.
++				EXPECT().
++				LatestWithCriteria(gomock.Any(), gomock.Any(), gomock.Any()).
++				Return(tt.release, nil).
++				Times(1)
++
++			bufOut := new(bytes.Buffer)
++
++			printer := NewPrinter(bufOut, tt.tool, bin)
++			finder := NewVersionFinder(mockDescriber, mockStore, tt.tool, tt.currentVersion)
++			checker := newCheckerForTest(tt.currentVersion, tt.tool, printer, finder, afero.NewMemMapFs())
++
++			err := checker.CheckAvailable()
++			if err != nil {
++				t.Errorf("NewVersionAvailable() unexpected error: %v", err)
++			}
++
++			want := ""
++			if tt.expectNewVersion {
++				v := strings.ReplaceAll(tt.release.GetTagName(), tt.tool+"/", "")
++				want = fmt.Sprintf(`
++A new version of %s is available '%v'!
++To upgrade, see: https://dochub.mongodb.org/core/%s-install.
++
++To disable this alert, run "%s config set skip_update_check true".
++`, tt.tool, v, tt.tool, bin)
++			}
++
++			if got := bufOut.String(); got != want {
++				t.Errorf("printNewVersionAvailable() got = %v, want %v", got, want)
++			}
++		})
++	}
++}
+diff --git a/internal/latestrelease/finder.go b/internal/latestrelease/finder.go
+index 0d56b6d31ff..cd1846a13b9 100644
+--- a/internal/latestrelease/finder.go
++++ b/internal/latestrelease/finder.go
+@@ -15,34 +15,43 @@
+ package latestrelease
+ 
+ import (
+-	"context"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/Masterminds/semver/v3"
+-	"github.com/google/go-github/v42/github"
+ 	"github.com/mongodb/mongocli/internal/version"
+ )
+ 
+-//go:generate mockgen -destination=../mocks/mock_release_version.go -package=mocks github.com/mongodb/mongocli/internal/version VersionFinder
++const (
++	minPageSize = 5
++)
+ 
+ type VersionFinder interface {
+-	HasNewVersionAvailable(v, tool string) (newVersionAvailable bool, newVersion string, err error)
++	NewVersionAvailable(isHomebrew bool) (newVersion string, err error)
++	StoredLatestVersionAvailable() (needRefresh bool, foundVersion string, err error)
+ }
+ 
+-func NewVersionFinder(ctx context.Context, re version.ReleaseVersionDescriber) VersionFinder {
+-	return &latestReleaseVersionFinder{c: ctx, r: re}
++func NewVersionFinder(d version.ReleaseVersionDescriber, s LoaderSaver, t, c string) VersionFinder {
++	return &latestReleaseVersionFinder{
++		describer:      d,
++		store:          s,
++		tool:           t,
++		currentVersion: versionFromTag(c, t),
++	}
+ }
+ 
+ type latestReleaseVersionFinder struct {
+-	c context.Context
+-	r version.ReleaseVersionDescriber
++	describer      version.ReleaseVersionDescriber
++	store          LoaderSaver
++	tool           string
++	currentVersion string
+ }
+ 
+-func versionFromTag(release *github.RepositoryRelease, toolName string) string {
+-	if prefix := toolName + "/"; strings.HasPrefix(release.GetTagName(), prefix) {
+-		return strings.ReplaceAll(release.GetTagName(), prefix, "")
++func versionFromTag(ver, toolName string) string {
++	if prefix := toolName + "/"; strings.HasPrefix(ver, prefix) {
++		return strings.ReplaceAll(ver, prefix, "")
+ 	}
+-	return release.GetTagName()
++	return ver
+ }
+ 
+ func isValidTagForTool(tag, tool string) bool {
+@@ -52,15 +61,17 @@ func isValidTagForTool(tag, tool string) bool {
+ 	return strings.Contains(tag, tool)
+ }
+ 
+-func (s *latestReleaseVersionFinder) searchLatestVersionPerTool(currentVersion *semver.Version, toolName string) (bool, *version.ReleaseInformation, error) {
+-	release, err := s.r.LatestWithCriteria(minPageSize, isValidTagForTool, toolName)
++func isAtLeast24HoursPast(t time.Time) bool {
++	return !t.IsZero() && time.Since(t) >= time.Hour*24
++}
+ 
++func (f *latestReleaseVersionFinder) searchLatestVersionPerTool(currentVersion *semver.Version) (bool, *version.ReleaseInformation, error) {
++	release, err := f.describer.LatestWithCriteria(minPageSize, isValidTagForTool, f.tool)
+ 	if err != nil || release == nil {
+ 		return false, nil, err
+ 	}
+ 
+-	v, err := semver.NewVersion(versionFromTag(release, toolName))
+-
++	v, err := semver.NewVersion(versionFromTag(release.GetTagName(), f.tool))
+ 	if err != nil {
+ 		return false, nil, err
+ 	}
+@@ -71,33 +82,58 @@ func (s *latestReleaseVersionFinder) searchLatestVersionPerTool(currentVersion *
+ 			PublishedAt: release.GetPublishedAt().Time,
+ 		}, nil
+ 	}
++
++	_ = f.store.SaveLatestVersion(v.Original())
+ 	return false, nil, nil
+ }
+ 
+-func (s *latestReleaseVersionFinder) HasNewVersionAvailable(v, tool string) (newVersionAvailable bool, newVersion string, err error) {
+-	if v == "" {
+-		return false, "", nil
++func (f *latestReleaseVersionFinder) StoredLatestVersionAvailable() (needRefresh bool, foundVersion string, err error) {
++	latestVersionStored, _ := f.store.LoadLatestVersion()
++	v, err := semver.NewVersion(latestVersionStored)
++	// if empty or invalid, fetch from GitHub
++	if err != nil {
++		return true, "", err
+ 	}
+-	svCurrentVersion, err := semver.NewVersion(v)
++	// found a valid version that is higher than latest version, no need to refresh
++	currentVersion, err := semver.NewVersion(f.currentVersion)
+ 	if err != nil {
+ 		return false, "", err
+ 	}
+ 
++	if currentVersion.Compare(v) < 0 {
++		return false, v.Original(), nil
++	}
++	// found a lower or equal latest version, no need to refresh
++	return false, "", nil
++}
++
++func (f *latestReleaseVersionFinder) NewVersionAvailable(isHomebrew bool) (newVersion string, err error) {
++	if f.currentVersion == "" {
++		return "", nil
++	}
++
++	f.currentVersion = versionFromTag(f.currentVersion, f.tool)
++	svCurrentVersion, err := semver.NewVersion(f.currentVersion)
++	if err != nil {
++		return "", err
++	}
++
+ 	if svCurrentVersion.Prerelease() != "" { // ignoring prerelease for code changes against master
+ 		*svCurrentVersion, err = svCurrentVersion.SetPrerelease("")
+ 		if err != nil {
+-			return false, "", err
++			return "", err
+ 		}
+ 	}
+ 
+-	newVersionAvailable, newV, err := s.searchLatestVersionPerTool(svCurrentVersion, tool)
++	newVersionAvailable, newV, err := f.searchLatestVersionPerTool(svCurrentVersion)
+ 	if err != nil {
+-		return false, "", err
++		return "", err
+ 	}
+ 
+-	if newVersionAvailable && (!isHomebrew(tool) || isAtLeast24HoursPast(newV.PublishedAt)) {
+-		return newVersionAvailable, newV.Version, nil
++	if newVersionAvailable && (!isHomebrew || isAtLeast24HoursPast(newV.PublishedAt)) {
++		_ = f.store.SaveLatestVersion(newV.Version)
++		return newV.Version, nil
+ 	}
+ 
+-	return false, "", nil
++	return "", nil
+ }
+diff --git a/internal/latestrelease/finder_test.go b/internal/latestrelease/finder_test.go
+index 8f72eea8a1c..a24dfdb9913 100644
+--- a/internal/latestrelease/finder_test.go
++++ b/internal/latestrelease/finder_test.go
+@@ -17,110 +17,92 @@
+ package latestrelease
+ 
+ import (
+-	"context"
+ 	"fmt"
+ 	"strings"
+ 	"testing"
+ 
+-	"github.com/Masterminds/semver/v3"
+ 	"github.com/golang/mock/gomock"
+-	"github.com/google/go-github/v42/github"
+ 	"github.com/mongodb/mongocli/internal/mocks"
+ 	"github.com/mongodb/mongocli/internal/version"
+ )
+ 
+-func TestOutputOpts_HasNewVersionAvailable(t *testing.T) {
+-	f := false
+-	atlasV := "atlascli/v2.0.0"
+-	mcliV := "mongocli/v2.0.0"
+-	mcliOldV := "v2.0.0"
++func TestOutputOpts_NewVersionAvailable(t *testing.T) {
++	tests := TestCases()
++	for _, tt := range tests {
++		t.Run(fmt.Sprintf("%v / %v", tt.currentVersion, tt.release.GetTagName()), func(t *testing.T) {
++			ctrl := gomock.NewController(t)
++			mockDescriber := mocks.NewMockReleaseVersionDescriber(ctrl)
++			mockStore := mocks.NewMockStore(ctrl)
++			defer ctrl.Finish()
++
++			mockStore.EXPECT().SaveLatestVersion(gomock.Any()).Return(nil)
++
++			mockDescriber.
++				EXPECT().
++				LatestWithCriteria(gomock.Any(), gomock.Any(), gomock.Any()).
++				Return(tt.release, nil).
++				Times(1)
++
++			finder := NewVersionFinder(mockDescriber, mockStore, tt.tool, tt.currentVersion)
++			newV, err := finder.NewVersionAvailable(false)
+ 
++			expectedV := strings.ReplaceAll(tt.release.GetTagName(), tt.tool+"/", "")
++
++			if err != nil {
++				t.Errorf("NewVersionAvailable() unexpected error: %v", err)
++			}
++
++			if newV != "" && (!tt.expectNewVersion || newV != expectedV) {
++				t.Errorf("want: versionAvailable=%v and newV=%v got: versionAvailable=%v and newV=%v.",
++					tt.expectNewVersion, expectedV, newV != "", newV)
++			}
++		})
++	}
++}
++
++func TestOutputOpts_StoredLatestVersionAvailable(t *testing.T) {
+ 	tests := []struct {
+-		tool             string
+-		currentVersion   string
+-		version          string
+-		expectNewVersion bool
+-		release          *github.RepositoryRelease
++		tool           string
++		currentVersion string
++		version        string
++		success        bool
+ 	}{
+ 		{
+-			tool:             "atlascli",
+-			currentVersion:   "v1.0.0",
+-			expectNewVersion: true,
+-			release:          &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
+-		},
+-		{
+-			tool:             "atlascli",
+-			currentVersion:   "v3.0.0",
+-			expectNewVersion: false,
+-			release:          &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
+-		},
+-		{
+-			tool:             "atlascli",
+-			currentVersion:   "v3.0.0-123",
+-			expectNewVersion: false,
+-			release:          &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
++			tool:           version.MongoCLI,
++			currentVersion: "v1.0.0",
++			success:        true,
+ 		},
+ 		{
+-			tool:             "mongocli",
+-			currentVersion:   "v1.0.0",
+-			expectNewVersion: true,
+-			release:          &github.RepositoryRelease{TagName: &mcliOldV, Prerelease: &f, Draft: &f},
++			tool:           version.MongoCLI,
++			currentVersion: "v1",
++			success:        true,
+ 		},
+ 		{
+-			tool:             "mongocli",
+-			currentVersion:   "v1.0.0",
+-			expectNewVersion: true,
+-			release:          &github.RepositoryRelease{TagName: &mcliV, Prerelease: &f, Draft: &f},
++			tool:           version.AtlasCLI,
++			currentVersion: "v2.0.0",
++			success:        true,
+ 		},
+ 		{
+-			tool:             "mongocli",
+-			currentVersion:   "v3.0.0",
+-			expectNewVersion: false,
+-			release:          &github.RepositoryRelease{TagName: &mcliOldV, Prerelease: &f, Draft: &f},
+-		},
+-		{
+-			tool:             "mongocli",
+-			currentVersion:   "v3.0.0-123",
+-			expectNewVersion: false,
+-			release:          &github.RepositoryRelease{TagName: &mcliV, Prerelease: &f, Draft: &f},
++			tool:           version.AtlasCLI,
++			currentVersion: "v2",
++			success:        false,
+ 		},
+ 	}
+ 
+ 	for _, tt := range tests {
+-		t.Run(fmt.Sprintf("%v / %v", tt.currentVersion, tt.release.GetTagName()), func(t *testing.T) {
+-			prevVersion := version.Version
+-			version.Version = tt.currentVersion
+-			defer func() {
+-				version.Version = prevVersion
+-			}()
+-
+-			currVer, _ := semver.NewVersion(tt.currentVersion)
+-			*currVer, _ = currVer.SetPrerelease("")
+-
++		t.Run(fmt.Sprintf("%v / should succeed: %v", tt.currentVersion, tt.success), func(t *testing.T) {
+ 			ctrl := gomock.NewController(t)
+-			mockStore := mocks.NewMockReleaseVersionDescriber(ctrl)
++			mockDescriber := mocks.NewMockReleaseVersionDescriber(ctrl)
++			mockStore := mocks.NewMockStore(ctrl)
+ 			defer ctrl.Finish()
+ 
+-			mockStore.
+-				EXPECT().
+-				LatestWithCriteria(gomock.Any(), gomock.Any(), gomock.Any()).
+-				Return(tt.release, nil).
+-				Times(1)
+-
+-			versionAvailable, newV, err := NewVersionFinder(context.Background(), mockStore).HasNewVersionAvailable(
+-				tt.currentVersion,
+-				tt.tool,
+-			)
++			mockStore.EXPECT().LoadLatestVersion().Return(tt.currentVersion, nil)
+ 
+-			if err != nil {
+-				t.Errorf("HasNewVersionAvailable() unexpected error: %v", err)
+-			}
++			finder := NewVersionFinder(mockDescriber, mockStore, tt.tool, tt.currentVersion)
++			_, _, err := finder.StoredLatestVersionAvailable()
+ 
+-			expectedV := strings.ReplaceAll(tt.release.GetTagName(), tt.tool+"/", "")
+-
+-			if versionAvailable && (!tt.expectNewVersion || newV != expectedV) {
+-				t.Errorf("want: versionAvailable=%v and newV=%v got: versionAvailable=%v and newV=%v.",
+-					tt.expectNewVersion, expectedV, versionAvailable, newV)
++			if err != nil && tt.success {
++				t.Errorf("StoredLatestVersionAvailable() unexpected error: %v", err)
+ 			}
+ 		})
+ 	}
+diff --git a/internal/latestrelease/loadersaver.go b/internal/latestrelease/loadersaver.go
+new file mode 100644
+index 00000000000..d21ebf7bd82
+--- /dev/null
++++ b/internal/latestrelease/loadersaver.go
+@@ -0,0 +1,78 @@
++// Copyright 2022 MongoDB Inc
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package latestrelease
++
++import (
++	"time"
++
++	"github.com/mongodb/mongocli/internal/file"
++	"github.com/spf13/afero"
++)
++
++//go:generate mockgen -destination=../mocks/mock_version_store.go -package=mocks github.com/mongodb/mongocli/internal/latestrelease Store
++
++const (
++	stateFileSubPath = "/rstate.yaml"
++)
++
++type state struct {
++	CheckedForUpdateAt   time.Time `yaml:"checked_for_update_at"`
++	LatestReleaseVersion string    `yaml:"latest_release"`
++}
++
++type LoaderSaver interface {
++	LoadLatestVersion() (string, error)
++	SaveLatestVersion(ver string) error
++}
++
++func NewLoaderSaver(fileSystem afero.Fs, t string) LoaderSaver {
++	return &loaderSaver{fs: fileSystem, tool: t}
++}
++
++type loaderSaver struct {
++	fs   afero.Fs
++	tool string
++}
++
++// LoadLatestVersion will load the latest checked version if it was retrieved in the last 24 hours.
++func (s *loaderSaver) LoadLatestVersion() (string, error) {
++	latestReleaseState := new(state)
++	filePath, err := file.Path(s.tool, stateFileSubPath)
++	if err != nil {
++		return "", err
++	}
++
++	err = file.Load(s.fs, filePath, latestReleaseState)
++	if err != nil {
++		return "", err
++	}
++
++	if latestReleaseState != nil && time.Since(latestReleaseState.CheckedForUpdateAt).Hours() < 24 {
++		return latestReleaseState.LatestReleaseVersion, nil
++	}
++	return "", nil
++}
++
++// SaveLatestVersion will save the latest retrieved version and date it was retrieved.
++func (s *loaderSaver) SaveLatestVersion(ver string) error {
++	data := state{CheckedForUpdateAt: time.Now(), LatestReleaseVersion: ver}
++
++	filePath, err := file.Path(s.tool, stateFileSubPath)
++	if err != nil {
++		return err
++	}
++
++	return file.Save(s.fs, filePath, data)
++}
+diff --git a/internal/latestrelease/loadersaver_test.go b/internal/latestrelease/loadersaver_test.go
+new file mode 100644
+index 00000000000..03d79e94302
+--- /dev/null
++++ b/internal/latestrelease/loadersaver_test.go
+@@ -0,0 +1,88 @@
++// Copyright 2022 MongoDB Inc
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build unit
++// +build unit
++
++package latestrelease
++
++import (
++	"testing"
++
++	"github.com/mongodb/mongocli/internal/file"
++	"github.com/spf13/afero"
++)
++
++func TestFile(t *testing.T) {
++	t.Run("save latest version mcli", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "mongocli")
++
++		err := s.SaveLatestVersion("1.2.3")
++		if err != nil {
++			t.Errorf("LoadLatestVersion() unexpected error: %v", err)
++		}
++	})
++	t.Run("load latest version mcli", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "mongocli")
++
++		path, _ := file.Path("mongocli", stateFileSubPath)
++		_ = afero.WriteFile(appFS, path, []byte(""), 0600)
++
++		v, err := s.LoadLatestVersion()
++		if err != nil || v != "" {
++			t.Errorf("LoadLatestVersion() unexpected error: %v", err)
++		}
++	})
++	t.Run("load latest version mongocli empty", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "mongocli")
++
++		_, err := s.LoadLatestVersion()
++		if err == nil {
++			t.Errorf("LoadLatestVersion() expected error: file not found")
++		}
++	})
++	t.Run("save latest version atlascli", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "atlascli")
++
++		err := s.SaveLatestVersion("1.2.3")
++		if err != nil {
++			t.Errorf("LoadLatestVersion() unexpected error: %v", err)
++		}
++	})
++	t.Run("load latest version atlascli", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "atlascli")
++
++		path, _ := file.Path("atlascli", stateFileSubPath)
++		_ = afero.WriteFile(appFS, path, []byte(""), 0600)
++
++		v, err := s.LoadLatestVersion()
++		if err != nil || v != "" {
++			t.Errorf("LoadLatestVersion() unexpected error: %v", err)
++		}
++	})
++	t.Run("load latest version atlascli empty", func(t *testing.T) {
++		appFS := afero.NewMemMapFs()
++		s := NewLoaderSaver(appFS, "atlascli")
++
++		_, err := s.LoadLatestVersion()
++		if err == nil {
++			t.Errorf("LoadLatestVersion() expected error: file not found")
++		}
++	})
++}
+diff --git a/internal/latestrelease/printer.go b/internal/latestrelease/printer.go
+index a9f615cfd76..c22091cb4f5 100644
+--- a/internal/latestrelease/printer.go
++++ b/internal/latestrelease/printer.go
+@@ -15,112 +15,42 @@
+ package latestrelease
+ 
+ import (
+-	"context"
+ 	"fmt"
+ 	"io"
+-	"os"
+-	"os/exec"
+-	"path/filepath"
+-	"strings"
+-	"time"
+-
+-	"github.com/mongodb/mongocli/internal/version"
+-)
+-
+-const (
+-	minPageSize       = 5
+-	atlasToolFullName = "mongodb-atlas"
+ )
+ 
+ type Printer interface {
+-	PrintNewVersionAvailable(w io.Writer, v, tool, bin string) error
+-}
+-
+-func NewPrinter(ctx context.Context) Printer {
+-	return &printer{c: ctx, finder: NewVersionFinder(ctx, version.NewReleaseVersionDescriber())}
+-}
+-
+-func NewPrinterWithFinder(ctx context.Context, f VersionFinder) Printer {
+-	return &printer{c: ctx, finder: f}
++	PrintNewVersionAvailable(latestVersion, homebrewCommand string) error
+ }
+ 
+-type printer struct {
+-	c      context.Context
+-	finder VersionFinder
+-}
+-
+-func isAtLeast24HoursPast(t time.Time) bool {
+-	return !t.IsZero() && time.Since(t) >= time.Hour*24
+-}
+-
+-func isHomebrew(tool string) bool {
+-	brewFormulaPath, err := homebrewFormulaPath(tool)
+-	if err != nil {
+-		return false
++func NewPrinter(w io.Writer, t, b string) Printer {
++	return &printer{
++		writer: w,
++		tool:   t,
++		bin:    b,
+ 	}
+-
+-	executablePath, err := executableCurrentPath()
+-	if err != nil {
+-		return false
+-	}
+-
+-	return strings.HasPrefix(executablePath, brewFormulaPath)
+ }
+ 
+-func homebrewFormulaPath(tool string) (string, error) {
+-	formula := tool
+-	brewFormulaPathBytes, err := exec.Command("brew", "--prefix", "--installed", formula).Output()
+-	if err != nil {
+-		return "", err
+-	}
+-
+-	brewFormulaPath := strings.TrimSpace(string(brewFormulaPathBytes))
+-
+-	brewFormulaPath, err = filepath.EvalSymlinks(brewFormulaPath)
+-	if err != nil {
+-		return "", err
+-	}
+-
+-	return brewFormulaPath, nil
+-}
+-
+-func executableCurrentPath() (string, error) {
+-	executablePath, err := os.Executable()
+-	if err != nil {
+-		return "", err
+-	}
+-	return filepath.EvalSymlinks(executablePath)
+-}
+-
+-func homebrewCommand(tool string) string {
+-	if strings.Contains(tool, "atlas") {
+-		return atlasToolFullName
+-	}
+-	return tool
++type printer struct {
++	writer io.Writer
++	tool   string
++	bin    string
+ }
+ 
+-func (p *printer) PrintNewVersionAvailable(w io.Writer, v, tool, bin string) error {
+-	newVersionAvailable, latestVersion, err := p.finder.HasNewVersionAvailable(v, tool)
+-
+-	if err != nil {
+-		return err
++func (p *printer) PrintNewVersionAvailable(latestVersion, homebrewCommand string) error {
++	var upgradeInstructions string
++	if homebrewCommand != "" {
++		upgradeInstructions = fmt.Sprintf(`To upgrade, run "brew update && brew upgrade %s".`, homebrewCommand)
++	} else {
++		upgradeInstructions = fmt.Sprintf(`To upgrade, see: https://dochub.mongodb.org/core/%s-install.`, p.tool)
+ 	}
+-	if newVersionAvailable {
+-		var upgradeInstructions string
+-		if isHomebrew(tool) {
+-			upgradeInstructions = fmt.Sprintf(`To upgrade, run "brew update && brew upgrade %s".`, homebrewCommand(tool))
+-		} else {
+-			upgradeInstructions = fmt.Sprintf(`To upgrade, see: https://dochub.mongodb.org/core/%s-install.`, tool)
+-		}
+ 
+-		newVersionTemplate := `
++	newVersionTemplate := `
+ A new version of %s is available '%s'!
+ %s
+ 
+ To disable this alert, run "%s config set skip_update_check true".
+ `
+-		_, err = fmt.Fprintf(w, newVersionTemplate, tool, latestVersion, upgradeInstructions, bin)
+-		return err
+-	}
+-	return nil
++	_, err := fmt.Fprintf(p.writer, newVersionTemplate, p.tool, latestVersion, upgradeInstructions, p.bin)
++	return err
+ }
+diff --git a/internal/latestrelease/printer_test.go b/internal/latestrelease/printer_test.go
+index 460c8a1d7e9..a84a74fcb69 100644
+--- a/internal/latestrelease/printer_test.go
++++ b/internal/latestrelease/printer_test.go
+@@ -18,76 +18,19 @@ package latestrelease
+ 
+ import (
+ 	"bytes"
+-	"context"
+ 	"fmt"
+ 	"strings"
+ 	"testing"
+ 
+-	"github.com/Masterminds/semver/v3"
+-	"github.com/golang/mock/gomock"
+-	"github.com/google/go-github/v42/github"
+-	"github.com/mongodb/mongocli/internal/mocks"
+ 	"github.com/mongodb/mongocli/internal/version"
+ )
+ 
+ func TestOutputOpts_printNewVersionAvailable(t *testing.T) {
+-	f := false
+-	atlasV := "atlascli/v3.0.0"
+-	mcliV := "mongocli/v3.0.0"
+-	mcliOldV := "v3.0.0"
+-
+-	tests := []struct {
+-		tool           string
+-		currentVersion string
+-		version        string
+-		wantPrint      bool
+-		release        *github.RepositoryRelease
+-	}{
+-		{
+-			tool:           "atlascli",
+-			currentVersion: "v1.0.0",
+-			wantPrint:      true,
+-			release:        &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
+-		},
+-		{
+-			tool:           "atlascli",
+-			currentVersion: "v4.0.0",
+-			wantPrint:      false,
+-			release:        &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
+-		},
+-		{
+-			tool:           "atlascli",
+-			currentVersion: "v4.0.0-123",
+-			wantPrint:      false,
+-			release:        &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
+-		},
+-		{
+-			tool:           "mongocli",
+-			currentVersion: "v1.0.0",
+-			wantPrint:      true,
+-			release:        &github.RepositoryRelease{TagName: &mcliOldV, Prerelease: &f, Draft: &f},
+-		},
+-		{
+-			tool:           "mongocli",
+-			currentVersion: "v1.0.0",
+-			wantPrint:      true,
+-			release:        &github.RepositoryRelease{TagName: &mcliV, Prerelease: &f, Draft: &f},
+-		},
+-		{
+-			tool:           "mongocli",
+-			currentVersion: "v4.0.0",
+-			wantPrint:      false,
+-			release:        &github.RepositoryRelease{TagName: &mcliOldV, Prerelease: &f, Draft: &f},
+-		},
+-		{
+-			tool:           "mongocli",
+-			currentVersion: "v4.0.0-123",
+-			wantPrint:      false,
+-			release:        &github.RepositoryRelease{TagName: &mcliV, Prerelease: &f, Draft: &f},
+-		},
+-	}
+-
++	tests := TestCases()
+ 	for _, tt := range tests {
++		if !tt.expectNewVersion {
++			continue
++		}
+ 		t.Run(fmt.Sprintf("%v / %v", tt.currentVersion, tt.release), func(t *testing.T) {
+ 			prevVersion := version.Version
+ 			version.Version = tt.currentVersion
+@@ -102,28 +45,11 @@ func TestOutputOpts_printNewVersionAvailable(t *testing.T) {
+ 				bin = tt.tool
+ 			}
+ 
+-			currVer, _ := semver.NewVersion(tt.currentVersion)
+-			*currVer, _ = currVer.SetPrerelease("")
+-
+-			ctrl := gomock.NewController(t)
+-			mockStore := mocks.NewMockReleaseVersionDescriber(ctrl)
+-			defer ctrl.Finish()
+-
+-			mockStore.
+-				EXPECT().
+-				LatestWithCriteria(gomock.Any(), gomock.Any(), gomock.Any()).
+-				Return(tt.release, nil).
+-				Times(1)
+-
+ 			bufOut := new(bytes.Buffer)
+-			ctx := context.Background()
+-			finder := NewVersionFinder(context.Background(), mockStore)
+-
+-			err := NewPrinterWithFinder(ctx, finder).PrintNewVersionAvailable(
+-				bufOut,
+-				tt.currentVersion,
+-				tt.tool,
+-				bin,
++			v := strings.ReplaceAll(tt.release.GetTagName(), tt.tool+"/", "")
++			err := NewPrinter(bufOut, tt.tool, bin).PrintNewVersionAvailable(
++				v,
++				"",
+ 			)
+ 
+ 			if err != nil {
+@@ -131,13 +57,13 @@ func TestOutputOpts_printNewVersionAvailable(t *testing.T) {
+ 			}
+ 
+ 			want := ""
+-			if tt.wantPrint {
++			if tt.expectNewVersion {
+ 				want = fmt.Sprintf(`
+ A new version of %s is available '%v'!
+ To upgrade, see: https://dochub.mongodb.org/core/%s-install.
+ 
+ To disable this alert, run "%s config set skip_update_check true".
+-`, tt.tool, strings.ReplaceAll(tt.release.GetTagName(), tt.tool+"/", ""), tt.tool, bin)
++`, tt.tool, v, tt.tool, bin)
+ 			}
+ 
+ 			if got := bufOut.String(); got != want {
+diff --git a/internal/latestrelease/test_scenarios.go b/internal/latestrelease/test_scenarios.go
+new file mode 100644
+index 00000000000..60293cd9ee8
+--- /dev/null
++++ b/internal/latestrelease/test_scenarios.go
+@@ -0,0 +1,89 @@
++// Copyright 2022 MongoDB Inc
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package latestrelease
++
++import "github.com/google/go-github/v42/github"
++
++type TestCase struct {
++	tool             string
++	currentVersion   string
++	expectNewVersion bool
++	release          *github.RepositoryRelease
++}
++
++func TestCases() []TestCase {
++	f := false
++	atlasV := "atlascli/v2.0.0"
++	mcliV := "mongocli/v2.0.0"
++	mcliOldV := "v2.0.0"
++
++	tests := []TestCase{
++		{
++			tool:             "atlascli",
++			currentVersion:   "v1.0.0",
++			expectNewVersion: true,
++			release:          &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
++		},
++		{
++			tool:             "atlascli",
++			currentVersion:   "atlascli/v1.0.0",
++			expectNewVersion: true,
++			release:          &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
++		},
++		{
++			tool:             "atlascli",
++			currentVersion:   "v3.0.0",
++			expectNewVersion: false,
++			release:          &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
++		},
++		{
++			tool:             "atlascli",
++			currentVersion:   "v3.0.0-123",
++			expectNewVersion: false,
++			release:          &github.RepositoryRelease{TagName: &atlasV, Prerelease: &f, Draft: &f},
++		},
++		{
++			tool:             "mongocli",
++			currentVersion:   "v1.0.0",
++			expectNewVersion: true,
++			release:          &github.RepositoryRelease{TagName: &mcliOldV, Prerelease: &f, Draft: &f},
++		},
++		{
++			tool:             "mongocli",
++			currentVersion:   "mongocli/v1.0.0",
++			expectNewVersion: true,
++			release:          &github.RepositoryRelease{TagName: &mcliOldV, Prerelease: &f, Draft: &f},
++		},
++		{
++			tool:             "mongocli",
++			currentVersion:   "v1.0.0",
++			expectNewVersion: true,
++			release:          &github.RepositoryRelease{TagName: &mcliV, Prerelease: &f, Draft: &f},
++		},
++		{
++			tool:             "mongocli",
++			currentVersion:   "v3.0.0",
++			expectNewVersion: false,
++			release:          &github.RepositoryRelease{TagName: &mcliOldV, Prerelease: &f, Draft: &f},
++		},
++		{
++			tool:             "mongocli",
++			currentVersion:   "v3.0.0-123",
++			expectNewVersion: false,
++			release:          &github.RepositoryRelease{TagName: &mcliV, Prerelease: &f, Draft: &f},
++		},
++	}
++	return tests
++}
+diff --git a/internal/mocks/mock_brew_store.go b/internal/mocks/mock_brew_store.go
+new file mode 100644
+index 00000000000..5197bc21576
+--- /dev/null
++++ b/internal/mocks/mock_brew_store.go
+@@ -0,0 +1,64 @@
++// Code generated by MockGen. DO NOT EDIT.
++// Source: github.com/mongodb/mongocli/internal/homebrew (interfaces: PathStore)
++
++// Package mocks is a generated GoMock package.
++package mocks
++
++import (
++	reflect "reflect"
++
++	gomock "github.com/golang/mock/gomock"
++)
++
++// MockPathStore is a mock of PathStore interface.
++type MockPathStore struct {
++	ctrl     *gomock.Controller
++	recorder *MockPathStoreMockRecorder
++}
++
++// MockPathStoreMockRecorder is the mock recorder for MockPathStore.
++type MockPathStoreMockRecorder struct {
++	mock *MockPathStore
++}
++
++// NewMockPathStore creates a new mock instance.
++func NewMockPathStore(ctrl *gomock.Controller) *MockPathStore {
++	mock := &MockPathStore{ctrl: ctrl}
++	mock.recorder = &MockPathStoreMockRecorder{mock}
++	return mock
++}
++
++// EXPECT returns an object that allows the caller to indicate expected use.
++func (m *MockPathStore) EXPECT() *MockPathStoreMockRecorder {
++	return m.recorder
++}
++
++// LoadBrewPath mocks base method.
++func (m *MockPathStore) LoadBrewPath() (string, string, error) {
++	m.ctrl.T.Helper()
++	ret := m.ctrl.Call(m, "LoadBrewPath")
++	ret0, _ := ret[0].(string)
++	ret1, _ := ret[1].(string)
++	ret2, _ := ret[2].(error)
++	return ret0, ret1, ret2
++}
++
++// LoadBrewPath indicates an expected call of LoadBrewPath.
++func (mr *MockPathStoreMockRecorder) LoadBrewPath() *gomock.Call {
++	mr.mock.ctrl.T.Helper()
++	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LoadBrewPath", reflect.TypeOf((*MockPathStore)(nil).LoadBrewPath))
++}
++
++// SaveBrewPath mocks base method.
++func (m *MockPathStore) SaveBrewPath(arg0, arg1 string) error {
++	m.ctrl.T.Helper()
++	ret := m.ctrl.Call(m, "SaveBrewPath", arg0, arg1)
++	ret0, _ := ret[0].(error)
++	return ret0
++}
++
++// SaveBrewPath indicates an expected call of SaveBrewPath.
++func (mr *MockPathStoreMockRecorder) SaveBrewPath(arg0, arg1 interface{}) *gomock.Call {
++	mr.mock.ctrl.T.Helper()
++	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveBrewPath", reflect.TypeOf((*MockPathStore)(nil).SaveBrewPath), arg0, arg1)
++}
+diff --git a/internal/mocks/mock_tool_latest_version_finder.go b/internal/mocks/mock_tool_latest_version_finder.go
+deleted file mode 100644
+index 45dff9c3fec..00000000000
+--- a/internal/mocks/mock_tool_latest_version_finder.go
++++ /dev/null
+@@ -1,47 +0,0 @@
+-// Code generated by MockGen. DO NOT EDIT.
+-// Source: github.com/mongodb/mongocli/internal/version (interfaces: LatestVersionFinder)
+-
+-// Package mocks is a generated GoMock package.
+-package mocks
+-
+-import (
+-	io "io"
+-	reflect "reflect"
+-
+-	gomock "github.com/golang/mock/gomock"
+-)
+-
+-// MockLatestVersionFinder is a mock of LatestVersionFinder interface.
+-type MockLatestVersionFinder struct {
+-	ctrl     *gomock.Controller
+-	recorder *MockLatestVersionFinderMockRecorder
+-}
+-
+-// MockLatestVersionFinderMockRecorder is the mock recorder for MockLatestVersionFinder.
+-type MockLatestVersionFinderMockRecorder struct {
+-	mock *MockLatestVersionFinder
+-}
+-
+-// NewMockLatestVersionFinder creates a new mock instance.
+-func NewMockLatestVersionFinder(ctrl *gomock.Controller) *MockLatestVersionFinder {
+-	mock := &MockLatestVersionFinder{ctrl: ctrl}
+-	mock.recorder = &MockLatestVersionFinderMockRecorder{mock}
+-	return mock
+-}
+-
+-// EXPECT returns an object that allows the caller to indicate expected use.
+-func (m *MockLatestVersionFinder) EXPECT() *MockLatestVersionFinderMockRecorder {
+-	return m.recorder
+-}
+-
+-// PrintNewVersionAvailable mocks base method.
+-func (m *MockLatestVersionFinder) PrintNewVersionAvailable(arg0 io.Writer, arg1, arg2 string) {
+-	m.ctrl.T.Helper()
+-	m.ctrl.Call(m, "PrintNewVersionAvailable", arg0, arg1, arg2)
+-}
+-
+-// PrintNewVersionAvailable indicates an expected call of PrintNewVersionAvailable.
+-func (mr *MockLatestVersionFinderMockRecorder) PrintNewVersionAvailable(arg0, arg1, arg2 interface{}) *gomock.Call {
+-	mr.mock.ctrl.T.Helper()
+-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PrintNewVersionAvailable", reflect.TypeOf((*MockLatestVersionFinder)(nil).PrintNewVersionAvailable), arg0, arg1, arg2)
+-}
+diff --git a/internal/mocks/mock_version_store.go b/internal/mocks/mock_version_store.go
+new file mode 100644
+index 00000000000..3bec1175b3a
+--- /dev/null
++++ b/internal/mocks/mock_version_store.go
+@@ -0,0 +1,63 @@
++// Code generated by MockGen. DO NOT EDIT.
++// Source: github.com/mongodb/mongocli/internal/latestrelease (interfaces: Store)
++
++// Package mocks is a generated GoMock package.
++package mocks
++
++import (
++	reflect "reflect"
++
++	gomock "github.com/golang/mock/gomock"
++)
++
++// MockStore is a mock of Store interface.
++type MockStore struct {
++	ctrl     *gomock.Controller
++	recorder *MockStoreMockRecorder
++}
++
++// MockStoreMockRecorder is the mock recorder for MockStore.
++type MockStoreMockRecorder struct {
++	mock *MockStore
++}
++
++// NewMockStore creates a new mock instance.
++func NewMockStore(ctrl *gomock.Controller) *MockStore {
++	mock := &MockStore{ctrl: ctrl}
++	mock.recorder = &MockStoreMockRecorder{mock}
++	return mock
++}
++
++// EXPECT returns an object that allows the caller to indicate expected use.
++func (m *MockStore) EXPECT() *MockStoreMockRecorder {
++	return m.recorder
++}
++
++// LoadLatestVersion mocks base method.
++func (m *MockStore) LoadLatestVersion() (string, error) {
++	m.ctrl.T.Helper()
++	ret := m.ctrl.Call(m, "LoadLatestVersion")
++	ret0, _ := ret[0].(string)
++	ret1, _ := ret[1].(error)
++	return ret0, ret1
++}
++
++// LoadLatestVersion indicates an expected call of LoadLatestVersion.
++func (mr *MockStoreMockRecorder) LoadLatestVersion() *gomock.Call {
++	mr.mock.ctrl.T.Helper()
++	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LoadLatestVersion", reflect.TypeOf((*MockStore)(nil).LoadLatestVersion))
++}
++
++// SaveLatestVersion mocks base method.
++func (m *MockStore) SaveLatestVersion(arg0 string) error {
++	m.ctrl.T.Helper()
++	ret := m.ctrl.Call(m, "SaveLatestVersion", arg0)
++	ret0, _ := ret[0].(error)
++	return ret0
++}
++
++// SaveLatestVersion indicates an expected call of SaveLatestVersion.
++func (mr *MockStoreMockRecorder) SaveLatestVersion(arg0 interface{}) *gomock.Call {
++	mr.mock.ctrl.T.Helper()
++	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveLatestVersion", reflect.TypeOf((*MockStore)(nil).SaveLatestVersion), arg0)
++}
+diff --git a/internal/version/version.go b/internal/version/version.go
+index b168b67cd56..56b76f0e233 100644
+--- a/internal/version/version.go
++++ b/internal/version/version.go
+@@ -17,9 +17,10 @@ package version
+ import "time"
+ 
+ const (
+-	MongoCLI = "mongocli"
+-	AtlasCLI = "atlascli"
+-	owner    = "mongodb"
++	MongoCLI    = "mongocli"
++	AtlasCLI    = "atlascli"
++	AtlasBinary = "atlas"
++	owner       = "mongodb"
+ )
+ 
+ // Version for CLI.

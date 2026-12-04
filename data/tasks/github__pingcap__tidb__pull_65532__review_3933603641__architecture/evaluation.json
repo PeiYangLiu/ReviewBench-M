@@ -1,0 +1,16 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "tests/integrationtest/t/planner/core/issuetest/planner_issue.test",
+    "tests/integrationtest/r/planner/core/issuetest/planner_issue.result"
+  ],
+  "test_command": "set -eu; cd /workspace; tmpdir=$(mktemp -d); trap 'rm -rf \"$tmpdir\"' EXIT; make -j2 server SERVER_OUT=\"$tmpdir/tidb-server\" RACE_FLAG=; cp -a tests/integrationtest \"$tmpdir/integrationtest\"; cd \"$tmpdir/integrationtest\"; ln -s /opt/reviewbench-tools/mysql_tester mysql_tester; TIDB_TEST_STORE_NAME=unistore TIKV_PATH= NEXT_GEN= ./run-tests.sh -b n -s \"$tmpdir/tidb-server\" -t planner/core/issuetest/planner_issue",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline Go repository at /workspace (base image: golang:1.25.6-bookworm); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

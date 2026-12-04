@@ -1,0 +1,393 @@
+diff --git a/runtime/compilers/rillv1/parse_model.go b/runtime/compilers/rillv1/parse_model.go
+index e3f59c7949e0..dde808119ce1 100644
+--- a/runtime/compilers/rillv1/parse_model.go
++++ b/runtime/compilers/rillv1/parse_model.go
+@@ -1,8 +1,14 @@
+ package rillv1
+ 
+ import (
++	"context"
++	"crypto/md5"
++	"encoding/hex"
+ 	"errors"
+ 	"fmt"
++	"io"
++	"os"
++	"path/filepath"
+ 	"strings"
+ 	"time"
+ 
+@@ -34,7 +40,7 @@ type ModelYAML struct {
+ }
+ 
+ // parseModel parses a model definition and adds the resulting resource to p.Resources.
+-func (p *Parser) parseModel(node *Node) error {
++func (p *Parser) parseModel(ctx context.Context, node *Node) error {
+ 	// Parse YAML
+ 	tmp := &ModelYAML{}
+ 	err := p.decodeNodeYAML(node, false, tmp)
+@@ -106,6 +112,44 @@ func (p *Parser) parseModel(node *Node) error {
+ 		inputProps["sql"] = sql
+ 	}
+ 
++	// special handling to mark model as updated when local file changes
++	if inputConnector == "local_file" {
++		c, ok := inputProps["invalidate_on_change"].(bool)
++		invalidateModelOnUpdate := ok && c
++		path, ok := inputProps["path"].(string)
++		if ok && invalidateModelOnUpdate {
++			entries, err := p.Repo.ListRecursive(ctx, path, true)
++			if err == nil && len(entries) > 0 {
++				var localPaths []string
++				root, err := p.Repo.Root(ctx)
++				if err != nil {
++					return err
++				}
++
++				// Update parser's localDataToResourcepath map to track which resources depend on the local file
++				for _, entry := range entries {
++					localPaths = append(localPaths, filepath.Join(root, entry.Path))
++					resources, ok := p.localDataToResourcepath[entry.Path]
++					if !ok {
++						resources = make(map[string]any)
++						p.localDataToResourcepath[entry.Path] = resources
++					}
++					for _, resPath := range node.Paths {
++						resources[resPath] = nil
++					}
++				}
++
++				// Calculate hash of local files
++				hash, err := fileHash(localPaths)
++				if err != nil {
++					return err
++				}
++				// Add hash to input properties so that the model spec is considered updated when the local file changes
++				inputProps["local_files_hash"] = hash
++			}
++		}
++	}
++
+ 	inputPropsPB, err := structpb.NewStruct(inputProps)
+ 	if err != nil {
+ 		return fmt.Errorf(`found invalid input property type: %w`, err)
+@@ -248,3 +292,20 @@ func findLineNumber(text string, pos int) int {
+ 
+ 	return lineNumber
+ }
++
++func fileHash(paths []string) (string, error) {
++	hasher := md5.New()
++	for _, path := range paths {
++		file, err := os.Open(path)
++		if err != nil {
++			return "", err
++		}
++
++		if _, err := io.Copy(hasher, file); err != nil {
++			file.Close()
++			return "", err
++		}
++		file.Close()
++	}
++	return hex.EncodeToString(hasher.Sum(nil)), nil
++}
+diff --git a/runtime/compilers/rillv1/parse_node.go b/runtime/compilers/rillv1/parse_node.go
+index 176c1db3e823..5a4c0bcc0a67 100644
+--- a/runtime/compilers/rillv1/parse_node.go
++++ b/runtime/compilers/rillv1/parse_node.go
+@@ -1,6 +1,7 @@
+ package rillv1
+ 
+ import (
++	"context"
+ 	"errors"
+ 	"fmt"
+ 	"path/filepath"
+@@ -31,12 +32,12 @@ type Node struct {
+ }
+ 
+ // parseNode multiplexes to the appropriate parse function based on the node kind.
+-func (p *Parser) parseNode(node *Node) error {
++func (p *Parser) parseNode(ctx context.Context, node *Node) error {
+ 	switch node.Kind {
+ 	case ResourceKindSource:
+-		return p.parseSource(node)
++		return p.parseSource(ctx, node)
+ 	case ResourceKindModel:
+-		return p.parseModel(node)
++		return p.parseModel(ctx, node)
+ 	case ResourceKindMetricsView:
+ 		return p.parseMetricsView(node)
+ 	case ResourceKindExplore:
+diff --git a/runtime/compilers/rillv1/parse_source.go b/runtime/compilers/rillv1/parse_source.go
+index 617d2040b45d..2c88ff1ac756 100644
+--- a/runtime/compilers/rillv1/parse_source.go
++++ b/runtime/compilers/rillv1/parse_source.go
+@@ -1,6 +1,7 @@
+ package rillv1
+ 
+ import (
++	"context"
+ 	"fmt"
+ 	"strconv"
+ 	"strings"
+@@ -24,7 +25,7 @@ type SourceYAML struct {
+ }
+ 
+ // parseSource parses a source definition and adds the resulting resource to p.Resources.
+-func (p *Parser) parseSource(node *Node) error {
++func (p *Parser) parseSource(ctx context.Context, node *Node) error {
+ 	// Parse YAML
+ 	tmp := &SourceYAML{}
+ 	err := p.decodeNodeYAML(node, false, tmp)
+@@ -43,7 +44,7 @@ func (p *Parser) parseSource(node *Node) error {
+ 
+ 	// If the source has SQL and hasn't specified a connector, we treat it as a model
+ 	if node.SQL != "" && node.ConnectorInferred {
+-		return p.parseModel(node)
++		return p.parseModel(ctx, node)
+ 	}
+ 
+ 	// Add SQL as a property
+diff --git a/runtime/compilers/rillv1/parser.go b/runtime/compilers/rillv1/parser.go
+index 9ef6321717c9..3913b2f2afc3 100644
+--- a/runtime/compilers/rillv1/parser.go
++++ b/runtime/compilers/rillv1/parser.go
+@@ -184,6 +184,9 @@ type Parser struct {
+ 	Resources map[ResourceName]*Resource
+ 	Errors    []*runtimev1.ParseError
+ 
++	// Mapping of local data files to resource paths that depend on them
++	localDataToResourcepath map[string]map[string]any
++
+ 	// Internal state
+ 	resourcesForPath           map[string][]*Resource // Reverse index of Resource.Paths
+ 	resourcesForUnspecifiedRef map[string][]*Resource // Reverse index of Resource.rawRefs where kind=ResourceKindUnspecified
+@@ -275,7 +278,14 @@ func (p *Parser) Reparse(ctx context.Context, paths []string) (*Diff, error) {
+ // IsSkippable returns true if the path will be skipped by Reparse.
+ // It's useful for callers to avoid triggering a reparse when they know the path is not relevant.
+ func (p *Parser) IsSkippable(path string) bool {
+-	return pathIsIgnored(path) || !pathIsYAML(path) && !pathIsSQL(path) && !pathIsDotEnv(path)
++	if pathIsIgnored(path) {
++		return true
++	}
++	_, ok := p.localDataToResourcepath[path]
++	if ok {
++		return false
++	}
++	return !pathIsYAML(path) && !pathIsSQL(path) && !pathIsDotEnv(path)
+ }
+ 
+ // TrackedPathsInDir returns the paths under the given directory that the parser currently has cached results for.
+@@ -301,6 +311,7 @@ func (p *Parser) reload(ctx context.Context) error {
+ 	p.DotEnv = nil
+ 	p.Resources = make(map[ResourceName]*Resource)
+ 	p.Errors = nil
++	p.localDataToResourcepath = make(map[string]map[string]any)
+ 	p.resourcesForPath = make(map[string][]*Resource)
+ 	p.resourcesForUnspecifiedRef = make(map[string][]*Resource)
+ 	p.insertedResources = nil
+@@ -380,6 +391,15 @@ func (p *Parser) reparseExceptRillYAML(ctx context.Context, paths []string) (*Di
+ 			continue
+ 		}
+ 
++		// add paths corresponding to local data files
++		resources, ok := p.localDataToResourcepath[path]
++		if ok {
++			for res := range resources {
++				checkPaths = append(checkPaths, res)
++			}
++			continue
++		}
++
+ 		isSQL := pathIsSQL(path)
+ 		isYAML := pathIsYAML(path)
+ 		isDotEnv := pathIsDotEnv(path)
+@@ -673,7 +693,7 @@ func (p *Parser) parseStemPaths(ctx context.Context, paths []string) error {
+ 	// Parse the SQL/YAML file pair to a Node, then parse the Node to p.Resources.
+ 	node, err := p.parseStem(paths, yamlPath, yaml, sqlPath, sql)
+ 	if err == nil {
+-		err = p.parseNode(node)
++		err = p.parseNode(ctx, node)
+ 	}
+ 
+ 	// Spread error across the node's paths (YAML and/or SQL files)
+diff --git a/runtime/drivers/duckdb/duckdb.go b/runtime/drivers/duckdb/duckdb.go
+index 4f0cafe39d39..142bb64a3daa 100644
+--- a/runtime/drivers/duckdb/duckdb.go
++++ b/runtime/drivers/duckdb/duckdb.go
+@@ -446,6 +446,9 @@ func (c *connection) AsModelExecutor(instanceID string, opts *drivers.ModelExecu
+ 		if w, ok := opts.InputHandle.AsWarehouse(); ok {
+ 			return &warehouseToSelfExecutor{c, w}, true
+ 		}
++		if f, ok := opts.InputHandle.AsFileStore(); ok && opts.InputConnector == "local_file" {
++			return &localFileToSelfExecutor{c, f}, true
++		}
+ 	}
+ 	if opts.InputHandle == c {
+ 		if opts.OutputHandle.Driver() == "file" {
+diff --git a/runtime/drivers/duckdb/model_executor_localfile_self.go b/runtime/drivers/duckdb/model_executor_localfile_self.go
+new file mode 100644
+index 000000000000..3cad5d252517
+--- /dev/null
++++ b/runtime/drivers/duckdb/model_executor_localfile_self.go
+@@ -0,0 +1,128 @@
++package duckdb
++
++import (
++	"context"
++	"fmt"
++
++	"github.com/mitchellh/mapstructure"
++	"github.com/rilldata/rill/runtime/drivers"
++	"github.com/rilldata/rill/runtime/pkg/fileutil"
++)
++
++type localFileToSelfExecutor struct {
++	c    *connection
++	from drivers.FileStore
++}
++
++var _ drivers.ModelExecutor = &localFileToSelfExecutor{}
++
++type inputProps struct {
++	InvalidateOnChange bool           `mapstructure:"invalidate_on_change"`
++	Format             string         `mapstructure:"format"`
++	DuckDB             map[string]any `mapstructure:"duckdb"`
++}
++
++func (p *inputProps) Validate() error {
++	return nil
++}
++
++func (e *localFileToSelfExecutor) Concurrency(desired int) (int, bool) {
++	if desired > 1 {
++		return 0, false
++	}
++	return 1, true
++}
++
++func (e *localFileToSelfExecutor) Execute(ctx context.Context, opts *drivers.ModelExecuteOptions) (*drivers.ModelResult, error) {
++	inputProps := &inputProps{}
++	if err := mapstructure.WeakDecode(opts.InputProperties, inputProps); err != nil {
++		return nil, fmt.Errorf("failed to parse input properties: %w", err)
++	}
++	if err := inputProps.Validate(); err != nil {
++		return nil, fmt.Errorf("invalid input properties: %w", err)
++	}
++
++	outputProps := &ModelOutputProperties{}
++	if err := mapstructure.WeakDecode(opts.OutputProperties, outputProps); err != nil {
++		return nil, fmt.Errorf("failed to parse output properties: %w", err)
++	}
++	if err := outputProps.Validate(opts); err != nil {
++		return nil, fmt.Errorf("invalid output properties: %w", err)
++	}
++
++	usedModelName := false
++	if outputProps.Table == "" {
++		outputProps.Table = opts.ModelName
++		usedModelName = true
++	}
++
++	materialize := true
++	if outputProps.Materialize != nil {
++		materialize = *outputProps.Materialize
++	}
++
++	asView := !materialize
++	tableName := outputProps.Table
++
++	// Prepare for ingesting into the staging view/table.
++	// NOTE: This intentionally drops the end table if not staging changes.
++	stagingTableName := tableName
++	if opts.Env.StageChanges {
++		stagingTableName = stagingTableNameFor(tableName)
++	}
++	if t, err := e.c.InformationSchema().Lookup(ctx, "", "", stagingTableName); err == nil {
++		_ = e.c.DropTable(ctx, stagingTableName, t.View)
++	}
++
++	// get the local file path
++	localPaths, err := e.from.FilePaths(ctx, opts.InputProperties)
++	if err != nil {
++		return nil, err
++	}
++	if len(localPaths) == 0 {
++		return nil, fmt.Errorf("no files to ingest")
++	}
++
++	if inputProps.Format == "" {
++		inputProps.Format = fileutil.FullExt(localPaths[0])
++	}
++
++	from, err := sourceReader(localPaths, inputProps.Format, inputProps.DuckDB)
++	if err != nil {
++		return nil, err
++	}
++
++	// create the table
++	err = e.c.CreateTableAsSelect(ctx, stagingTableName, asView, "SELECT * FROM "+from, nil)
++	if err != nil {
++		_ = e.c.DropTable(ctx, stagingTableName, asView)
++		return nil, fmt.Errorf("failed to create model: %w", err)
++	}
++
++	// Rename the staging table to the final table name
++	if stagingTableName != tableName {
++		err = olapForceRenameTable(ctx, e.c, stagingTableName, asView, tableName)
++		if err != nil {
++			return nil, fmt.Errorf("failed to rename staged model: %w", err)
++		}
++	}
++
++	// Build result props
++	resultProps := &ModelResultProperties{
++		Table:         tableName,
++		View:          asView,
++		UsedModelName: usedModelName,
++	}
++	resultPropsMap := map[string]interface{}{}
++	err = mapstructure.WeakDecode(resultProps, &resultPropsMap)
++	if err != nil {
++		return nil, fmt.Errorf("failed to encode result properties: %w", err)
++	}
++
++	// Done
++	return &drivers.ModelResult{
++		Connector:  opts.OutputConnector,
++		Properties: resultPropsMap,
++		Table:      tableName,
++	}, nil
++}
+diff --git a/runtime/drivers/file/repo.go b/runtime/drivers/file/repo.go
+index c99a31a158a0..fc764030f8d3 100644
+--- a/runtime/drivers/file/repo.go
++++ b/runtime/drivers/file/repo.go
+@@ -16,7 +16,7 @@ import (
+ 
+ // Driver implements drivers.RepoStore.
+ func (c *connection) Driver() string {
+-	return "file"
++	return c.driverName
+ }
+ 
+ // Root implements drivers.RepoStore.
+diff --git a/runtime/drivers/repo_test.go b/runtime/drivers/repo_test.go
+index 098400ef21c3..35ba14ce8bfe 100644
+--- a/runtime/drivers/repo_test.go
++++ b/runtime/drivers/repo_test.go
+@@ -30,6 +30,12 @@ func testRepo(t *testing.T, repo drivers.RepoStore) {
+ 		{"/nested/bar.sql", false},
+ 	}, files)
+ 
++	files, err = repo.ListRecursive(ctx, "/foo.sql", true)
++	require.NoError(t, err)
++	require.Equal(t, []drivers.DirEntry{
++		{"/foo.sql", false},
++	}, files)
++
+ 	files, err = repo.ListRecursive(ctx, "/**", true)
+ 	require.NoError(t, err)
+ 	require.Equal(t, []drivers.DirEntry{

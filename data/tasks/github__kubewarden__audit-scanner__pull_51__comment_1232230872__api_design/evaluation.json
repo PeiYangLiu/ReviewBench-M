@@ -1,0 +1,19 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "internal/report/*.go",
+    "internal/report/**/*.go"
+  ],
+  "test_files": [
+    "internal/report/sessionoracle/session_oracle_test.go"
+  ],
+  "allow_test_callsite_sync_files": [
+    "internal/report/store_test.go"
+  ],
+  "test_command": "sh /opt/oracle/test.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Go 1.22.2; /workspace exact start_sha; grader copies oracle/ to /opt/oracle, never solver. Run original session oracle via sh /opt/oracle/test.sh with --network=none. Dependencies prefetched during build; GOTOOLCHAIN=local. {\"dependencies\": \"Public Go modules use the repository-pinned graph and controller-runtime's in-memory fake client.\", \"toolchain\": \"System Go 1.22.2\"}",
+  "apply_oracle_repairs": true
+}

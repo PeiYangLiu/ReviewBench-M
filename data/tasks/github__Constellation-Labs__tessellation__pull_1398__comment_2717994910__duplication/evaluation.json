@@ -1,0 +1,36 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "modules/shared/src/main/scala/*.scala"
+  ],
+  "test_files": [
+    "**/*Spec.scala",
+    "**/*Suite.scala",
+    "**/*Test.java",
+    "**/*Test.kt",
+    "**/*Test.scala",
+    "**/*Tests.java",
+    "**/fixtures/**",
+    "**/src/androidTest/**",
+    "**/src/integrationTest/**",
+    "**/src/test/**",
+    "**/src/testFixtures/**",
+    "**/test/**",
+    "**/testdata/**",
+    "**/tests/**",
+    "modules/shared/src/test/scala/io/constellationnetwork/json/JsonBinarySerializerSuite.scala",
+    "modules/shared/src/test/scala/io/constellationnetwork/json/JsonBrotliBinarySerializerSuite.scala",
+    "modules/shared/src/test/scala/io/constellationnetwork/merkletree/MerkleTreeValidatorSuite.scala",
+    "modules/shared/src/test/scala/io/constellationnetwork/schema/GlobalSnapshotSchemaMigrationSuite.scala",
+    "modules/shared/src/test/scala/io/constellationnetwork/security/mpt/GlobalStateProofPatternsSuite.scala",
+    "modules/shared/src/test/scala/io/constellationnetwork/security/mpt/ProducerProverIntegrationSuite.scala",
+    "test/**",
+    "tests/**"
+  ],
+  "test_command": "/opt/sbt/bin/sbt -batch 'testOnly *GlobalSnapshotSchemaMigrationSuite *JsonBinarySerializerSuite *MerkleTreeValidatorSuite *JsonBrotliBinarySerializerSuite *GlobalStateProofPatternsSuite *ProducerProverIntegrationSuite'",
+  "test_timeout_seconds": 7200,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "JDK 21; sbt; fresh git 726b161f65eda65f3b18c1d4b1e5ff9c4668f236 at /workspace. Oracle fixtures are grader-only at /opt/oracle.",
+  "apply_oracle_repairs": true
+}

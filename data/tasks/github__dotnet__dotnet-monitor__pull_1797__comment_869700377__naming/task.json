@@ -1,0 +1,14 @@
+{
+  "id": "github__dotnet__dotnet-monitor__pull_1797__comment_869700377__naming",
+  "repo": "dotnet/dotnet-monitor",
+  "start_sha": "3acac9758d8041cd66fdd546651524ffee4ae60d",
+  "locality": {
+    "diff_hunk": "@@ -0,0 +1,147 @@\n+﻿// Licensed to the .NET Foundation under one or more agreements.\n+// The .NET Foundation licenses this file to you under the MIT license.\n+// See the LICENSE file in the project root for more information.\n+\n+using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Options;\n+using Microsoft.Extensions.Configuration;\n+using Microsoft.Extensions.Logging;\n+using Microsoft.Extensions.Options;\n+using System.Collections.Generic;\n+using System.Linq;\n+\n+namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Configuration\n+{\n+    internal sealed class CollectionRulePostConfigureOptions :\n+        IPostConfigureOptions<CollectionRuleOptions>\n+    {\n+        private readonly IOptionsMonitor<CustomShortcutOptions> _shortcutOptions;\n+        private readonly IConfiguration _configuration;\n+        private readonly ILogger<CollectionRulePostConfigureOptions> _logger;\n+\n+        public CollectionRulePostConfigureOptions(\n+            IOptionsMonitor<CustomShortcutOptions> shortcutOptions,\n+            IConfiguration configuration,\n+            ILogger<CollectionRulePostConfigureOptions> logger)\n+        {\n+            _shortcutOptions = shortcutOptions;\n+            _configuration = configuration;\n+            _logger = logger;\n+        }\n+\n+        public void PostConfigure(string name, CollectionRuleOptions options)",
+    "line": 31,
+    "path": "src/Tools/dotnet-monitor/CollectionRules/Configuration/CollectionRulePostConfigureNamedOptions.cs",
+    "start_line": 31
+  },
+  "category": "naming",
+  "task_instruction": "This is doing some complicated math and relying on configuration binding to not bind if the trigger/action/etc is not fully specified. This can be simplified by doing something like: - In `CollectionRuleConfigureNamedOptions`, remove the `BindTriggerSettings` and `BindActionSettings` methods/calls and move them to this class. That class will only bind the `CollectionRuleOptions` instance to the collection rule configuration section. - Instead of calculating where something was fulfilled or not, just clear each of the lists on `CollectionRuleOptions`. For each child section in each list section, either (1) if the section doesn't have a body, then assign the body from corresponding shortcut options, or (2) bind and call `BindXSettings` method as usual. There's no math involved in determining the order of items or where to insert new items.",
+  "inferred_language": "C#"
+}

@@ -1,0 +1,32 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "diesel_derives/tests/as_changeset.rs",
+    "diesel_derives/tests/as_expression.rs",
+    "diesel_derives/tests/associations.rs",
+    "diesel_derives/tests/auto_type.rs",
+    "diesel_derives/tests/helpers.rs",
+    "diesel_derives/tests/identifiable.rs",
+    "diesel_derives/tests/insertable.rs",
+    "diesel_derives/tests/multiconnection.rs",
+    "diesel_derives/tests/queryable.rs",
+    "diesel_derives/tests/queryable_by_name.rs",
+    "diesel_derives/tests/schema.rs",
+    "diesel_derives/tests/selectable.rs",
+    "diesel_derives/tests/tests.rs"
+  ],
+  "allow_test_callsite_sync_files": [
+    "diesel_derives/tests/as_changeset.rs"
+  ],
+  "setup_command": "if ! grep -q '^extern crate alloc;' diesel/src/lib.rs; then sed -i '/^extern crate diesel_derives;/i extern crate alloc;' diesel/src/lib.rs; fi",
+  "test_command": "(pg_ctlcluster 15 main start || pg_isready -q) && cargo test --offline -j2 -p diesel_derives --test tests --features diesel/postgres,postgres -- --test-threads=1 || exit 1",
+  "test_timeout_seconds": 1800,
+  "min_executed_tests": 87,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline Rust repository at /workspace (base image: rust:1.95.0-bookworm); local services installed: PostgreSQL; dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

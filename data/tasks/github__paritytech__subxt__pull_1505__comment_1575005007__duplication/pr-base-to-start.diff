@@ -1,0 +1,1969 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index e6f186250dd..54a9466f933 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2407,6 +2407,7 @@ dependencies = [
+  "jsonrpsee-core",
+  "jsonrpsee-http-client",
+  "jsonrpsee-types",
++ "jsonrpsee-wasm-client",
+  "jsonrpsee-ws-client",
+ ]
+ 
+@@ -2490,6 +2491,17 @@ dependencies = [
+  "thiserror",
+ ]
+ 
++[[package]]
++name = "jsonrpsee-wasm-client"
++version = "0.22.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7cf8dcee48f383e24957e238240f997ec317ba358b4e6d2e8be3f745bcdabdb5"
++dependencies = [
++ "jsonrpsee-client-transport",
++ "jsonrpsee-core",
++ "jsonrpsee-types",
++]
++
+ [[package]]
+ name = "jsonrpsee-ws-client"
+ version = "0.22.4"
+@@ -3415,6 +3427,7 @@ dependencies = [
+  "thiserror",
+  "tokio",
+  "tracing",
++ "wasm-bindgen-futures",
+ ]
+ 
+ [[package]]
+diff --git a/subxt/Cargo.toml b/subxt/Cargo.toml
+index a8fd772ff33..72e4610683f 100644
+--- a/subxt/Cargo.toml
++++ b/subxt/Cargo.toml
+@@ -28,7 +28,7 @@ native = [
+     "jsonrpsee?/async-client",
+     "jsonrpsee?/client-ws-transport-native-tls",
+     "subxt-lightclient?/native",
+-    "tokio-util"
++    "tokio-util",
+ ]
+ 
+ # Enable this for web/wasm builds.
+@@ -39,7 +39,8 @@ web = [
+     "getrandom/js",
+     "subxt-lightclient?/web",
+     "subxt-macro/web",
+-    "instant/wasm-bindgen"
++    "instant/wasm-bindgen",
++    "reconnecting-jsonrpsee-ws-client?/web",
+ ]
+ 
+ # Enable this to use the reconnecting rpc client
+@@ -137,8 +138,13 @@ path = "examples/light_client_local_node.rs"
+ required-features = ["unstable-light-client", "jsonrpsee", "native"]
+ 
+ [[example]]
+-name = "reconnecting_rpc_client"
+-path = "examples/reconnecting_rpc_client.rs"
++name = "legacy_reconnecting_rpc_client"
++path = "examples/legacy_reconnecting_rpc_client.rs"
++required-features = ["unstable-reconnecting-rpc-client"]
++
++[[example]]
++name = "unstable_reconnecting_rpc_client"
++path = "examples/unstable_reconnecting_rpc_client.rs"
+ required-features = ["unstable-reconnecting-rpc-client"]
+ 
+ [package.metadata.docs.rs]
+@@ -146,4 +152,4 @@ features = ["default", "substrate-compat", "unstable-light-client"]
+ rustdoc-args = ["--cfg", "docsrs"]
+ 
+ [package.metadata.playground]
+-features = ["default", "substrate-compat", "unstable-light-client"]
+\ No newline at end of file
++features = ["default", "substrate-compat", "unstable-light-client"]
+diff --git a/subxt/examples/legacy_reconnecting_rpc_client.rs b/subxt/examples/legacy_reconnecting_rpc_client.rs
+new file mode 100644
+index 00000000000..f859e641b90
+--- /dev/null
++++ b/subxt/examples/legacy_reconnecting_rpc_client.rs
+@@ -0,0 +1,150 @@
++//! Example to utilize the `reconnecting rpc client` in subxt
++//! which hidden behind behind `--feature unstable-reconnecting-rpc-client`
++//!
++//! To utilize full logs from the RPC client use:
++//! `RUST_LOG="jsonrpsee=trace,reconnecting_jsonrpsee_ws_client=trace"`
++
++#![allow(missing_docs)]
++
++use std::sync::Arc;
++use std::time::Duration;
++
++use subxt::backend::legacy::LegacyBackend;
++use subxt::backend::rpc::reconnecting_rpc_client::{Client, ExponentialBackoff};
++use subxt::backend::rpc::RpcClient;
++use subxt::error::Error;
++use subxt::tx::TxStatus;
++use subxt::{OnlineClient, PolkadotConfig};
++use subxt_signer::sr25519::dev;
++
++// Generate an interface that we can use from the node's metadata.
++#[subxt::subxt(runtime_metadata_path = "../artifacts/polkadot_metadata_small.scale")]
++pub mod polkadot {}
++
++#[tokio::main]
++async fn main() -> Result<(), Box<dyn std::error::Error>> {
++    tracing_subscriber::fmt::init();
++
++    // Create a new client automatic reconnection/retry.
++    let rpc = Arc::new(
++        Client::builder()
++            // Retry reconnections and calls with exponential backoff.
++            .retry_policy(ExponentialBackoff::from_millis(10).max_delay(Duration::from_secs(10)))
++            .build("ws://localhost:9944".to_string())
++            .await?,
++    );
++
++    let backend: LegacyBackend<PolkadotConfig> =
++        LegacyBackend::builder().build(RpcClient::new(rpc.clone()));
++
++    let api: OnlineClient<PolkadotConfig> = OnlineClient::from_backend(Arc::new(backend)).await?;
++
++    // Print when the RPC client starts to reconnect.
++    tokio::spawn(async move {
++        loop {
++            rpc.reconnect_started().await;
++            let now = std::time::Instant::now();
++            rpc.reconnected().await;
++            println!(
++                "RPC client reconnection took `{}s`",
++                now.elapsed().as_secs()
++            );
++        }
++    });
++
++    tokio::spawn(subscribe_runtime_versions(api.clone()));
++    tokio::spawn(subscribe_to_blocks(api.clone()));
++
++    submit_retry_transaction(&api).await?;
++
++    Ok(())
++}
++
++async fn subscribe_runtime_versions(api: OnlineClient<PolkadotConfig>) -> Result<(), Error> {
++    let mut sub = api.backend().stream_runtime_version().await?;
++
++    while let Some(rt) = sub.next().await {
++        println!("runtime: {:?}", rt);
++    }
++
++    Ok(())
++}
++
++// The retry-able rpc backend will re-run this until it's succesful.
++async fn subscribe_to_blocks(api: OnlineClient<PolkadotConfig>) -> Result<(), Error> {
++    let mut blocks_sub = api.blocks().subscribe_finalized().await?;
++
++    // For each block, print a bunch of information about it:
++    // This is automatically re-start when the unstable backend is re-started.
++    while let Some(block) = blocks_sub.next().await {
++        let block = match block {
++            Ok(b) => b,
++            // This is re-started automatically when it reconnects.
++            Err(e) => {
++                return Err(e.into());
++            }
++        };
++
++        let block_number = block.number();
++        let block_hash = block.hash();
++
++        println!("Block #{block_number} ({block_hash})");
++    }
++
++    Ok(())
++}
++
++// Submit the balance transfer extrinsic from Alice and wait for it to be successful
++// and in a finalized block.
++//
++// If the balance transfer failed because the RPC connection was closed, it's retried.
++//
++// This differ from the blocks API and this is not re-started on reconnect.
++// Build a balance transfer extrinsic.
++async fn submit_retry_transaction(api: &OnlineClient<PolkadotConfig>) -> Result<(), Error> {
++    let dest = dev::bob().public_key().into();
++    let tx = polkadot::tx().balances().transfer_allow_death(dest, 10_000);
++
++    let mut tx_status = api
++        .tx()
++        .sign_and_submit_then_watch_default(&tx, &dev::alice())
++        .await?;
++
++    while let Some(status) = tx_status.next().await {
++        match status {
++            // It's finalized in a block!
++            Ok(TxStatus::InFinalizedBlock(in_block)) => {
++                let events = in_block.wait_for_success().await?;
++                let transfer_event = events.find_first::<polkadot::balances::events::Transfer>()?;
++
++                if transfer_event.is_some() {
++                    println!("Balance transfer success");
++                } else {
++                    println!("Failed to find Balances::Transfer Event");
++                }
++                return Ok(());
++            }
++            // Just log any other status we encounter:
++            //
++            // In this example we emit some important status handling for
++            // here such as Dropped, Invalid etc....
++            Ok(_) => {
++                println!("New status");
++            }
++            Err(err) => {
++                if err.is_disconnected_will_reconnect() {
++                    // This is not a good idea but just an example
++                    // how to re-submit transaction if the connection was lost.
++                    tx_status = api
++                        .tx()
++                        .sign_and_submit_then_watch_default(&tx, &dev::alice())
++                        .await?;
++                } else {
++                    return Err(err.into());
++                }
++            }
++        }
++    }
++
++    Ok(())
++}
+diff --git a/subxt/examples/reconnecting_rpc_client.rs b/subxt/examples/reconnecting_rpc_client.rs
+deleted file mode 100644
+index b21be899f67..00000000000
+--- a/subxt/examples/reconnecting_rpc_client.rs
++++ /dev/null
+@@ -1,73 +0,0 @@
+-//! Example to utilize the `reconnecting rpc client` in subxt
+-//! which hidden behind behind `--feature unstable-reconnecting-rpc-client`
+-//!
+-//! To utilize full logs from the RPC client use:
+-//! `RUST_LOG="jsonrpsee=trace,reconnecting_jsonrpsee_ws_client=trace"`
+-
+-#![allow(missing_docs)]
+-
+-use std::time::Duration;
+-
+-use subxt::backend::rpc::reconnecting_rpc_client::{Client, ExponentialBackoff, PingConfig};
+-use subxt::backend::rpc::RpcClient;
+-use subxt::error::{Error, RpcError};
+-use subxt::{OnlineClient, PolkadotConfig};
+-
+-// Generate an interface that we can use from the node's metadata.
+-#[subxt::subxt(runtime_metadata_path = "../artifacts/polkadot_metadata_small.scale")]
+-pub mod polkadot {}
+-
+-#[tokio::main]
+-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+-    tracing_subscriber::fmt::init();
+-
+-    // Create a new client with with a reconnecting RPC client.
+-    let rpc = Client::builder()
+-        // Reconnect with exponential backoff
+-        //
+-        // This API is "iterator-like" so one could limit it to only
+-        // reconnect x times and then quit.
+-        .retry_policy(ExponentialBackoff::from_millis(100).max_delay(Duration::from_secs(10)))
+-        // Send period WebSocket pings/pongs every 6th second and if it's not ACK:ed in 30 seconds
+-        // then disconnect.
+-        //
+-        // This is just a way to ensure that the connection isn't idle if no message is sent that often
+-        .enable_ws_ping(
+-            PingConfig::new()
+-                .ping_interval(Duration::from_secs(6))
+-                .inactive_limit(Duration::from_secs(30)),
+-        )
+-        // There are other configurations as well that can be found here:
+-        // <https://docs.rs/reconnecting-jsonrpsee-ws-client/latest/reconnecting_jsonrpsee_ws_client/struct.ClientBuilder.html>
+-        .build("ws://localhost:9944".to_string())
+-        .await?;
+-
+-    let api: OnlineClient<PolkadotConfig> =
+-        OnlineClient::from_rpc_client(RpcClient::new(rpc.clone())).await?;
+-
+-    // Subscribe to all finalized blocks:
+-    let mut blocks_sub = api.blocks().subscribe_finalized().await?;
+-
+-    // For each block, print a bunch of information about it:
+-    while let Some(block) = blocks_sub.next().await {
+-        let block = match block {
+-            Ok(b) => b,
+-            Err(Error::Rpc(RpcError::DisconnectedWillReconnect(err))) => {
+-                println!("{err}");
+-                continue;
+-            }
+-            Err(e) => {
+-                return Err(e.into());
+-            }
+-        };
+-
+-        let block_number = block.header().number;
+-        let block_hash = block.hash();
+-
+-        println!("Block #{block_number} ({block_hash})");
+-    }
+-
+-    println!("RPC client reconnected `{}` times", rpc.reconnect_count());
+-
+-    Ok(())
+-}
+diff --git a/subxt/examples/unstable_reconnecting_rpc_client.rs b/subxt/examples/unstable_reconnecting_rpc_client.rs
+new file mode 100644
+index 00000000000..c70c0eb6832
+--- /dev/null
++++ b/subxt/examples/unstable_reconnecting_rpc_client.rs
+@@ -0,0 +1,161 @@
++//! Example to utilize the `reconnecting rpc client` in subxt
++//! which hidden behind behind `--feature unstable-reconnecting-rpc-client`
++//!
++//! To utilize full logs from the RPC client use:
++//! `RUST_LOG="jsonrpsee=trace,reconnecting_jsonrpsee_ws_client=trace"`
++
++#![allow(missing_docs)]
++
++use std::sync::Arc;
++use std::time::Duration;
++
++use futures::StreamExt;
++use subxt::backend::rpc::reconnecting_rpc_client::{Client, ExponentialBackoff};
++use subxt::backend::rpc::RpcClient;
++use subxt::backend::unstable::{UnstableBackend, UnstableBackendDriver};
++use subxt::error::Error;
++use subxt::tx::TxStatus;
++use subxt::{OnlineClient, PolkadotConfig};
++use subxt_signer::sr25519::dev;
++
++// Generate an interface that we can use from the node's metadata.
++#[subxt::subxt(runtime_metadata_path = "../artifacts/polkadot_metadata_small.scale")]
++pub mod polkadot {}
++
++#[tokio::main]
++async fn main() -> Result<(), Box<dyn std::error::Error>> {
++    tracing_subscriber::fmt::init();
++
++    // Use a reconnecting RPC client.
++    let rpc = Arc::new(
++        Client::builder()
++            // Retry re-connections with exponential backoff.
++            .retry_policy(ExponentialBackoff::from_millis(10).max_delay(Duration::from_secs(10)))
++            .build("ws://localhost:9944".to_string())
++            .await?,
++    );
++
++    let r = RpcClient::new(rpc.clone());
++    let (backend, driver) = UnstableBackend::builder().build(r.clone());
++
++    // The unstable backend needs driving:
++    tokio::spawn(drive_rpc_backend(driver));
++
++    // Print when the RPC client starts to reconnect.
++    tokio::spawn(async move {
++        loop {
++            rpc.reconnect_started().await;
++            let now = std::time::Instant::now();
++            rpc.reconnected().await;
++            println!(
++                "RPC client reconnection took `{}s`",
++                now.elapsed().as_secs()
++            );
++        }
++    });
++
++    let api: OnlineClient<PolkadotConfig> = OnlineClient::from_backend(Arc::new(backend)).await?;
++
++    tokio::spawn(subscribe_runtime_versions(api.clone()));
++    tokio::spawn(subscribe_to_blocks(api.clone()));
++    submit_retry_transaction(&api).await?;
++
++    Ok(())
++}
++
++async fn drive_rpc_backend(mut driver: UnstableBackendDriver<PolkadotConfig>) {
++    while let Some(val) = driver.next().await {
++        if let Err(e) = val {
++            eprintln!("Error driving unstable backend: {e}; terminating client");
++        }
++    }
++}
++
++async fn subscribe_runtime_versions(api: OnlineClient<PolkadotConfig>) -> Result<(), Error> {
++    let mut sub = api.backend().stream_runtime_version().await?;
++
++    while let Some(rt) = sub.next().await {
++        println!("runtime: {:?}", rt);
++    }
++
++    Ok(())
++}
++
++// The retry-able rpc backend will re-run this until it's successful.
++async fn subscribe_to_blocks(api: OnlineClient<PolkadotConfig>) -> Result<(), Error> {
++    let mut blocks_sub = api.blocks().subscribe_finalized().await?;
++
++    // For each block, print a bunch of information about it:
++    // This is automatically re-start when the unstable backend is re-started.
++    while let Some(block) = blocks_sub.next().await {
++        let block = match block {
++            Ok(b) => b,
++            // This is re-started automatically when it reconnects.
++            Err(e) => {
++                return Err(e.into());
++            }
++        };
++
++        let block_number = block.number();
++        let block_hash = block.hash();
++
++        println!("Block #{block_number} ({block_hash})");
++    }
++
++    Ok(())
++}
++
++// Submit the balance transfer extrinsic from Alice and wait for it to be successful
++// and in a finalized block.
++//
++// If the balance transfer failed because the RPC connection was closed, it's retried.
++//
++// This differ from the blocks API and this is not re-started on reconnect.
++// Build a balance transfer extrinsic.
++async fn submit_retry_transaction(api: &OnlineClient<PolkadotConfig>) -> Result<(), Error> {
++    let dest = dev::bob().public_key().into();
++    let tx = polkadot::tx().balances().transfer_allow_death(dest, 10_000);
++
++    let mut tx_status = api
++        .tx()
++        .sign_and_submit_then_watch_default(&tx, &dev::alice())
++        .await?;
++
++    while let Some(status) = tx_status.next().await {
++        match status {
++            // It's finalized in a block!
++            Ok(TxStatus::InFinalizedBlock(in_block)) => {
++                let events = in_block.wait_for_success().await?;
++                let transfer_event = events.find_first::<polkadot::balances::events::Transfer>()?;
++
++                if transfer_event.is_some() {
++                    println!("Balance transfer success");
++                } else {
++                    println!("Failed to find Balances::Transfer Event");
++                }
++                return Ok(());
++            }
++            // Just log any other status we encounter:
++            //
++            // In this example we emit some important status handling for
++            // here such as Dropped, Invalid etc....
++            Ok(_) => {
++                println!("New status");
++            }
++            Err(err) => {
++                if err.is_disconnected_will_reconnect() {
++                    // This is not a good idea but just an example
++                    // how to re-submit transaction if the connection was lost.
++                    tx_status = api
++                        .tx()
++                        .sign_and_submit_then_watch_default(&tx, &dev::alice())
++                        .await?;
++                } else {
++                    return Err(err.into());
++                }
++            }
++        }
++    }
++
++    Ok(())
++}
+diff --git a/subxt/src/backend/legacy/mod.rs b/subxt/src/backend/legacy/mod.rs
+index 425cf0c8bfa..2fe248a8d60 100644
+--- a/subxt/src/backend/legacy/mod.rs
++++ b/subxt/src/backend/legacy/mod.rs
+@@ -22,6 +22,8 @@ use std::task::{Context, Poll};
+ // Expose the RPC methods.
+ pub use rpc_methods::LegacyRpcMethods;
+ 
++use super::utils::{retry, RetrySubscription};
++
+ /// Configure and build an [`LegacyBackend`].
+ pub struct LegacyBackendBuilder<T> {
+     storage_page_size: u32,
+@@ -77,6 +79,40 @@ impl<T: Config> LegacyBackend<T> {
+ 
+ impl<T: Config> super::sealed::Sealed for LegacyBackend<T> {}
+ 
++impl<T: Config> LegacyBackend<T> {
++    async fn subscribe_finalized(
++        &self,
++    ) -> Result<StreamOfResults<(T::Header, BlockRef<T::Hash>)>, Error> {
++        retry(|| async {
++            let sub = self.methods.chain_subscribe_finalized_heads().await?;
++
++            // Get the last finalized block immediately so that the stream will emit every finalized block after this.
++            let last_finalized_block_ref = self.latest_finalized_block_ref().await?;
++            let last_finalized_block_num = self
++                .block_header(last_finalized_block_ref.hash())
++                .await?
++                .map(|h| h.number().into());
++
++            // Fill in any missing blocks, because the backend may not emit every finalized block; just the latest ones which
++            // are finalized each time.
++            let sub = subscribe_to_block_headers_filling_in_gaps(
++                self.methods.clone(),
++                sub,
++                last_finalized_block_num,
++            );
++            let sub = sub.map(|r| {
++                r.map(|h| {
++                    let hash = h.hash();
++                    (h, BlockRef::from_hash(hash))
++                })
++            });
++
++            Ok(StreamOf(Box::pin(sub)))
++        })
++        .await
++    }
++}
++
+ #[async_trait]
+ impl<T: Config + Send + Sync + 'static> Backend<T> for LegacyBackend<T> {
+     async fn storage_fetch_values(
+@@ -84,24 +120,30 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for LegacyBackend<T> {
+         keys: Vec<Vec<u8>>,
+         at: T::Hash,
+     ) -> Result<StreamOfResults<StorageResponse>, Error> {
+-        let methods = self.methods.clone();
++        async fn fut<T: Config>(
++            keys: Vec<Vec<u8>>,
++            at: T::Hash,
++            methods: LegacyRpcMethods<T>,
++        ) -> Result<StreamOfResults<StorageResponse>, Error> {
++            // For each key, return it + a future to get the result.
++            let iter = keys.into_iter().map(move |key| {
++                let methods = methods.clone();
++                async move {
++                    let res = methods.state_get_storage(&key, Some(at)).await?;
++                    Ok(res.map(|value| StorageResponse { key, value }))
++                }
++            });
+ 
+-        // For each key, return it + a future to get the result.
+-        let iter = keys.into_iter().map(move |key| {
+-            let methods = methods.clone();
+-            async move {
+-                let res = methods.state_get_storage(&key, Some(at)).await?;
+-                Ok(res.map(|value| StorageResponse { key, value }))
+-            }
+-        });
++            let s = stream::iter(iter)
++                // Resolve the future
++                .then(|fut| fut)
++                // Filter any Options out (ie if we didn't find a value at some key we return nothing for it).
++                .filter_map(|r| future::ready(r.transpose()));
+ 
+-        let s = stream::iter(iter)
+-            // Resolve the future
+-            .then(|fut| fut)
+-            // Filter any Options out (ie if we didn't find a value at some key we return nothing for it).
+-            .filter_map(|r| future::ready(r.transpose()));
++            Ok(StreamOf(Box::pin(s)))
++        }
+ 
+-        Ok(StreamOf(Box::pin(s)))
++        retry(|| fut(keys.clone(), at, self.methods.clone())).await
+     }
+ 
+     async fn storage_fetch_descendant_keys(
+@@ -109,30 +151,33 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for LegacyBackend<T> {
+         key: Vec<u8>,
+         at: T::Hash,
+     ) -> Result<StreamOfResults<Vec<u8>>, Error> {
+-        let keys = StorageFetchDescendantKeysStream {
+-            at,
+-            key,
+-            storage_page_size: self.storage_page_size,
+-            methods: self.methods.clone(),
+-            done: Default::default(),
+-            keys_fut: Default::default(),
+-            pagination_start_key: None,
+-        };
++        retry(|| async {
++            let keys = StorageFetchDescendantKeysStream {
++                at,
++                key: key.clone(),
++                storage_page_size: self.storage_page_size,
++                methods: self.methods.clone(),
++                done: Default::default(),
++                keys_fut: Default::default(),
++                pagination_start_key: None,
++            };
+ 
+-        let keys = keys.flat_map(|keys| {
+-            match keys {
+-                Err(e) => {
+-                    // If there's an error, return that next:
+-                    Either::Left(stream::iter(std::iter::once(Err(e))))
+-                }
+-                Ok(keys) => {
+-                    // Or, stream each "ok" value:
+-                    Either::Right(stream::iter(keys.into_iter().map(Ok)))
++            let keys = keys.flat_map(|keys| {
++                match keys {
++                    Err(e) => {
++                        // If there's an error, return that next:
++                        Either::Left(stream::iter(std::iter::once(Err(e))))
++                    }
++                    Ok(keys) => {
++                        // Or, stream each "ok" value:
++                        Either::Right(stream::iter(keys.into_iter().map(Ok)))
++                    }
+                 }
+-            }
+-        });
++            });
+ 
+-        Ok(StreamOf(Box::pin(keys)))
++            Ok(StreamOf(Box::pin(keys)))
++        })
++        .await
+     }
+ 
+     async fn storage_fetch_descendant_values(
+@@ -140,127 +185,193 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for LegacyBackend<T> {
+         key: Vec<u8>,
+         at: T::Hash,
+     ) -> Result<StreamOfResults<StorageResponse>, Error> {
+-        let keys_stream = StorageFetchDescendantKeysStream {
+-            at,
+-            key,
+-            storage_page_size: self.storage_page_size,
+-            methods: self.methods.clone(),
+-            done: Default::default(),
+-            keys_fut: Default::default(),
+-            pagination_start_key: None,
+-        };
++        retry(|| async {
++            let keys_stream = StorageFetchDescendantKeysStream {
++                at,
++                key: key.clone(),
++                storage_page_size: self.storage_page_size,
++                methods: self.methods.clone(),
++                done: Default::default(),
++                keys_fut: Default::default(),
++                pagination_start_key: None,
++            };
+ 
+-        Ok(StreamOf(Box::pin(StorageFetchDescendantValuesStream {
+-            keys: keys_stream,
+-            results_fut: None,
+-            results: Default::default(),
+-        })))
++            Ok(StreamOf(Box::pin(StorageFetchDescendantValuesStream {
++                keys: keys_stream,
++                results_fut: None,
++                results: Default::default(),
++            })))
++        })
++        .await
+     }
+ 
+     async fn genesis_hash(&self) -> Result<T::Hash, Error> {
+-        self.methods.genesis_hash().await
++        retry(|| self.methods.genesis_hash()).await
+     }
+ 
+     async fn block_header(&self, at: T::Hash) -> Result<Option<T::Header>, Error> {
+-        self.methods.chain_get_header(Some(at)).await
++        retry(|| self.methods.chain_get_header(Some(at))).await
+     }
+ 
+     async fn block_body(&self, at: T::Hash) -> Result<Option<Vec<Vec<u8>>>, Error> {
+-        let Some(details) = self.methods.chain_get_block(Some(at)).await? else {
+-            return Ok(None);
+-        };
+-        Ok(Some(
+-            details.block.extrinsics.into_iter().map(|b| b.0).collect(),
+-        ))
++        retry(|| async {
++            let Some(details) = self.methods.chain_get_block(Some(at)).await? else {
++                return Ok(None);
++            };
++            Ok(Some(
++                details.block.extrinsics.into_iter().map(|b| b.0).collect(),
++            ))
++        })
++        .await
+     }
+ 
+     async fn latest_finalized_block_ref(&self) -> Result<BlockRef<T::Hash>, Error> {
+-        let hash = self.methods.chain_get_finalized_head().await?;
+-        Ok(BlockRef::from_hash(hash))
++        retry(|| async {
++            let hash = self.methods.chain_get_finalized_head().await?;
++            Ok(BlockRef::from_hash(hash))
++        })
++        .await
+     }
+ 
+     async fn current_runtime_version(&self) -> Result<RuntimeVersion, Error> {
+-        let details = self.methods.state_get_runtime_version(None).await?;
+-        Ok(RuntimeVersion {
+-            spec_version: details.spec_version,
+-            transaction_version: details.transaction_version,
++        retry(|| async {
++            let details = self.methods.state_get_runtime_version(None).await?;
++            Ok(RuntimeVersion {
++                spec_version: details.spec_version,
++                transaction_version: details.transaction_version,
++            })
+         })
++        .await
+     }
+ 
+     async fn stream_runtime_version(&self) -> Result<StreamOfResults<RuntimeVersion>, Error> {
+-        let sub = self.methods.state_subscribe_runtime_version().await?;
+-        let sub = sub.map(|r| {
+-            r.map(|v| RuntimeVersion {
+-                spec_version: v.spec_version,
+-                transaction_version: v.transaction_version,
+-            })
+-        });
+-        Ok(StreamOf(Box::pin(sub)))
++        async fn subscribe_runtime_version<T: Config>(
++            methods: &LegacyRpcMethods<T>,
++        ) -> Result<StreamOfResults<RuntimeVersion>, Error> {
++            let sub = methods.state_subscribe_runtime_version().await?;
++            let sub = sub.map(|r| {
++                r.map(|v| RuntimeVersion {
++                    spec_version: v.spec_version,
++                    transaction_version: v.transaction_version,
++                })
++            });
++            Ok(StreamOf(Box::pin(sub)))
++        }
++
++        let sub = retry(|| subscribe_runtime_version(&self.methods)).await?;
++        let methods = self.methods.clone();
++
++        let retry_sub = RetrySubscription::new(
++            sub,
++            Box::new(move || {
++                let methods = methods.clone();
++                Box::pin(async move { subscribe_runtime_version(&methods).await })
++            }),
++        );
++
++        Ok(StreamOf::new(Box::pin(retry_sub)))
+     }
+ 
+     async fn stream_all_block_headers(
+         &self,
+     ) -> Result<StreamOfResults<(T::Header, BlockRef<T::Hash>)>, Error> {
+-        let sub = self.methods.chain_subscribe_all_heads().await?;
+-        let sub = sub.map(|r| {
+-            r.map(|h| {
+-                let hash = h.hash();
+-                (h, BlockRef::from_hash(hash))
+-            })
+-        });
+-        Ok(StreamOf(Box::pin(sub)))
++        async fn subscribe_all_block_headers<T: Config>(
++            methods: &LegacyRpcMethods<T>,
++        ) -> Result<StreamOfResults<(T::Header, BlockRef<T::Hash>)>, Error> {
++            let sub = methods.chain_subscribe_all_heads().await?;
++            let sub = sub.map(|r| {
++                r.map(|h| {
++                    let hash = h.hash();
++                    (h, BlockRef::from_hash(hash))
++                })
++            });
++            Ok(StreamOf(Box::pin(sub)))
++        }
++
++        let sub = retry(|| subscribe_all_block_headers(&self.methods)).await?;
++        let methods = self.methods.clone();
++
++        let retry_sub = RetrySubscription::new(
++            StreamOf::new(Box::pin(sub)),
++            Box::new(move || {
++                let methods = methods.clone();
++                Box::pin(async move {
++                    let sub = subscribe_all_block_headers(&methods).await?;
++                    Ok(StreamOf::new(Box::pin(sub)))
++                })
++            }),
++        );
++
++        Ok(StreamOf(Box::pin(retry_sub)))
+     }
+ 
+     async fn stream_best_block_headers(
+         &self,
+     ) -> Result<StreamOfResults<(T::Header, BlockRef<T::Hash>)>, Error> {
+-        let sub = self.methods.chain_subscribe_new_heads().await?;
+-        let sub = sub.map(|r| {
+-            r.map(|h| {
+-                let hash = h.hash();
+-                (h, BlockRef::from_hash(hash))
+-            })
+-        });
+-        Ok(StreamOf(Box::pin(sub)))
++        async fn subscribe_best_block_headers<T: Config>(
++            methods: &LegacyRpcMethods<T>,
++        ) -> Result<StreamOfResults<(T::Header, BlockRef<T::Hash>)>, Error> {
++            let sub = methods.chain_subscribe_new_heads().await?;
++            let sub = sub.map(|r| {
++                r.map(|h| {
++                    let hash = h.hash();
++                    (h, BlockRef::from_hash(hash))
++                })
++            });
++            Ok(StreamOf(Box::pin(sub)))
++        }
++
++        let sub = retry(|| subscribe_best_block_headers(&self.methods)).await?;
++        let methods = self.methods.clone();
++
++        let retry_sub = RetrySubscription::new(
++            StreamOf::new(Box::pin(sub)),
++            Box::new(move || {
++                let methods = methods.clone();
++                Box::pin(async move {
++                    let sub = subscribe_best_block_headers(&methods).await?;
++                    Ok(StreamOf::new(Box::pin(sub)))
++                })
++            }),
++        );
++
++        Ok(StreamOf(Box::pin(retry_sub)))
+     }
+ 
+     async fn stream_finalized_block_headers(
+         &self,
+     ) -> Result<StreamOfResults<(T::Header, BlockRef<T::Hash>)>, Error> {
+-        let sub: super::rpc::RpcSubscription<<T as Config>::Header> =
+-            self.methods.chain_subscribe_finalized_heads().await?;
+-
+-        // Get the last finalized block immediately so that the stream will emit every finalized block after this.
+-        let last_finalized_block_ref = self.latest_finalized_block_ref().await?;
+-        let last_finalized_block_num = self
+-            .block_header(last_finalized_block_ref.hash())
+-            .await?
+-            .map(|h| h.number().into());
+-
+-        // Fill in any missing blocks, because the backend may not emit every finalized block; just the latest ones which
+-        // are finalized each time.
+-        let sub = subscribe_to_block_headers_filling_in_gaps(
+-            self.methods.clone(),
++        let sub = retry(|| self.subscribe_finalized()).await?;
++
++        let this = LegacyBackend {
++            methods: self.methods.clone(),
++            storage_page_size: self.storage_page_size,
++        };
++
++        let retry_sub = RetrySubscription::new(
+             sub,
+-            last_finalized_block_num,
++            Box::new(move || {
++                let this = LegacyBackend {
++                    methods: this.methods.clone(),
++                    storage_page_size: this.storage_page_size,
++                };
++
++                Box::pin(async move {
++                    let sub = this.subscribe_finalized().await?;
++                    Ok(sub)
++                })
++            }),
+         );
+-        let sub = sub.map(|r| {
+-            r.map(|h| {
+-                let hash = h.hash();
+-                (h, BlockRef::from_hash(hash))
+-            })
+-        });
+-        Ok(StreamOf(Box::pin(sub)))
++
++        Ok(StreamOf(Box::pin(retry_sub)))
+     }
+ 
+     async fn submit_transaction(
+         &self,
+         extrinsic: &[u8],
+     ) -> Result<StreamOfResults<TransactionStatus<T::Hash>>, Error> {
+-        let sub = self
+-            .methods
+-            .author_submit_and_watch_extrinsic(extrinsic)
+-            .await?;
++        let sub = retry(|| self.methods.author_submit_and_watch_extrinsic(extrinsic)).await?;
++
+         let sub = sub.filter_map(|r| {
+             let mapped = r
+                 .map(|tx| {
+@@ -309,7 +420,8 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for LegacyBackend<T> {
+ 
+             future::ready(mapped)
+         });
+-        Ok(StreamOf(Box::pin(sub)))
++
++        Ok(StreamOf::new(Box::pin(sub)))
+     }
+ 
+     async fn call(
+@@ -318,9 +430,7 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for LegacyBackend<T> {
+         call_parameters: Option<&[u8]>,
+         at: T::Hash,
+     ) -> Result<Vec<u8>, Error> {
+-        self.methods
+-            .state_call(method, call_parameters, Some(at))
+-            .await
++        retry(|| self.methods.state_call(method, call_parameters, Some(at))).await
+     }
+ }
+ 
+diff --git a/subxt/src/backend/mod.rs b/subxt/src/backend/mod.rs
+index 63b2bee6246..6da2faa4ce8 100644
+--- a/subxt/src/backend/mod.rs
++++ b/subxt/src/backend/mod.rs
+@@ -9,6 +9,7 @@
+ pub mod legacy;
+ pub mod rpc;
+ pub mod unstable;
++pub mod utils;
+ 
+ use subxt_core::client::RuntimeVersion;
+ 
+diff --git a/subxt/src/backend/rpc/mod.rs b/subxt/src/backend/rpc/mod.rs
+index 453fcf5a7ff..bec5d9d86e9 100644
+--- a/subxt/src/backend/rpc/mod.rs
++++ b/subxt/src/backend/rpc/mod.rs
+@@ -65,8 +65,8 @@ crate::macros::cfg_unstable_light_client! {
+ }
+ 
+ crate::macros::cfg_reconnecting_rpc_client! {
+-    mod reconnecting_jsonrpsee_impl;
+-    pub use reconnecting_jsonrpsee_ws_client as reconnecting_rpc_client;
++   /// reconnecting rpc client.
++   pub mod reconnecting_rpc_client;
+ }
+ 
+ mod rpc_client;
+diff --git a/subxt/src/backend/rpc/reconnecting_jsonrpsee_impl.rs b/subxt/src/backend/rpc/reconnecting_jsonrpsee_impl.rs
+deleted file mode 100644
+index da37b267e04..00000000000
+--- a/subxt/src/backend/rpc/reconnecting_jsonrpsee_impl.rs
++++ /dev/null
+@@ -1,52 +0,0 @@
+-// Copyright 2019-2023 Parity Technologies (UK) Ltd.
+-// This file is dual-licensed as Apache-2.0 or GPL-3.0.
+-// see LICENSE for license details.
+-
+-use super::{RawRpcFuture, RawRpcSubscription, RpcClientT};
+-use crate::error::RpcError;
+-use futures::{FutureExt, StreamExt, TryStreamExt};
+-use reconnecting_jsonrpsee_ws_client::SubscriptionId;
+-use serde_json::value::RawValue;
+-
+-impl RpcClientT for reconnecting_jsonrpsee_ws_client::Client {
+-    fn request_raw<'a>(
+-        &'a self,
+-        method: &'a str,
+-        params: Option<Box<RawValue>>,
+-    ) -> RawRpcFuture<'a, Box<RawValue>> {
+-        async {
+-            self.request_raw(method.to_string(), params)
+-                .await
+-                .map_err(|e| RpcError::ClientError(Box::new(e)))
+-        }
+-        .boxed()
+-    }
+-
+-    fn subscribe_raw<'a>(
+-        &'a self,
+-        sub: &'a str,
+-        params: Option<Box<RawValue>>,
+-        unsub: &'a str,
+-    ) -> RawRpcFuture<'a, RawRpcSubscription> {
+-        async {
+-            let sub = self
+-                .subscribe_raw(sub.to_string(), params, unsub.to_string())
+-                .await
+-                .map_err(|e| RpcError::ClientError(Box::new(e)))?;
+-
+-            let id = match sub.id() {
+-                SubscriptionId::Num(n) => n.to_string(),
+-                SubscriptionId::Str(s) => s.to_string(),
+-            };
+-            let stream = sub
+-                .map_err(|e| RpcError::DisconnectedWillReconnect(e.to_string()))
+-                .boxed();
+-
+-            Ok(RawRpcSubscription {
+-                stream,
+-                id: Some(id),
+-            })
+-        }
+-        .boxed()
+-    }
+-}
+diff --git a/subxt/src/backend/rpc/reconnecting_rpc_client.rs b/subxt/src/backend/rpc/reconnecting_rpc_client.rs
+new file mode 100644
+index 00000000000..eb67fc99034
+--- /dev/null
++++ b/subxt/src/backend/rpc/reconnecting_rpc_client.rs
+@@ -0,0 +1,226 @@
++// Copyright 2019-2024 Parity Technologies (UK) Ltd.
++// This file is dual-licensed as Apache-2.0 or GPL-3.0.
++// see LICENSE for license details.
++
++use super::{RawRpcFuture, RawRpcSubscription, RpcClientT};
++use crate::error::RpcError;
++use futures::{FutureExt, StreamExt, TryStreamExt};
++use reconnecting_jsonrpsee_ws_client::{CallRetryPolicy, Client as InnerClient, SubscriptionId};
++use serde_json::value::RawValue;
++use std::time::Duration;
++
++pub use reconnecting_jsonrpsee_ws_client::{ExponentialBackoff, IdKind, FixedInterval, FibonacciBackoff};
++
++/// Builder for [`Client`].
++#[derive(Clone)]
++pub struct Builder<P> {
++    max_request_size: u32,
++    max_response_size: u32,
++    retry_policy: P,
++    max_redirections: u32,
++    id_kind: IdKind,
++    max_log_len: u32,
++    max_concurrent_requests: u32,
++    request_timeout: Duration,
++    connection_timeout: Duration,
++}
++
++impl Default for Builder<ExponentialBackoff> {
++    fn default() -> Self {
++        Self {
++            max_request_size: 10 * 1024 * 1024,
++            max_response_size: 10 * 1024 * 1024,
++            retry_policy: ExponentialBackoff::from_millis(10).max_delay(Duration::from_secs(60)),
++            max_redirections: 5,
++            id_kind: IdKind::Number,
++            max_log_len: 1024,
++            max_concurrent_requests: 1024,
++            request_timeout: Duration::from_secs(60),
++            connection_timeout: Duration::from_secs(10),
++        }
++    }
++}
++
++impl Builder<ExponentialBackoff> {
++    /// Create a new builder.
++    pub fn new() -> Self {
++        Self::default()
++    }
++}
++
++impl<P> Builder<P>
++where
++    P: Iterator<Item = Duration> + Send + Sync + 'static + Clone,
++{
++    /// Configure the min response size a for websocket message.
++    ///
++    /// Default: 10MB
++    pub fn max_request_size(mut self, max: u32) -> Self {
++        self.max_request_size = max;
++        self
++    }
++
++    /// Configure the max response size a for websocket message.
++    ///
++    /// Default: 10MB
++    pub fn max_response_size(mut self, max: u32) -> Self {
++        self.max_response_size = max;
++        self
++    }
++
++    /// Set the max number of redirections to perform until a connection is regarded as failed.
++    ///
++    /// Default: 5
++    pub fn max_redirections(mut self, redirect: u32) -> Self {
++        self.max_redirections = redirect;
++        self
++    }
++
++    /// Configure how many concurrent method calls are allowed.
++    ///
++    /// Default: 1024
++    pub fn max_concurrent_requests(mut self, max: u32) -> Self {
++        self.max_concurrent_requests = max;
++        self
++    }
++
++    /// Configure how long until a method call is regarded as failed.
++    ///
++    /// Default: 1 minute
++    pub fn request_timeout(mut self, timeout: Duration) -> Self {
++        self.request_timeout = timeout;
++        self
++    }
++
++    /// Set connection timeout for the WebSocket handshake
++    ///
++    /// Default: 10 seconds
++    pub fn connection_timeout(mut self, timeout: Duration) -> Self {
++        self.connection_timeout = timeout;
++        self
++    }
++
++    /// Configure the data type of the request object ID
++    ///
++    /// Default: number
++    pub fn id_format(mut self, kind: IdKind) -> Self {
++        self.id_kind = kind;
++        self
++    }
++
++    /// Set maximum length for logging calls and responses.
++    /// Logs bigger than this limit will be truncated.
++    ///
++    /// Default: 1024
++    pub fn set_max_logging_length(mut self, max: u32) -> Self {
++        self.max_log_len = max;
++        self
++    }
++
++    /// Configure which retry policy to use.
++    ///
++    /// Default: Exponential backoff 10ms
++    pub fn retry_policy<T>(self, retry_policy: T) -> Builder<T> {
++        Builder {
++            max_request_size: self.max_request_size,
++            max_response_size: self.max_response_size,
++            retry_policy,
++            max_redirections: self.max_redirections,
++            max_log_len: self.max_log_len,
++            id_kind: self.id_kind,
++            max_concurrent_requests: self.max_concurrent_requests,
++            request_timeout: self.request_timeout,
++            connection_timeout: self.connection_timeout,
++        }
++    }
++
++    /// Build and connect to the target.
++    pub async fn build(self, url: String) -> Result<Client, RpcError> {
++        let client = InnerClient::builder()
++            .retry_policy(self.retry_policy)
++            .build(url)
++            .await
++            .map_err(|e| RpcError::ClientError(Box::new(e)))?;
++
++        Ok(Client(client))
++    }
++}
++
++/// Reconnecting rpc client.
++pub struct Client(InnerClient);
++
++impl Client {
++    /// Create a builder.
++    pub fn builder() -> Builder<ExponentialBackoff> {
++        Builder::new()
++    }
++
++    /// A future that returns once the client has started to reconnect.
++    ///
++    /// This may be called multiple times.
++    pub async fn reconnect_started(&self) {
++        self.0.reconnect_started().await
++    }
++
++    /// A future that return once the client has reconnected.
++    ///
++    /// This may be called multiple times.
++    pub async fn reconnected(&self) {
++        self.0.reconnected().await
++    }
++
++    /// Get how many times the client has reconnected successfully.
++    pub fn reconnect_count(&self) -> usize {
++        self.0.reconnect_count()
++    }
++}
++
++impl RpcClientT for Client {
++    fn request_raw<'a>(
++        &'a self,
++        method: &'a str,
++        params: Option<Box<RawValue>>,
++    ) -> RawRpcFuture<'a, Box<RawValue>> {
++        async {
++            self.0
++                .request_raw_with_policy(method.to_string(), params, CallRetryPolicy::Drop)
++                .await
++                .map_err(|e| RpcError::DisconnectedWillReconnect(e.to_string()))
++        }
++        .boxed()
++    }
++
++    fn subscribe_raw<'a>(
++        &'a self,
++        sub: &'a str,
++        params: Option<Box<RawValue>>,
++        unsub: &'a str,
++    ) -> RawRpcFuture<'a, RawRpcSubscription> {
++        async {
++            let sub = self
++                .0
++                .subscribe_raw_with_policy(
++                    sub.to_string(),
++                    params,
++                    unsub.to_string(),
++                    CallRetryPolicy::Drop,
++                )
++                .await
++                .map_err(|e| RpcError::ClientError(Box::new(e)))?;
++
++            let id = match sub.id() {
++                SubscriptionId::Num(n) => n.to_string(),
++                SubscriptionId::Str(s) => s.to_string(),
++            };
++            let stream = sub
++                .map_err(|e| RpcError::DisconnectedWillReconnect(e.to_string()))
++                .boxed();
++
++            Ok(RawRpcSubscription {
++                stream,
++                id: Some(id),
++            })
++        }
++        .boxed()
++    }
++}
+diff --git a/subxt/src/backend/unstable/follow_stream.rs b/subxt/src/backend/unstable/follow_stream.rs
+index 3afa4a9ea50..7098aca719e 100644
+--- a/subxt/src/backend/unstable/follow_stream.rs
++++ b/subxt/src/backend/unstable/follow_stream.rs
+@@ -148,6 +148,12 @@ impl<Hash> Stream for FollowStream<Hash> {
+                             continue;
+                         }
+                         Poll::Ready(Err(e)) => {
++                            // Re-start if a reconnecting backend was enabled.
++                            if e.is_disconnected_will_reconnect() {
++                                this.stream = InnerStreamState::New;
++                                continue;
++                            }
++
+                             // Finish forever if there's an error, passing it on.
+                             this.stream = InnerStreamState::Finished;
+                             return Poll::Ready(Some(Err(e)));
+@@ -182,6 +188,12 @@ impl<Hash> Stream for FollowStream<Hash> {
+                             return Poll::Ready(Some(Ok(FollowStreamMsg::Event(ev))));
+                         }
+                         Poll::Ready(Some(Err(e))) => {
++                            // Re-start if a reconnecting backend was enabled.
++                            if e.is_disconnected_will_reconnect() {
++                                this.stream = InnerStreamState::New;
++                                continue;
++                            }
++
+                             // Finish forever if there's an error, passing it on.
+                             this.stream = InnerStreamState::Finished;
+                             return Poll::Ready(Some(Err(e)));
+diff --git a/subxt/src/backend/unstable/mod.rs b/subxt/src/backend/unstable/mod.rs
+index 5802fb6710c..074f79d41f5 100644
+--- a/subxt/src/backend/unstable/mod.rs
++++ b/subxt/src/backend/unstable/mod.rs
+@@ -18,6 +18,7 @@ mod storage_items;
+ 
+ pub mod rpc_methods;
+ 
++use self::follow_stream_unpin::FollowStreamMsg;
+ use self::rpc_methods::{
+     FollowEvent, MethodResponse, RuntimeEvent, StorageQuery, StorageQueryType, StorageResultType,
+ };
+@@ -32,13 +33,15 @@ use async_trait::async_trait;
+ use follow_stream_driver::{FollowStreamDriver, FollowStreamDriverHandle};
+ use futures::{Stream, StreamExt};
+ use std::collections::HashMap;
+-use std::sync::Arc;
++use std::sync::{Arc, RwLock};
+ use std::task::Poll;
+ use storage_items::StorageItems;
+ 
+ // Expose the RPC methods.
+ pub use rpc_methods::UnstableRpcMethods;
+ 
++use super::utils::retry;
++
+ /// Configure and build an [`UnstableBackend`].
+ pub struct UnstableBackendBuilder<T> {
+     max_block_life: usize,
+@@ -145,34 +148,51 @@ impl<T: Config> UnstableBackend<T> {
+         I: IntoIterator<Item = follow_stream_unpin::BlockRef<T::Hash>> + Send + 'static,
+         <I as IntoIterator>::IntoIter: Send,
+     {
+-        let sub_id = get_subscription_id(&self.follow_handle).await?;
+-        let sub_id = Arc::new(sub_id);
+         let methods = self.methods.clone();
+-        let headers = self.follow_handle.subscribe().events().flat_map(move |ev| {
+-            let sub_id = sub_id.clone();
+-            let methods = methods.clone();
+-
+-            let block_refs = f(ev).into_iter();
++        let follow_handle = self.follow_handle.clone();
++        let sub_id = get_subscription_id(&follow_handle).await?;
+ 
+-            futures::stream::iter(block_refs).filter_map(move |block_ref| {
+-                let sub_id = sub_id.clone();
++        // TODO(niklasad1): get rid of the Arc<RwLock> if possible...
++        let headers = self
++            .follow_handle
++            .subscribe()
++            .scan(Arc::new(RwLock::new(sub_id)), |id, v| {
++                let sub_id = id.clone();
++                async { Some((sub_id, v)) }
++            })
++            .filter_map(|(sub_id, v)| async {
++                match v {
++                    FollowStreamMsg::Event(ev) => Some((sub_id, ev)),
++                    FollowStreamMsg::Ready(id) => {
++                        *sub_id.write().unwrap() = id;
++                        None
++                    }
++                }
++            })
++            .flat_map(move |(sub_id, ev)| {
+                 let methods = methods.clone();
++                let block_refs = f(ev).into_iter();
++                let sub_id = sub_id.clone();
+ 
+-                async move {
+-                    let res = methods
+-                        .chainhead_v1_header(&sub_id, block_ref.hash())
+-                        .await
+-                        .transpose()?;
++                futures::stream::iter(block_refs).filter_map(move |block_ref| {
++                    let methods = methods.clone();
++                    let sub_id = sub_id.read().unwrap().clone();
+ 
+-                    let header = match res {
+-                        Ok(header) => header,
+-                        Err(e) => return Some(Err(e)),
+-                    };
++                    async move {
++                        let res = methods
++                            .chainhead_v1_header(&sub_id, block_ref.hash())
++                            .await
++                            .transpose()?;
+ 
+-                    Some(Ok((header, block_ref.into())))
+-                }
+-            })
+-        });
++                        let header = match res {
++                            Ok(header) => header,
++                            Err(e) => return Some(Err(e)),
++                        };
++
++                        Some(Ok((header, block_ref.into())))
++                    }
++                })
++            });
+ 
+         Ok(StreamOf(Box::pin(headers)))
+     }
+@@ -194,31 +214,34 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for UnstableBackend<T> {
+         keys: Vec<Vec<u8>>,
+         at: T::Hash,
+     ) -> Result<StreamOfResults<StorageResponse>, Error> {
+-        let queries = keys.iter().map(|key| StorageQuery {
+-            key: &**key,
+-            query_type: StorageQueryType::Value,
+-        });
++        retry(|| async {
++            let queries = keys.iter().map(|key| StorageQuery {
++                key: &**key,
++                query_type: StorageQueryType::Value,
++            });
+ 
+-        let storage_items =
+-            StorageItems::from_methods(queries, at, &self.follow_handle, self.methods.clone())
+-                .await?;
++            let storage_items =
++                StorageItems::from_methods(queries, at, &self.follow_handle, self.methods.clone())
++                    .await?;
+ 
+-        let storage_result_stream = storage_items.filter_map(|val| async move {
+-            let val = match val {
+-                Ok(val) => val,
+-                Err(e) => return Some(Err(e)),
+-            };
++            let stream = storage_items.filter_map(|val| async move {
++                let val = match val {
++                    Ok(val) => val,
++                    Err(e) => return Some(Err(e)),
++                };
+ 
+-            let StorageResultType::Value(result) = val.result else {
+-                return None;
+-            };
+-            Some(Ok(StorageResponse {
+-                key: val.key.0,
+-                value: result.0,
+-            }))
+-        });
++                let StorageResultType::Value(result) = val.result else {
++                    return None;
++                };
++                Some(Ok(StorageResponse {
++                    key: val.key.0,
++                    value: result.0,
++                }))
++            });
+ 
+-        Ok(StreamOf(Box::pin(storage_result_stream)))
++            Ok(StreamOf(Box::pin(stream)))
++        })
++        .await
+     }
+ 
+     async fn storage_fetch_descendant_keys(
+@@ -226,22 +249,25 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for UnstableBackend<T> {
+         key: Vec<u8>,
+         at: T::Hash,
+     ) -> Result<StreamOfResults<Vec<u8>>, Error> {
+-        // Ask for hashes, and then just ignore them and return the keys that come back.
+-        let query = StorageQuery {
+-            key: &*key,
+-            query_type: StorageQueryType::DescendantsHashes,
+-        };
++        retry(|| async {
++            // Ask for hashes, and then just ignore them and return the keys that come back.
++            let query = StorageQuery {
++                key: &*key,
++                query_type: StorageQueryType::DescendantsHashes,
++            };
+ 
+-        let storage_items = StorageItems::from_methods(
+-            std::iter::once(query),
+-            at,
+-            &self.follow_handle,
+-            self.methods.clone(),
+-        )
+-        .await?;
++            let storage_items = StorageItems::from_methods(
++                std::iter::once(query),
++                at,
++                &self.follow_handle,
++                self.methods.clone(),
++            )
++            .await?;
+ 
+-        let storage_result_stream = storage_items.map(|val| val.map(|v| v.key.0));
+-        Ok(StreamOf(Box::pin(storage_result_stream)))
++            let storage_result_stream = storage_items.map(|val| val.map(|v| v.key.0));
++            Ok(StreamOf(Box::pin(storage_result_stream)))
++        })
++        .await
+     }
+ 
+     async fn storage_fetch_descendant_values(
+@@ -249,75 +275,85 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for UnstableBackend<T> {
+         key: Vec<u8>,
+         at: T::Hash,
+     ) -> Result<StreamOfResults<StorageResponse>, Error> {
+-        let query = StorageQuery {
+-            key: &*key,
+-            query_type: StorageQueryType::DescendantsValues,
+-        };
+-
+-        let storage_items = StorageItems::from_methods(
+-            std::iter::once(query),
+-            at,
+-            &self.follow_handle,
+-            self.methods.clone(),
+-        )
+-        .await?;
+-
+-        let storage_result_stream = storage_items.filter_map(|val| async move {
+-            let val = match val {
+-                Ok(val) => val,
+-                Err(e) => return Some(Err(e)),
++        retry(|| async {
++            let query = StorageQuery {
++                key: &*key,
++                query_type: StorageQueryType::DescendantsValues,
+             };
+ 
+-            let StorageResultType::Value(result) = val.result else {
+-                return None;
+-            };
+-            Some(Ok(StorageResponse {
+-                key: val.key.0,
+-                value: result.0,
+-            }))
+-        });
++            let storage_items = StorageItems::from_methods(
++                std::iter::once(query),
++                at,
++                &self.follow_handle,
++                self.methods.clone(),
++            )
++            .await?;
++
++            let storage_result_stream = storage_items.filter_map(|val| async move {
++                let val = match val {
++                    Ok(val) => val,
++                    Err(e) => return Some(Err(e)),
++                };
+ 
+-        Ok(StreamOf(Box::pin(storage_result_stream)))
++                let StorageResultType::Value(result) = val.result else {
++                    return None;
++                };
++                Some(Ok(StorageResponse {
++                    key: val.key.0,
++                    value: result.0,
++                }))
++            });
++
++            Ok(StreamOf(Box::pin(storage_result_stream)))
++        })
++        .await
+     }
+ 
+     async fn genesis_hash(&self) -> Result<T::Hash, Error> {
+-        self.methods.chainspec_v1_genesis_hash().await
++        retry(|| self.methods.chainspec_v1_genesis_hash()).await
+     }
+ 
+     async fn block_header(&self, at: T::Hash) -> Result<Option<T::Header>, Error> {
+-        let sub_id = get_subscription_id(&self.follow_handle).await?;
+-        self.methods.chainhead_v1_header(&sub_id, at).await
++        retry(|| async {
++            let sub_id = get_subscription_id(&self.follow_handle).await?;
++            self.methods.chainhead_v1_header(&sub_id, at).await
++        })
++        .await
+     }
+ 
+     async fn block_body(&self, at: T::Hash) -> Result<Option<Vec<Vec<u8>>>, Error> {
+-        let sub_id = get_subscription_id(&self.follow_handle).await?;
+-
+-        // Subscribe to the body response and get our operationId back.
+-        let follow_events = self.follow_handle.subscribe().events();
+-        let status = self.methods.chainhead_v1_body(&sub_id, at).await?;
+-        let operation_id = match status {
+-            MethodResponse::LimitReached => {
+-                return Err(RpcError::request_rejected("limit reached").into())
+-            }
+-            MethodResponse::Started(s) => s.operation_id,
+-        };
+-
+-        // Wait for the response to come back with the correct operationId.
+-        let mut exts_stream = follow_events.filter_map(|ev| {
+-            let FollowEvent::OperationBodyDone(body) = ev else {
+-                return std::future::ready(None);
++        retry(|| async {
++            let sub_id = get_subscription_id(&self.follow_handle).await?;
++
++            // Subscribe to the body response and get our operationId back.
++            let follow_events = self.follow_handle.subscribe().events();
++            let status = self.methods.chainhead_v1_body(&sub_id, at).await?;
++            let operation_id = match status {
++                MethodResponse::LimitReached => {
++                    return Err(RpcError::request_rejected("limit reached").into())
++                }
++                MethodResponse::Started(s) => s.operation_id,
+             };
+-            if body.operation_id != operation_id {
+-                return std::future::ready(None);
+-            }
+-            let exts: Vec<_> = body.value.into_iter().map(|ext| ext.0).collect();
+-            std::future::ready(Some(exts))
+-        });
+ 
+-        Ok(exts_stream.next().await)
++            // Wait for the response to come back with the correct operationId.
++            let mut exts_stream = follow_events.filter_map(|ev| {
++                let FollowEvent::OperationBodyDone(body) = ev else {
++                    return std::future::ready(None);
++                };
++                if body.operation_id != operation_id {
++                    return std::future::ready(None);
++                }
++                let exts: Vec<_> = body.value.into_iter().map(|ext| ext.0).collect();
++                std::future::ready(Some(exts))
++            });
++
++            Ok(exts_stream.next().await)
++        })
++        .await
+     }
+ 
+     async fn latest_finalized_block_ref(&self) -> Result<BlockRef<T::Hash>, Error> {
++        // The backend driver already re-starts the subscription if gets re-connected.
+         let next_ref: Option<BlockRef<T::Hash>> = self
+             .follow_handle
+             .subscribe()
+@@ -338,6 +374,8 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for UnstableBackend<T> {
+     }
+ 
+     async fn current_runtime_version(&self) -> Result<RuntimeVersion, Error> {
++        // The backend driver already re-starts the subscription if gets re-connected.
++        //
+         // Just start a stream of version infos, and return the first value we get from it.
+         let runtime_version = self.stream_runtime_version().await?.next().await;
+         match runtime_version {
+@@ -350,6 +388,8 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for UnstableBackend<T> {
+     async fn stream_runtime_version(&self) -> Result<StreamOfResults<RuntimeVersion>, Error> {
+         // Keep track of runtime details announced in new blocks, and then when blocks
+         // are finalized, find the latest of these that has runtime details, and clear the rest.
++        //
++        // The backend driver already re-starts the subscription if gets re-connected.
+         let mut runtimes = HashMap::new();
+         let runtime_stream = self
+             .follow_handle
+@@ -423,42 +463,51 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for UnstableBackend<T> {
+                 std::future::ready(Some(Ok(runtime_version)))
+             });
+ 
+-        Ok(StreamOf(Box::pin(runtime_stream)))
++        Ok(StreamOf::new(Box::pin(runtime_stream)))
+     }
+ 
+     async fn stream_all_block_headers(
+         &self,
+     ) -> Result<StreamOfResults<(T::Header, BlockRef<T::Hash>)>, Error> {
+-        self.stream_headers(|ev| match ev {
+-            FollowEvent::Initialized(init) => init.finalized_block_hashes,
+-            FollowEvent::NewBlock(ev) => {
+-                vec![ev.block_hash]
+-            }
+-            _ => vec![],
+-        })
+-        .await
++        let stream = self
++            .stream_headers(|ev| match ev {
++                FollowEvent::Initialized(init) => init.finalized_block_hashes,
++                FollowEvent::NewBlock(ev) => {
++                    vec![ev.block_hash]
++                }
++                _ => vec![],
++            })
++            .await?;
++
++        Ok(StreamOf::new(Box::pin(stream)))
+     }
+ 
+     async fn stream_best_block_headers(
+         &self,
+     ) -> Result<StreamOfResults<(T::Header, BlockRef<T::Hash>)>, Error> {
+-        self.stream_headers(|ev| match ev {
+-            FollowEvent::Initialized(init) => init.finalized_block_hashes,
+-            FollowEvent::BestBlockChanged(ev) => vec![ev.best_block_hash],
+-            _ => vec![],
+-        })
+-        .await
++        let stream = self
++            .stream_headers(|ev| match ev {
++                FollowEvent::Initialized(init) => init.finalized_block_hashes,
++                FollowEvent::BestBlockChanged(ev) => vec![ev.best_block_hash],
++                _ => vec![],
++            })
++            .await?;
++
++        Ok(StreamOf::new(Box::pin(stream)))
+     }
+ 
+     async fn stream_finalized_block_headers(
+         &self,
+     ) -> Result<StreamOfResults<(T::Header, BlockRef<T::Hash>)>, Error> {
+-        self.stream_headers(|ev| match ev {
+-            FollowEvent::Initialized(init) => init.finalized_block_hashes,
+-            FollowEvent::Finalized(ev) => ev.finalized_block_hashes,
+-            _ => vec![],
+-        })
+-        .await
++        let stream = self
++            .stream_headers(|ev| match ev {
++                FollowEvent::Initialized(init) => init.finalized_block_hashes,
++                FollowEvent::Finalized(ev) => ev.finalized_block_hashes,
++                _ => vec![],
++            })
++            .await?;
++
++        Ok(StreamOf::new(Box::pin(stream)))
+     }
+ 
+     async fn submit_transaction(
+@@ -475,10 +524,8 @@ impl<T: Config + Send + Sync + 'static> Backend<T> for UnstableBackend<T> {
+         let mut seen_blocks_sub = self.follow_handle.subscribe().events();
+ 
+         // Then, submit the transaction.
+-        let mut tx_progress = self
+-            .methods
+-            .transactionwatch_v1_submit_and_watch(extrinsic)
+-            .await?;
++        let mut tx_progress =
++            retry(|| self.methods.transactionwatch_v1_submit_and_watch(extrinsic)).await?;
+ 
+         let mut seen_blocks = HashMap::new();
+         let mut done = false;
+diff --git a/subxt/src/backend/utils.rs b/subxt/src/backend/utils.rs
+new file mode 100644
+index 00000000000..6189f2de42b
+--- /dev/null
++++ b/subxt/src/backend/utils.rs
+@@ -0,0 +1,160 @@
++//! RPC utils.
++
++use super::StreamOfResults;
++use crate::error::Error;
++use futures::future::BoxFuture;
++use futures::{ready, FutureExt, Stream, StreamExt};
++use std::{future::Future, pin::Pin, task::Poll};
++
++/// Resubscribe callback.
++pub type ResubscribeGetter<T> = Box<dyn FnMut() -> ResubscribeFuture<T> + Send>;
++
++/// Future that resolves to a subscription stream.
++pub type ResubscribeFuture<T> =
++    Pin<Box<dyn Future<Output = Result<StreamOfResults<T>, Error>> + Send>>;
++
++pub(crate) enum PendingOrStream<T> {
++    Pending(BoxFuture<'static, Result<StreamOfResults<T>, Error>>),
++    Stream(StreamOfResults<T>),
++}
++
++/// Retry subscription.
++pub struct RetrySubscription<T> {
++    resubscribe: ResubscribeGetter<T>,
++    state: PendingOrStream<T>,
++}
++
++impl<T> RetrySubscription<T> {
++    /// Create a new retry-able subscription.
++    pub fn new(stream: StreamOfResults<T>, resubscribe: ResubscribeGetter<T>) -> Self {
++        Self {
++            resubscribe,
++            state: PendingOrStream::Stream(stream),
++        }
++    }
++
++    /// Returns the next item in the stream. This is just a wrapper around
++    /// [`StreamExt::next()`] so that you can avoid the extra import.
++    pub async fn next(&mut self) -> Option<Result<T, Error>> {
++        StreamExt::next(self).await
++    }
++}
++
++impl<T> std::marker::Unpin for RetrySubscription<T> {}
++
++impl<T> Stream for RetrySubscription<T> {
++    type Item = Result<T, Error>;
++
++    fn poll_next(
++        mut self: Pin<&mut Self>,
++        cx: &mut std::task::Context<'_>,
++    ) -> Poll<Option<Self::Item>> {
++        enum NextState<T> {
++            Stream(StreamOfResults<T>),
++            Resubscribe(BoxFuture<'static, Result<StreamOfResults<T>, Error>>),
++        }
++
++        loop {
++            let next_state = match self.state {
++                PendingOrStream::Stream(ref mut s) => match s.poll_next_unpin(cx) {
++                    Poll::Ready(Some(Err(e))) => {
++                        if e.is_disconnected_will_reconnect() {
++                            NextState::Resubscribe((self.resubscribe)())
++                        } else {
++                            return Poll::Ready(Some(Err(e)));
++                        }
++                    }
++                    other => return other,
++                },
++                PendingOrStream::Pending(ref mut fut) => match ready!(fut.poll_unpin(cx)) {
++                    Ok(stream) => NextState::Stream(stream),
++                    Err(e) => {
++                        if !e.is_disconnected_will_reconnect() {
++                            return Poll::Ready(None);
++                        }
++
++                        NextState::Resubscribe((self.resubscribe)())
++                    }
++                },
++            };
++
++            match next_state {
++                NextState::Resubscribe(fut) => {
++                    self.state = PendingOrStream::Pending(fut);
++                }
++                NextState::Stream(stream) => {
++                    self.state = PendingOrStream::Stream(stream);
++                }
++            }
++        }
++    }
++}
++
++/// Retry a future until it doesn't return a disconnected error.
++pub async fn retry<T, F, R>(mut retry_future: F) -> Result<R, Error>
++where
++    F: FnMut() -> T,
++    T: Future<Output = Result<R, Error>>,
++{
++    loop {
++        match retry_future().await {
++            Ok(v) => return Ok(v),
++            Err(e) => {
++                if !e.is_disconnected_will_reconnect() {
++                    return Err(e);
++                }
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::backend::StreamOf;
++
++    fn disconnect_err() -> Error {
++        Error::Rpc(crate::error::RpcError::DisconnectedWillReconnect(
++            String::new(),
++        ))
++    }
++
++    fn custom_err() -> Error {
++        Error::Other(String::new())
++    }
++
++    #[tokio::test]
++    async fn retry_stream_works() {
++        let stream = futures::stream::iter([Ok(1), Err(disconnect_err())]);
++
++        let resubscribe = Box::new(move || {
++            async move { Ok(StreamOf::new(Box::pin(futures::stream::iter([Ok(2)])))) }.boxed()
++        });
++
++        let retry_stream = RetrySubscription::new(StreamOf::new(Box::pin(stream)), resubscribe);
++
++        let result: Vec<_> = retry_stream
++            .filter_map(|v| async move {
++                if let Ok(v) = v {
++                    Some(v)
++                } else {
++                    None
++                }
++            })
++            .collect()
++            .await;
++
++        // After the subscription gets disconnected
++        // we should fetch another element before it's done.
++        assert_eq!(result, vec![1, 2]);
++    }
++
++    #[tokio::test]
++    async fn failed_resubscribe_terminates_stream() {
++        let stream = futures::stream::iter([Ok(1)]);
++        let resubscribe = Box::new(move || async move { Err(custom_err()) }.boxed());
++
++        let retry_stream = RetrySubscription::new(StreamOf::new(Box::pin(stream)), resubscribe);
++        assert_eq!(1, retry_stream.count().await);
++    }
++}
+diff --git a/subxt/src/blocks/blocks_client.rs b/subxt/src/blocks/blocks_client.rs
+index 0d8e589a94a..c0cb92f9c9c 100644
+--- a/subxt/src/blocks/blocks_client.rs
++++ b/subxt/src/blocks/blocks_client.rs
+@@ -95,8 +95,8 @@ where
+     {
+         let client = self.client.clone();
+         header_sub_fut_to_block_sub(self.clone(), async move {
+-            let sub = client.backend().stream_all_block_headers().await?;
+-            BlockStreamRes::Ok(sub)
++            let stream = client.backend().stream_all_block_headers().await?;
++            BlockStreamRes::Ok(stream)
+         })
+     }
+ 
+@@ -112,8 +112,8 @@ where
+     {
+         let client = self.client.clone();
+         header_sub_fut_to_block_sub(self.clone(), async move {
+-            let sub = client.backend().stream_best_block_headers().await?;
+-            BlockStreamRes::Ok(sub)
++            let stream = client.backend().stream_best_block_headers().await?;
++            BlockStreamRes::Ok(stream)
+         })
+     }
+ 
+@@ -126,8 +126,8 @@ where
+     {
+         let client = self.client.clone();
+         header_sub_fut_to_block_sub(self.clone(), async move {
+-            let sub = client.backend().stream_finalized_block_headers().await?;
+-            BlockStreamRes::Ok(sub)
++            let stream = client.backend().stream_finalized_block_headers().await?;
++            BlockStreamRes::Ok(stream)
+         })
+     }
+ }
+diff --git a/subxt/src/client/online_client.rs b/subxt/src/client/online_client.rs
+index eaf03fd671e..7b1abbbb934 100644
+--- a/subxt/src/client/online_client.rs
++++ b/subxt/src/client/online_client.rs
+@@ -3,9 +3,10 @@
+ // see LICENSE for license details.
+ 
+ use super::{OfflineClient, OfflineClientT};
++use crate::backend::StreamOfResults;
+ use crate::custom_values::CustomValuesClient;
+ use crate::{
+-    backend::{legacy::LegacyBackend, rpc::RpcClient, Backend, BackendExt, StreamOfResults},
++    backend::{legacy::LegacyBackend, rpc::RpcClient, Backend, BackendExt},
+     blocks::{BlockRef, BlocksClient},
+     constants::ConstantsClient,
+     error::Error,
+@@ -432,9 +433,8 @@ impl<T: Config> ClientRuntimeUpdater<T> {
+     /// Instead that's up to the user of this API to decide when to update and
+     /// to perform the actual updating.
+     pub async fn runtime_updates(&self) -> Result<RuntimeUpdaterStream<T>, Error> {
+-        let stream = self.0.backend().stream_runtime_version().await?;
+         Ok(RuntimeUpdaterStream {
+-            stream,
++            stream: self.0.backend().stream_runtime_version().await?,
+             client: self.0.clone(),
+         })
+     }
+diff --git a/subxt/src/tx/tx_progress.rs b/subxt/src/tx/tx_progress.rs
+index 3c5d9b7de57..f4d2ed9ab9d 100644
+--- a/subxt/src/tx/tx_progress.rs
++++ b/subxt/src/tx/tx_progress.rs
+@@ -11,11 +11,11 @@ use crate::{
+     client::OnlineClientT,
+     error::{DispatchError, Error, RpcError, TransactionError},
+     events::EventsClient,
++    utils::strip_compact_prefix,
+     Config,
+ };
+ use derive_where::derive_where;
+ use futures::{Stream, StreamExt};
+-use subxt_core::utils::strip_compact_prefix;
+ 
+ /// This struct represents a subscription to the progress of some transaction.
+ pub struct TxProgress<T: Config, C> {

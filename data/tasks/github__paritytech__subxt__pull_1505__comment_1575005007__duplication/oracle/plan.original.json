@@ -1,0 +1,9 @@
+{
+  "session_files": [
+    {
+      "content": "use futures::StreamExt;\nuse subxt::backend::legacy::LegacyBackend;\nuse subxt::backend::rpc::{RawRpcFuture, RawRpcSubscription, RawValue, RpcClient, RpcClientT};\nuse subxt::backend::Backend;\nuse subxt::config::SubstrateConfig;\n\nstruct MockRpc;\n\nimpl RpcClientT for MockRpc {\n    fn request_raw<'a>(\n        &'a self,\n        method: &'a str,\n        _params: Option<Box<RawValue>>,\n    ) -> RawRpcFuture<'a, Box<RawValue>> {\n        Box::pin(async move {\n            assert_eq!(method, \"state_getStorage\");\n            Ok(RawValue::from_string(\"\\\"0x0102\\\"\".into()).unwrap())\n        })\n    }\n\n    fn subscribe_raw<'a>(\n        &'a self,\n        _sub: &'a str,\n        _params: Option<Box<RawValue>>,\n        _unsub: &'a str,\n    ) -> RawRpcFuture<'a, RawRpcSubscription> {\n        Box::pin(async move { unreachable!(\"storage fetch uses a request\") })\n    }\n}\n\n#[tokio::test]\nasync fn legacy_backend_fetches_storage_value() {\n    let backend = LegacyBackend::<SubstrateConfig>::builder().build(RpcClient::new(MockRpc));\n    let mut values = backend\n        .storage_fetch_values(vec![vec![0xaa]], Default::default())\n        .await\n        .unwrap();\n    let value = values.next().await.unwrap().unwrap();\n    assert_eq!(value.key, vec![0xaa]);\n    assert_eq!(value.value, vec![1, 2]);\n    assert!(values.next().await.is_none());\n}\n",
+      "path": "subxt/tests/oracle_session.rs",
+      "purpose": "Exercise the real legacy storage-fetch path through a public low-level RPC adapter and assert its public key/value stream."
+    }
+  ]
+}

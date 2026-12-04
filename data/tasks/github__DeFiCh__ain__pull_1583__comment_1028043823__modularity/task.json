@@ -1,0 +1,14 @@
+{
+  "id": "github__DeFiCh__ain__pull_1583__comment_1028043823__modularity",
+  "repo": "DeFiCh/ain",
+  "start_sha": "06831812a2a0a6e7175ce90739a1b201d64353a0",
+  "locality": {
+    "diff_hunk": "@@ -4268,10 +4268,10 @@ void CChainState::ProcessProposalEvents(const CBlockIndex* pindex, CCustomCSView\n \n         switch(prop.type) {\n             case CPropType::CommunityFundProposal:\n-                majorityThreshold = attributes->GetValue(cfpMajority, chainparams.GetConsensus().props.cfp.majorityThreshold) / 10000;\n+                majorityThreshold = attributes->GetValue(cfpMajority, chainparams.GetConsensus().props.cfp.approvalThreshold) / 10000;",
+    "line": 4271,
+    "path": "src/validation.cpp",
+    "start_line": 4271
+  },
+  "category": "modularity",
+  "task_instruction": "Earlier review comments on `src/masternodes/rpc_proposals.cpp`:\n\n> Can use `GetMajorityFromAttributes` and `GetQuorumFromAttributes` (which handles `vocEmergencyQuorum` as well)\n\n> Should rename `GetMajorityFromAttributes` to `GetApprovalThresholdFromAttributes` at the same time\n\nReview comment on `src/validation.cpp`:\n\nSame as above, we can use helpers `GetQuorumFromAttributes` and `GetMajorityFromAttributes` in validation",
+  "inferred_language": "C++"
+}

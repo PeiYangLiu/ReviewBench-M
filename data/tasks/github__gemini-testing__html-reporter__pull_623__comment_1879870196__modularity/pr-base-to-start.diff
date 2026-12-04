@@ -1,0 +1,724 @@
+diff --git a/lib/adapters/test-result/index.ts b/lib/adapters/test-result/index.ts
+index 1281ec072..ad14dcdb2 100644
+--- a/lib/adapters/test-result/index.ts
++++ b/lib/adapters/test-result/index.ts
+@@ -21,6 +21,9 @@ export interface ReporterTestResult {
+     readonly state: { name: string };
+     readonly status: TestStatus;
+     readonly testPath: string[];
++    /** Test start timestamp in ms */
+     readonly timestamp: number | undefined;
+     readonly url?: string;
++    /** Test duration in ms */
++    readonly duration: number;
+ }
+diff --git a/lib/adapters/test-result/playwright.ts b/lib/adapters/test-result/playwright.ts
+index 3912fccaf..b24d29b60 100644
+--- a/lib/adapters/test-result/playwright.ts
++++ b/lib/adapters/test-result/playwright.ts
+@@ -364,4 +364,8 @@ export class PlaywrightTestResultAdapter implements ReporterTestResult {
+ 
+         return _.groupBy(imageAttachments, a => a.name.replace(ANY_IMAGE_ENDING_REGEXP, ''));
+     }
++
++    get duration(): number {
++        return this._testResult.duration;
++    }
+ }
+diff --git a/lib/adapters/test-result/reporter.ts b/lib/adapters/test-result/reporter.ts
+index 5b59e0b09..1c0f862d5 100644
+--- a/lib/adapters/test-result/reporter.ts
++++ b/lib/adapters/test-result/reporter.ts
+@@ -107,4 +107,8 @@ export class ReporterTestAdapter implements ReporterTestResult {
+     get url(): string | undefined {
+         return this._testResult.url;
+     }
++
++    get duration(): number {
++        return this._testResult.duration;
++    }
+ }
+diff --git a/lib/adapters/test-result/sqlite.ts b/lib/adapters/test-result/sqlite.ts
+index 9d9902f59..b866c4ab5 100644
+--- a/lib/adapters/test-result/sqlite.ts
++++ b/lib/adapters/test-result/sqlite.ts
+@@ -151,4 +151,8 @@ export class SqliteTestResultAdapter implements ReporterTestResult {
+     get url(): string | undefined {
+         return this._testResult[DB_COLUMN_INDEXES.suiteUrl];
+     }
++
++    get duration(): number {
++        return this._testResult[DB_COLUMN_INDEXES.duration];
++    }
+ }
+diff --git a/lib/adapters/test-result/testplane.ts b/lib/adapters/test-result/testplane.ts
+index 108a42873..bad43238c 100644
+--- a/lib/adapters/test-result/testplane.ts
++++ b/lib/adapters/test-result/testplane.ts
+@@ -73,14 +73,16 @@ const getHistory = (history?: TestplaneTestResult['history']): TestStepCompresse
+ export interface TestplaneTestResultAdapterOptions {
+     attempt: number;
+     status: TestStatus;
++    duration: number;
+ }
+ 
+ export class TestplaneTestResultAdapter implements ReporterTestResult {
+     private _testResult: TestplaneTest | TestplaneTestResult;
+     private _errorDetails: ErrorDetails | null;
+-    private _timestamp: number | undefined;
++    private _timestamp: number;
+     private _attempt: number;
+     private _status: TestStatus;
++    private _duration: number;
+ 
+     static create(
+         this: new (testResult: TestplaneTest | TestplaneTestResult, options: TestplaneTestResultAdapterOptions) => TestplaneTestResultAdapter,
+@@ -90,11 +92,12 @@ export class TestplaneTestResultAdapter implements ReporterTestResult {
+         return new this(testResult, options);
+     }
+ 
+-    constructor(testResult: TestplaneTest | TestplaneTestResult, {attempt, status}: TestplaneTestResultAdapterOptions) {
++    constructor(testResult: TestplaneTest | TestplaneTestResult, {attempt, status, duration}: TestplaneTestResultAdapterOptions) {
+         this._testResult = testResult;
+         this._errorDetails = null;
+-        this._timestamp = (this._testResult as TestplaneTestResult).timestamp ??
+-            (this._testResult as TestplaneTestResult).startTime ?? Date.now();
++        this._timestamp = (this._testResult as TestplaneTestResult).startTime
++            ?? (this._testResult as TestplaneTestResult).timestamp
++            ?? Date.now();
+         this._status = status;
+ 
+         const browserVersion = _.get(this._testResult, 'meta.browserVersion', this._testResult.browserVersion);
+@@ -102,6 +105,7 @@ export class TestplaneTestResultAdapter implements ReporterTestResult {
+         _.set(this._testResult, 'meta.browserVersion', browserVersion);
+ 
+         this._attempt = attempt;
++        this._duration = duration;
+     }
+ 
+     get fullName(): string {
+@@ -259,7 +263,11 @@ export class TestplaneTestResultAdapter implements ReporterTestResult {
+ 
+     set timestamp(timestamp) {
+         if (!_.isNumber(this._timestamp)) {
+-            this._timestamp = timestamp;
++            this._timestamp = timestamp ?? 0;
+         }
+     }
++
++    get duration(): number {
++        return this._duration;
++    }
+ }
+diff --git a/lib/adapters/test-result/transformers/db.ts b/lib/adapters/test-result/transformers/db.ts
+index 7953d25ae..2db111367 100644
+--- a/lib/adapters/test-result/transformers/db.ts
++++ b/lib/adapters/test-result/transformers/db.ts
+@@ -38,7 +38,8 @@ export class DbTestResultTransformer {
+             screenshot: Boolean(testResult.screenshot),
+             multipleTabs: testResult.multipleTabs,
+             status: testResult.status,
+-            timestamp: testResult.timestamp ?? Date.now()
++            timestamp: testResult.timestamp ?? Date.now(),
++            duration: testResult.duration
+         };
+     }
+ }
+diff --git a/lib/adapters/test-result/utils/index.ts b/lib/adapters/test-result/utils/index.ts
+index 8998bef70..969fa852e 100644
+--- a/lib/adapters/test-result/utils/index.ts
++++ b/lib/adapters/test-result/utils/index.ts
+@@ -31,7 +31,8 @@ export const copyAndUpdate = (
+         'status',
+         'testPath',
+         'timestamp',
+-        'url'
++        'url',
++        'duration'
+     ] as const;
+ 
+     // Type-level check that we didn't forget to include any keys
+diff --git a/lib/adapters/test/index.ts b/lib/adapters/test/index.ts
+index 0638ca4ce..3d9c12ddc 100644
+--- a/lib/adapters/test/index.ts
++++ b/lib/adapters/test/index.ts
+@@ -10,7 +10,8 @@ export interface CreateTestResultOpts {
+     sessionId?: string;
+     meta?: {
+         url?: string;
+-    }
++    };
++    duration: number;
+ }
+ 
+ export interface TestAdapter {
+diff --git a/lib/adapters/test/testplane.ts b/lib/adapters/test/testplane.ts
+index 472a1fc2a..8b2ff915e 100644
+--- a/lib/adapters/test/testplane.ts
++++ b/lib/adapters/test/testplane.ts
+@@ -53,7 +53,7 @@ export class TestplaneTestAdapter implements TestAdapter {
+     }
+ 
+     createTestResult(opts: CreateTestResultOpts): ReporterTestResult {
+-        const {status, assertViewResults, error, sessionId, meta, attempt = UNKNOWN_ATTEMPT} = opts;
++        const {status, assertViewResults, error, sessionId, meta, attempt = UNKNOWN_ATTEMPT, duration} = opts;
+         const test = this._test.clone();
+ 
+         [
+@@ -68,7 +68,7 @@ export class TestplaneTestAdapter implements TestAdapter {
+             }
+         });
+ 
+-        return TestplaneTestResultAdapter.create(test, {attempt, status});
++        return TestplaneTestResultAdapter.create(test, {attempt, status, duration});
+     }
+ }
+ 
+diff --git a/lib/constants/database.ts b/lib/constants/database.ts
+index 23edbc78f..0a571fbec 100644
+--- a/lib/constants/database.ts
++++ b/lib/constants/database.ts
+@@ -14,7 +14,8 @@ export const DB_COLUMNS = {
+     SCREENSHOT: 'screenshot',
+     MULTIPLE_TABS: 'multipleTabs',
+     STATUS: 'status',
+-    TIMESTAMP: 'timestamp'
++    TIMESTAMP: 'timestamp',
++    DURATION: 'duration'
+ } as const;
+ 
+ export const SUITES_TABLE_COLUMNS = [
+@@ -31,7 +32,8 @@ export const SUITES_TABLE_COLUMNS = [
+     {name: DB_COLUMNS.SCREENSHOT, type: DB_TYPES.int}, //boolean - 0 or 1
+     {name: DB_COLUMNS.MULTIPLE_TABS, type: DB_TYPES.int}, //boolean - 0 or 1
+     {name: DB_COLUMNS.STATUS, type: DB_TYPES.text},
+-    {name: DB_COLUMNS.TIMESTAMP, type: DB_TYPES.int}
++    {name: DB_COLUMNS.TIMESTAMP, type: DB_TYPES.int},
++    {name: DB_COLUMNS.DURATION, type: DB_TYPES.int}
+ ] as const;
+ 
+ export const DB_MAX_AVAILABLE_PAGE_SIZE = 65536; // helps to speed up queries
+@@ -55,7 +57,7 @@ interface DbColumnIndexes {
+     [DB_COLUMNS.MULTIPLE_TABS]: 11,
+     [DB_COLUMNS.STATUS]: 12,
+     [DB_COLUMNS.TIMESTAMP]: 13,
+-
++    [DB_COLUMNS.DURATION]: 14,
+ }
+ 
+ export const DB_COLUMN_INDEXES = SUITES_TABLE_COLUMNS.reduce((acc: Record<string, number>, {name}, index) => {
+diff --git a/lib/gui/tool-runner/index.ts b/lib/gui/tool-runner/index.ts
+index 499f59925..a21d181b6 100644
+--- a/lib/gui/tool-runner/index.ts
++++ b/lib/gui/tool-runner/index.ts
+@@ -194,7 +194,8 @@ export class ToolRunner {
+                 attempt: latestAttempt,
+                 error: test.error,
+                 sessionId,
+-                meta: {url}
++                meta: {url},
++                duration: 0
+             });
+ 
+             const estimatedStatus = reportBuilder.getUpdatedReferenceTestStatus(latestResult);
+@@ -205,7 +206,8 @@ export class ToolRunner {
+                 attempt: UNKNOWN_ATTEMPT,
+                 error: test.error,
+                 sessionId,
+-                meta: {url}
++                meta: {url},
++                duration: 0
+             });
+ 
+             const formattedResult = reportBuilder.provideAttempt(formattedResultWithoutAttempt);
+@@ -232,7 +234,8 @@ export class ToolRunner {
+                 attempt: UNKNOWN_ATTEMPT,
+                 error: test.error,
+                 sessionId,
+-                meta: {url}
++                meta: {url},
++                duration: 0
+             });
+ 
+             await Promise.all(formattedResultWithoutAttempt.imagesInfo.map(async (imageInfo) => {
+@@ -343,9 +346,9 @@ export class ToolRunner {
+             this._testAdapters[testId] = test;
+ 
+             if (test.pending) {
+-                queue.add(async () => reportBuilder.addTestResult(test.createTestResult({status: SKIPPED})));
++                queue.add(async () => reportBuilder.addTestResult(test.createTestResult({status: SKIPPED, duration: 0})));
+             } else {
+-                queue.add(async () => reportBuilder.addTestResult(test.createTestResult({status: IDLE})));
++                queue.add(async () => reportBuilder.addTestResult(test.createTestResult({status: IDLE, duration: 0})));
+             }
+         }
+ 
+diff --git a/lib/server-utils.ts b/lib/server-utils.ts
+index bfce2e393..85df2a66e 100644
+--- a/lib/server-utils.ts
++++ b/lib/server-utils.ts
+@@ -302,7 +302,7 @@ export const formatTestResult = (
+     status: TestStatus,
+     attempt: number = UNKNOWN_ATTEMPT
+ ): ReporterTestResult => {
+-    return new TestplaneTestResultAdapter(rawResult, {attempt, status});
++    return new TestplaneTestResultAdapter(rawResult, {attempt, status, duration: (rawResult as TestplaneTestResult).duration});
+ };
+ 
+ export const saveErrorDetails = async (testResult: ReporterTestResult, reportPath: string): Promise<void> => {
+diff --git a/lib/sqlite-client.ts b/lib/sqlite-client.ts
+index 20e0239be..b90efad88 100644
+--- a/lib/sqlite-client.ts
++++ b/lib/sqlite-client.ts
+@@ -49,6 +49,8 @@ export interface DbTestResult {
+     suiteUrl: string;
+     /* Unix time in ms. Example: `1700563430266` */
+     timestamp: number;
++    /* Duration in ms. Example: `1601` */
++    duration: number;
+ }
+ 
+ interface SqliteClientOptions {
+diff --git a/lib/static/constants/sort-tests.ts b/lib/static/constants/sort-tests.ts
+index ec5e7c2ac..d755f1e85 100644
+--- a/lib/static/constants/sort-tests.ts
++++ b/lib/static/constants/sort-tests.ts
+@@ -3,3 +3,12 @@ import {SortByExpression, SortType} from '@/static/new-ui/types/store';
+ export const SORT_BY_NAME: SortByExpression = {id: 'by-name', label: 'Name', type: SortType.ByName};
+ export const SORT_BY_FAILED_RETRIES: SortByExpression = {id: 'by-failed-runs', label: 'Failed runs count', type: SortType.ByFailedRuns};
+ export const SORT_BY_TESTS_COUNT: SortByExpression = {id: 'by-tests-count', label: 'Tests count', type: SortType.ByTestsCount};
++export const SORT_BY_START_TIME: SortByExpression = {id: 'by-start-time', label: 'Start time', type: SortType.ByStartTime};
++export const SORT_BY_DURATION: SortByExpression = {id: 'by-duration', label: 'Duration', type: SortType.ByDuration};
++
++export const DEFAULT_AVAILABLE_EXPRESSIONS: SortByExpression[] = [
++    SORT_BY_NAME,
++    SORT_BY_FAILED_RETRIES,
++    SORT_BY_START_TIME,
++    SORT_BY_DURATION
++];
+diff --git a/lib/static/modules/reducers/sort-tests.ts b/lib/static/modules/reducers/sort-tests.ts
+index 1e7722332..0b14dd8a6 100644
+--- a/lib/static/modules/reducers/sort-tests.ts
++++ b/lib/static/modules/reducers/sort-tests.ts
+@@ -2,16 +2,16 @@ import {SortByExpression, SortDirection, State} from '@/static/new-ui/types/stor
+ import {SomeAction} from '@/static/modules/actions/types';
+ import actionNames from '@/static/modules/action-names';
+ import {applyStateUpdate} from '@/static/modules/utils';
+-import {SORT_BY_FAILED_RETRIES, SORT_BY_NAME, SORT_BY_TESTS_COUNT} from '@/static/constants/sort-tests';
++import {
++    DEFAULT_AVAILABLE_EXPRESSIONS,
++    SORT_BY_TESTS_COUNT
++} from '@/static/constants/sort-tests';
+ 
+ export default (state: State, action: SomeAction): State => {
+     switch (action.type) {
+         case actionNames.INIT_STATIC_REPORT:
+         case actionNames.INIT_GUI_REPORT: {
+-            const availableExpressions: SortByExpression[] = [
+-                SORT_BY_NAME,
+-                SORT_BY_FAILED_RETRIES
+-            ];
++            const availableExpressions = DEFAULT_AVAILABLE_EXPRESSIONS;
+ 
+             return applyStateUpdate(state, {
+                 app: {
+@@ -46,15 +46,11 @@ export default (state: State, action: SomeAction): State => {
+ 
+             if (action.payload.expressionIds.length > 0) {
+                 availableExpressions = [
+-                    SORT_BY_NAME,
+-                    SORT_BY_FAILED_RETRIES,
++                    ...DEFAULT_AVAILABLE_EXPRESSIONS,
+                     SORT_BY_TESTS_COUNT
+                 ];
+             } else {
+-                availableExpressions = [
+-                    SORT_BY_NAME,
+-                    SORT_BY_FAILED_RETRIES
+-                ];
++                availableExpressions = DEFAULT_AVAILABLE_EXPRESSIONS;
+             }
+ 
+             return applyStateUpdate(state, {
+diff --git a/lib/static/new-ui/components/MetaInfo/index.tsx b/lib/static/new-ui/components/MetaInfo/index.tsx
+index aa2de7ee7..c1b858c9c 100644
+--- a/lib/static/new-ui/components/MetaInfo/index.tsx
++++ b/lib/static/new-ui/components/MetaInfo/index.tsx
+@@ -102,6 +102,13 @@ function MetaInfoInternal(props: MetaInfoInternalProps): ReactNode {
+         };
+     });
+ 
++    if (result.duration !== undefined) {
++        metaInfoItemsWithResolvedUrls.push({
++            label: 'duration',
++            content: `${new Intl.NumberFormat().format(result.duration)} ms`
++        });
++    }
++
+     const hasUrlMetaInfoItem = metaInfoItemsWithResolvedUrls.some(item => item.label === 'url');
+     if (!hasUrlMetaInfoItem && result.suiteUrl) {
+         metaInfoItemsWithResolvedUrls.push({
+diff --git a/lib/static/new-ui/features/suites/components/SortBySelect/index.tsx b/lib/static/new-ui/features/suites/components/SortBySelect/index.tsx
+index 6f9382fab..059b40a70 100644
+--- a/lib/static/new-ui/features/suites/components/SortBySelect/index.tsx
++++ b/lib/static/new-ui/features/suites/components/SortBySelect/index.tsx
+@@ -3,7 +3,9 @@ import {
+     BarsAscendingAlignLeftArrowUp,
+     BarsDescendingAlignLeftArrowDown,
+     FontCase,
+-    SquareLetterT
++    SquareLetterT,
++    Clock,
++    Stopwatch
+ } from '@gravity-ui/icons';
+ import {Icon, Select, SelectProps} from '@gravity-ui/uikit';
+ import React, {ReactNode} from 'react';
+@@ -26,6 +28,12 @@ const getSortIcon = (sortByExpression: SortByExpression): ReactNode => {
+         case SortType.ByTestsCount:
+             iconData = SquareLetterT;
+             break;
++        case SortType.ByStartTime:
++            iconData = Clock;
++            break;
++        case SortType.ByDuration:
++            iconData = Stopwatch;
++            break;
+     }
+     return <Icon data={iconData} className={styles.optionIcon} width={14} height={14} />;
+ };
+diff --git a/lib/static/new-ui/features/suites/components/SuitesTreeView/utils.ts b/lib/static/new-ui/features/suites/components/SuitesTreeView/utils.ts
+index f7660e18b..1b4618fe1 100644
+--- a/lib/static/new-ui/features/suites/components/SuitesTreeView/utils.ts
++++ b/lib/static/new-ui/features/suites/components/SuitesTreeView/utils.ts
+@@ -200,6 +200,8 @@ export const sortTreeNodes = (entitiesContext: EntitiesContext, treeNodes: TreeN
+         testsCount: number;
+         runsCount: number;
+         failedRunsCount: number;
++        duration: number;
++        startTime: number;
+     }
+ 
+     interface TreeNodeWeight {
+@@ -217,12 +219,16 @@ export const sortTreeNodes = (entitiesContext: EntitiesContext, treeNodes: TreeN
+         metadata: metadata ?? {}
+     });
+ 
+-    const extractWeight = (treeNode: TreeNode, childrenWeight?: TreeNodeWeight): TreeNodeWeight => {
+-        const notifyOfUnsuccessfulWeightComputation = (): void => {
++    const createInvalidWeight = (treeNode?: TreeNode): TreeNodeWeight => {
++        if (treeNode) {
+             console.warn('Failed to determine suite weight for tree node listed below. Please let us now at ' + NEW_ISSUE_LINK);
+             console.warn(treeNode);
+-        };
++        }
+ 
++        return {value: [0], metadata: {}};
++    };
++
++    const extractWeight = (treeNode: TreeNode, childrenWeight?: TreeNodeWeight): TreeNodeWeight => {
+         switch (treeNode.data.entityType) {
+             case EntityType.Group: {
+                 const group = groups[treeNode.data.entityId];
+@@ -238,12 +244,23 @@ export const sortTreeNodes = (entitiesContext: EntitiesContext, treeNodes: TreeN
+                     return createWeight([treeNode.data.title.join(' '), testsCount, runsCount], {testsCount, runsCount});
+                 } else if (currentSortExpression.type === SortType.ByFailedRuns) {
+                     if (!childrenWeight) {
+-                        notifyOfUnsuccessfulWeightComputation();
+-                        return createWeight([0, 0, 0]);
++                        return createInvalidWeight(treeNode);
+                     }
+ 
+                     // For now, we assume there are no nested groups and suite/test weights are always 1 dimensional
+                     return createWeight([childrenWeight.value[0], testsCount, runsCount], Object.assign({}, {testsCount, runsCount}, childrenWeight.metadata));
++                } else if (currentSortExpression.type === SortType.ByDuration) {
++                    if (!childrenWeight) {
++                        return createInvalidWeight(treeNode);
++                    }
++
++                    return childrenWeight;
++                } else if (currentSortExpression.type === SortType.ByStartTime) {
++                    if (!childrenWeight) {
++                        return createInvalidWeight(treeNode);
++                    }
++
++                    return childrenWeight;
+                 }
+                 break;
+             }
+@@ -252,15 +269,25 @@ export const sortTreeNodes = (entitiesContext: EntitiesContext, treeNodes: TreeN
+                     return createWeight([treeNode.data.title.join(' ')]);
+                 } else if (currentSortExpression.type === SortType.ByFailedRuns) {
+                     if (!childrenWeight) {
+-                        notifyOfUnsuccessfulWeightComputation();
+-                        return createWeight([0]);
++                        return createInvalidWeight(treeNode);
+                     }
+ 
+                     return childrenWeight;
+                 } else if (currentSortExpression.type === SortType.ByTestsCount) {
+                     if (!childrenWeight) {
+-                        notifyOfUnsuccessfulWeightComputation();
+-                        return createWeight([0]);
++                        return createInvalidWeight(treeNode);
++                    }
++
++                    return childrenWeight;
++                } else if (currentSortExpression.type === SortType.ByDuration) {
++                    if (!childrenWeight) {
++                        return createInvalidWeight(treeNode);
++                    }
++
++                    return createWeight([childrenWeight.value[0], treeNode.data.title.join(' ')], childrenWeight.metadata);
++                } else if (currentSortExpression.type === SortType.ByStartTime) {
++                    if (!childrenWeight) {
++                        return createInvalidWeight(treeNode);
+                     }
+ 
+                     return childrenWeight;
+@@ -286,21 +313,36 @@ export const sortTreeNodes = (entitiesContext: EntitiesContext, treeNodes: TreeN
+                     const runsCount = groupId ? browser.resultIds.filter(resultId => groups[groupId].resultIds.includes(resultId)).length : browser.resultIds.length;
+ 
+                     return createWeight([1, runsCount], {runsCount});
++                } else if (currentSortExpression.type === SortType.ByDuration) {
++                    const browser = browsers[treeNode.data.entityId];
++                    const groupId = getGroupId(treeNode.data);
++                    const resultIds = groupId ? browser.resultIds.filter(resultId => groups[groupId].resultIds.includes(resultId)) : browser.resultIds;
++                    const totalTime = resultIds.reduce((accTime, resultId) => accTime + (results[resultId].duration ?? 0), 0);
++
++                    return createWeight([totalTime, treeNode.data.title.join(' ')], {runsCount: resultIds.length, duration: totalTime});
++                } else if (currentSortExpression.type === SortType.ByStartTime) {
++                    const browser = browsers[treeNode.data.entityId];
++                    const startTime = results[browser.resultIds[0]].timestamp;
++
++                    return createWeight([startTime], {startTime});
+                 }
+                 break;
+             }
+         }
+ 
+-        notifyOfUnsuccessfulWeightComputation();
+-        return createWeight([0]);
++        return createInvalidWeight(treeNode);
+     };
+ 
+     const aggregateWeights = (weights: TreeNodeWeight[]): TreeNodeWeight => {
+         if (!currentSortExpression || currentSortExpression.type === SortType.ByName) {
+-            return createWeight([0]);
++            return createInvalidWeight();
+         }
+ 
+-        if (currentSortExpression.type === SortType.ByFailedRuns || currentSortExpression.type === SortType.ByTestsCount) {
++        if (
++            currentSortExpression.type === SortType.ByFailedRuns ||
++            currentSortExpression.type === SortType.ByTestsCount ||
++            currentSortExpression.type === SortType.ByDuration
++        ) {
+             return weights.reduce<TreeNodeWeight>((accWeight, weight) => {
+                 const newAccWeight = createWeight(accWeight.value.slice(0), accWeight.metadata);
+                 for (let i = 0; i < weight.value.length; i++) {
+@@ -316,12 +358,32 @@ export const sortTreeNodes = (entitiesContext: EntitiesContext, treeNodes: TreeN
+                 if (weight.metadata.failedRunsCount !== undefined) {
+                     newAccWeight.metadata.failedRunsCount = (newAccWeight.metadata.failedRunsCount ?? 0) + weight.metadata.failedRunsCount;
+                 }
++                if (weight.metadata.duration !== undefined) {
++                    newAccWeight.metadata.duration = (newAccWeight.metadata.duration ?? 0) + weight.metadata.duration;
++                }
+ 
+                 return newAccWeight;
+             }, createWeight(new Array(weights[0]?.value?.length)));
+         }
+ 
+-        return createWeight([0]);
++        if (currentSortExpression.type === SortType.ByStartTime) {
++            const MAX_DATE = new Date(8640000000000000).getTime();
++
++            return weights.reduce<TreeNodeWeight>((accWeight, weight) => {
++                const newAccWeight = createWeight(accWeight.value.slice(0), accWeight.metadata);
++                for (let i = 0; i < weight.value.length; i++) {
++                    newAccWeight.value[i] = Math.min(Number(accWeight.value[i] || MAX_DATE), Number(weight.value[i]));
++                }
++
++                if (weight.metadata.startTime !== undefined) {
++                    newAccWeight.metadata.startTime = Math.min((newAccWeight.metadata.startTime || MAX_DATE), weight.metadata.startTime);
++                }
++
++                return newAccWeight;
++            }, createWeight(new Array(weights[0]?.value?.length)));
++        }
++
++        return createInvalidWeight();
+     };
+ 
+     const generateTagsForWeight = (weight: TreeNodeWeight): string[] => {
+@@ -342,6 +404,31 @@ export const sortTreeNodes = (entitiesContext: EntitiesContext, treeNodes: TreeN
+             tags.push(`${failedRunsCount} ${(failedRunsCount === 1 ? 'failed run' : 'failed runs')}`);
+         }
+ 
++        const duration = weight.metadata.duration;
++        if (duration !== undefined) {
++            const durationSeconds = Math.round(duration / 1000 * 10) / 10;
++            let averageDurationSeconds = 0;
++            if (weight.metadata.runsCount && weight.metadata.runsCount > 1) {
++                averageDurationSeconds = Math.round(durationSeconds / weight.metadata.runsCount * 10) / 10;
++            }
++
++            if (durationSeconds < 0.1) {
++                tags.push('<0s in total');
++            } else {
++                tags.push(`${durationSeconds}s in total${averageDurationSeconds > 0.1 ? `, ${averageDurationSeconds}s on avg.` : ''}`);
++            }
++        }
++
++        const startTime = weight.metadata.startTime;
++        if (startTime !== undefined) {
++            tags.push(`Started at ${new Date(startTime).toLocaleTimeString('en-US', {
++                hour12: false,
++                hour: '2-digit',
++                minute: '2-digit',
++                second: '2-digit'
++            })}`);
++        }
++
+         return tags;
+     };
+ 
+diff --git a/lib/static/new-ui/types/store.ts b/lib/static/new-ui/types/store.ts
+index a31efac7f..940afc968 100644
+--- a/lib/static/new-ui/types/store.ts
++++ b/lib/static/new-ui/types/store.ts
+@@ -75,6 +75,7 @@ export interface ResultEntityCommon {
+     /** @note Browser Name/ID, e.g. `chrome-desktop` */
+     name: string;
+     skipReason?: string;
++    duration?: number;
+ }
+ 
+ export interface ResultEntityError extends ResultEntityCommon {
+@@ -213,7 +214,9 @@ export type GroupByExpression = GroupByMetaExpression | GroupByErrorExpression;
+ export enum SortType {
+     ByName,
+     ByFailedRuns,
+-    ByTestsCount
++    ByTestsCount,
++    ByStartTime,
++    ByDuration
+ }
+ 
+ export enum SortDirection {
+diff --git a/lib/types.ts b/lib/types.ts
+index b5c14d061..ad5ee948c 100644
+--- a/lib/types.ts
++++ b/lib/types.ts
+@@ -272,6 +272,7 @@ export type RawSuitesRow = [
+     multipleTabs: number,
+     status: string,
+     timestamp: number,
++    duration: number,
+ ];
+ 
+ export type LabeledSuitesRow = {
+diff --git a/test/unit/lib/adapters/test-result/testplane.ts b/test/unit/lib/adapters/test-result/testplane.ts
+index 4c13284b2..5709a8332 100644
+--- a/test/unit/lib/adapters/test-result/testplane.ts
++++ b/test/unit/lib/adapters/test-result/testplane.ts
+@@ -46,7 +46,7 @@ describe('TestplaneTestResultAdapter', () => {
+         testResult: TestplaneTestResult,
+         {status = TestStatus.SUCCESS}: {status?: TestStatus} = {}
+     ): TestplaneTestResultAdapter => {
+-        return new TestplaneTestResultAdapter(testResult, {status, attempt: 0}) as TestplaneTestResultAdapter;
++        return new TestplaneTestResultAdapter(testResult, {status, attempt: 0, duration: 0}) as TestplaneTestResultAdapter;
+     };
+ 
+     const mkTestResult_ = (result: Partial<TestplaneTestResult>): TestplaneTestResult => _.defaults(result, {
+diff --git a/test/unit/lib/adapters/test/playwright.ts b/test/unit/lib/adapters/test/playwright.ts
+index 686446264..fa05e70d8 100644
+--- a/test/unit/lib/adapters/test/playwright.ts
++++ b/test/unit/lib/adapters/test/playwright.ts
+@@ -89,7 +89,7 @@ describe('lib/adapters/test/playwright', () => {
+             });
+             const testAdapter = PlaywrightTestAdapter.create(test);
+ 
+-            testAdapter.createTestResult({status: TestStatus.SUCCESS});
++            testAdapter.createTestResult({status: TestStatus.SUCCESS, duration: 0});
+             const testCase = (PlaywrightTestResultAdapter.create as SinonStub).args[0][0] as unknown as TestCase;
+ 
+             assert.calledOnceWith(PlaywrightTestResultAdapter.create as SinonStub, {
+@@ -111,7 +111,7 @@ describe('lib/adapters/test/playwright', () => {
+             it('should create test result adapter with generated test result', () => {
+                 const testAdapter = PlaywrightTestAdapter.create(mkTest_());
+ 
+-                testAdapter.createTestResult({status: TestStatus.SUCCESS, attempt: 100500});
++                testAdapter.createTestResult({status: TestStatus.SUCCESS, attempt: 100500, duration: 0});
+ 
+                 assert.calledOnceWith(PlaywrightTestResultAdapter.create as SinonStub, sinon.match.any, {
+                     attachments: [],
+@@ -139,7 +139,7 @@ describe('lib/adapters/test/playwright', () => {
+                         isUpdated: true
+                     };
+ 
+-                    testAdapter.createTestResult({status: TestStatus.UPDATED, assertViewResults: [assertViewResult]});
++                    testAdapter.createTestResult({status: TestStatus.UPDATED, assertViewResults: [assertViewResult], duration: 0});
+                     const testResult = (PlaywrightTestResultAdapter.create as SinonStub).args[0][1] as unknown as TestResult;
+ 
+                     assert.deepEqual(testResult.attachments as PlaywrightAttachment[], [{
+@@ -167,7 +167,7 @@ describe('lib/adapters/test/playwright', () => {
+                         isUpdated: false
+                     } as unknown as ImageDiffError;
+ 
+-                    testAdapter.createTestResult({status: TestStatus.FAIL, assertViewResults: [assertViewResult]});
++                    testAdapter.createTestResult({status: TestStatus.FAIL, assertViewResults: [assertViewResult], duration: 0});
+                     const testResult = (PlaywrightTestResultAdapter.create as SinonStub).args[0][1] as unknown as TestResult;
+ 
+                     assert.deepEqual(testResult.attachments[1] as PlaywrightAttachment, {
+@@ -194,7 +194,7 @@ describe('lib/adapters/test/playwright', () => {
+                         isUpdated: false
+                     } as unknown as ImageDiffError;
+ 
+-                    testAdapter.createTestResult({status: TestStatus.FAIL, assertViewResults: [assertViewResult]});
++                    testAdapter.createTestResult({status: TestStatus.FAIL, assertViewResults: [assertViewResult], duration: 0});
+                     const testResult = (PlaywrightTestResultAdapter.create as SinonStub).args[0][1] as unknown as TestResult;
+ 
+                     assert.deepEqual(testResult.attachments[1] as PlaywrightAttachment, {
+@@ -221,7 +221,7 @@ describe('lib/adapters/test/playwright', () => {
+                         isUpdated: false
+                     } as unknown as ImageDiffError;
+ 
+-                    testAdapter.createTestResult({status: TestStatus.FAIL, assertViewResults: [assertViewResult]});
++                    testAdapter.createTestResult({status: TestStatus.FAIL, assertViewResults: [assertViewResult], duration: 0});
+                     const testResult = (PlaywrightTestResultAdapter.create as SinonStub).args[0][1] as unknown as TestResult;
+ 
+                     assert.deepEqual(testResult.attachments[1] as PlaywrightAttachment, {
+diff --git a/test/unit/lib/adapters/test/testplane.ts b/test/unit/lib/adapters/test/testplane.ts
+index c9f55c01a..af676ee06 100644
+--- a/test/unit/lib/adapters/test/testplane.ts
++++ b/test/unit/lib/adapters/test/testplane.ts
+@@ -97,12 +97,12 @@ describe('lib/adapters/test/testplane', () => {
+             const test = mkState({clone: () => clonedTest}) as unknown as Test;
+             const status = TestStatus.SUCCESS;
+             const attempt = 0;
+-            sandbox.stub(TestplaneTestResultAdapter, 'create').withArgs(clonedTest, {status, attempt}).returns(testResultAdapter);
++            sandbox.stub(TestplaneTestResultAdapter, 'create').withArgs(clonedTest, {status, attempt, duration: 0}).returns(testResultAdapter);
+ 
+-            const formattedTestResult = TestplaneTestAdapter.create(test).createTestResult({status, attempt});
++            const formattedTestResult = TestplaneTestAdapter.create(test).createTestResult({status, attempt, duration: 0});
+ 
+             assert.equal(formattedTestResult, testResultAdapter);
+-            assert.calledOnceWith(TestplaneTestResultAdapter.create as SinonStub, clonedTest, {status, attempt});
++            assert.calledOnceWith(TestplaneTestResultAdapter.create as SinonStub, clonedTest, {status, attempt, duration: 0});
+         });
+     });
+ });
+diff --git a/test/unit/lib/sqlite-client.js b/test/unit/lib/sqlite-client.js
+index 7b697566e..a2b7e7fbe 100644
+--- a/test/unit/lib/sqlite-client.js
++++ b/test/unit/lib/sqlite-client.js
+@@ -47,7 +47,8 @@ describe('lib/sqlite-client', () => {
+             {cid: 10, name: 'screenshot', type: 'INT'},
+             {cid: 11, name: 'multipleTabs', type: 'INT'},
+             {cid: 12, name: 'status', type: 'TEXT'},
+-            {cid: 13, name: 'timestamp', type: 'INT'}
++            {cid: 13, name: 'timestamp', type: 'INT'},
++            {cid: 14, name: 'duration', type: 'INT'}
+         ];
+ 
+         const columns = db.prepare('PRAGMA table_info(suites);').all();

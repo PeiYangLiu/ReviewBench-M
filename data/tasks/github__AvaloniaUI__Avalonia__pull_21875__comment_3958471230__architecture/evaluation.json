@@ -1,0 +1,26 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/CodepointTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/FormattedTextSourceTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/FormattingBufferHelperTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/GraphemeBreakClassTrieGeneratorTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/HarfbuzzTextShaperTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/LineBreakEnumeratorTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/PropertyValueAliasHelperTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/SentenceBreakEnumeratorTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/UnicodeDataTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/UnicodeTrieTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/Utf16UtilsTests.cs",
+    "tests/Avalonia.Base.UnitTests/Media/TextFormatting/WordBreakEnumeratorTests.cs"
+  ],
+  "test_command": "cd /workspace && dotnet build tests/Avalonia.Base.UnitTests/Avalonia.Base.UnitTests.csproj --no-restore -c Debug -m:2 -p:AvsSkipBuildingLegacyTargetFrameworks=True -p:UseSharedCompilation=false && dotnet run --project tests/Avalonia.Base.UnitTests/Avalonia.Base.UnitTests.csproj --no-build -c Debug -- --filter-namespace Avalonia.Base.UnitTests.Media.TextFormatting",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C# repository at /workspace (base image: mcr.microsoft.com/dotnet/sdk:10.0.201-noble); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

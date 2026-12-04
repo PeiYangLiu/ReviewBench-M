@@ -1,0 +1,47 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "core/Cargo.toml",
+    "core/build.rs",
+    "core/src/**",
+    "jsonrpsee/Cargo.toml",
+    "jsonrpsee/build.rs",
+    "jsonrpsee/src/**",
+    "proc-macros/Cargo.toml",
+    "proc-macros/build.rs",
+    "proc-macros/src/**",
+    "types/Cargo.toml",
+    "types/build.rs",
+    "types/src/**",
+    "ws-server/Cargo.toml",
+    "ws-server/build.rs",
+    "ws-server/src/**"
+  ],
+  "test_files": [
+    "**/fixtures/**",
+    "**/test/**",
+    "**/tests/**",
+    "core/tests/oracle_session.rs",
+    "fixtures/**",
+    "proc-macros/tests/ui/correct/basic.rs",
+    "proc-macros/tests/ui/correct/only_server.rs",
+    "test/**",
+    "tests/**",
+    "tests/tests/helpers.rs",
+    "tests/tests/integration_tests.rs",
+    "tests/tests/proc_macros.rs",
+    "tests/tests/resource_limiting.rs",
+    "tests/tests/rpc_module.rs",
+    "ws-server/src/tests.rs"
+  ],
+  "allow_test_callsite_sync_files": [
+    "ws-server/src/**/tests.rs",
+    "ws-server/src/tests.rs"
+  ],
+  "test_command": "bash /opt/oracle/run.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Exact upstream start_sha at /workspace, Debian Bookworm official Rust bootstrap with pinned oracle toolchain 1.64.0. CARGO_BUILD_JOBS=2, Cargo target /opt/cargo-target. Runtime network=none; dependencies must be fetched fresh at image build. Private original fixtures are copied into /opt/oracle only in graders. Full oracle command: cargo +1.64.0 test --locked -p jsonrpsee-core --features server --test oracle_session rejected_subscription_returns_public_error -- --nocapture. Workdir: .. Context preparation status is recorded in data/preparation-rust.json; unbuilt contexts are not validated.",
+  "apply_oracle_repairs": true
+}

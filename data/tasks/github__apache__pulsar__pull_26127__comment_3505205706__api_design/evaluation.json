@@ -1,0 +1,37 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "managed-ledger/src/main/java/*.java",
+    "managed-ledger/src/main/java/*.kt",
+    "**/*.java"
+  ],
+  "test_files": [
+    "**/*Spec.scala",
+    "**/*Suite.scala",
+    "**/*Test.java",
+    "**/*Test.kt",
+    "**/*Test.scala",
+    "**/*Tests.java",
+    "**/fixtures/**",
+    "**/src/androidTest/**",
+    "**/src/integrationTest/**",
+    "**/src/test/**",
+    "**/src/testFixtures/**",
+    "**/test/**",
+    "**/testdata/**",
+    "**/tests/**",
+    "managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/ManagedCursorConcurrencyTest.java",
+    "managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/ManagedCursorIndividualDeletedMessagesTest.java",
+    "managed-ledger/src/test/java/org/apache/bookkeeper/mledger/impl/ManagedLedgerBkTest.java",
+    "pulsar-broker/src/test/java/org/apache/pulsar/client/impl/MessageRedeliveryTest.java",
+    "pulsar-common/src/test/java/org/apache/pulsar/common/util/collections/LongBitmapTest.java",
+    "test/**",
+    "tests/**"
+  ],
+  "test_command": "cp /opt/oracle/session-setup/build.gradle.kts managed-ledger/build.gradle.kts && bash gradlew --no-daemon --no-build-cache --console=plain --stacktrace --init-script /opt/oracle/oracle-gradle.init.gradle :managed-ledger:test --tests '*org.apache.bookkeeper.mledger.impl.ManagedLedgerBkTest*' --tests '*org.apache.bookkeeper.mledger.impl.ManagedCursorConcurrencyTest*' --tests '*org.apache.bookkeeper.mledger.impl.ManagedCursorIndividualDeletedMessagesTest*' --tests '*org.apache.pulsar.client.impl.MessageRedeliveryTest*' --tests '*org.apache.pulsar.common.util.collections.LongBitmapTest*'",
+  "test_timeout_seconds": 7200,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "JDK 21; gradle; fresh git 8cf34b3335b362a7bfa1a96e0520667c6f019b41 at /workspace. Oracle fixtures are grader-only at /opt/oracle.",
+  "apply_oracle_repairs": true
+}

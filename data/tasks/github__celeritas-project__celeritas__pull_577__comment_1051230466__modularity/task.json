@@ -1,0 +1,14 @@
+{
+  "id": "github__celeritas-project__celeritas__pull_577__comment_1051230466__modularity",
+  "repo": "celeritas-project/celeritas",
+  "start_sha": "7ca476d082ef5dd9ec5616a64543cfb50173a351",
+  "locality": {
+    "diff_hunk": "@@ -37,17 +39,34 @@ LocalTransporter::LocalTransporter(SPConstOptions opts, SPConstParams params)\n     }\n }\n \n+//---------------------------------------------------------------------------//\n+/*!\n+ * Set the event ID at the start of an event.\n+ */\n+void LocalTransporter::SetEventId(int id)\n+{\n+    CELER_EXPECT(id >= 0);\n+    event_id_ = EventId(id);\n+}\n+\n //---------------------------------------------------------------------------//\n /*!\n  * Convert a Geant4 track to a Celeritas primary and add to buffer.\n  */\n-void LocalTransporter::add(const G4Track& g4track)\n+bool LocalTransporter::TryOffload(const G4Track& g4track)",
+    "line": 56,
+    "path": "src/accel/LocalTransporter.cc",
+    "start_line": 56
+  },
+  "category": "modularity",
+  "task_instruction": "Probably better to decouple the offload triggering condition from the transporter, i.e., move TryOffload to UserAction (TrackingAction in this case) as the user will decide an offloading condition based on particle types, detector regions and etc.",
+  "inferred_language": "C++"
+}

@@ -1,0 +1,14 @@
+{
+  "id": "github__MariaDB__server__pull_3600__comment_1826609355__api_design",
+  "repo": "MariaDB/server",
+  "start_sha": "ffec23d797146282cf7b43099a82c0a7510c8a67",
+  "locality": {
+    "diff_hunk": "@@ -3490,6 +3491,8 @@ static Exit_status dump_local_log_entries(PRINT_EVENT_INFO *print_event_info,\n       /*\n         Emit a warning in the event that we finished processing input\n         before reaching the boundary indicated by --stop-position.\n+        Due to design limitations, Binlog_gtid_state_validator::report",
+    "line": 3494,
+    "path": "client/mysqlbinlog.cc",
+    "start_line": 3494
+  },
+  "category": "api_design",
+  "task_instruction": "I was originally going to say something like.. > For more straightforward reading, it'd be better to highlight the inconsistency at the start of the sentence. Also, \"due to design limitations\" doesn't really provide context into why (which is good to have when going back through time :), so it would be good to expand upon that). and in writing up a suggestion, my rational on design limitations was to reduce code redundancy, b/c I was thinking the stop-check would go into `repot_audit_findings()` which is already at the domain-scope. But now that is no longer the case, and `gtid_state_validator::report()` is inconsistent already, in the sense that the stop-gtid check is already separated from the rest of the checks. So we may as well retain some level of consistency and do the check here (e.g. by adding a new API call for `gtid_state_validator` that checks if the stop position has been hit). _Though I wonder if that is already what you had planned before I interfered in the fist place :innocent: _",
+  "inferred_language": "C++"
+}

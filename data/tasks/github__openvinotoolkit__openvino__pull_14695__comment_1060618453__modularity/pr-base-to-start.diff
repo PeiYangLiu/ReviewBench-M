@@ -1,0 +1,3688 @@
+diff --git a/src/plugins/intel_cpu/src/exec_network.cpp b/src/plugins/intel_cpu/src/exec_network.cpp
+index 3c5aa2167cb6..3fd1bf2a9ad0 100644
+--- a/src/plugins/intel_cpu/src/exec_network.cpp
++++ b/src/plugins/intel_cpu/src/exec_network.cpp
+@@ -118,7 +118,6 @@ ExecNetwork::ExecNetwork(const InferenceEngine::CNNNetwork &network,
+     } else {
+         _callbackExecutor = _taskExecutor;
+     }
+-
+     int streams = std::max(1, _cfg.streamExecutorConfig._streams);
+     std::vector<Task> tasks; tasks.resize(streams);
+     _graphs.resize(streams);
+@@ -177,12 +176,18 @@ ExecNetwork::GraphGuard::Lock ExecNetwork::GetGraph() const {
+         std::exception_ptr exception;
+         auto makeGraph = [&] {
+             try {
++                RuntimeEnv::Ptr rtenv;
+                 {
+                     std::lock_guard<std::mutex> lock{*_mutex.get()};
+-                    graphLock._graph.setConfig(_cfg);
++                    rtenv = std::make_shared<RuntimeEnv>(_cfg,
++                                                         extensionManager,
++                                                         _numaNodesWeights[numaNodeId],
++                                                         _mutex,
++                                                         streamId,
++                                                         numaNodeId);
+                 }
+-                graphLock._graph.CreateGraph(_network, extensionManager, _numaNodesWeights[numaNodeId], _mutex);
+-            } catch(...) {
++                graphLock._graph.CreateGraph(_network, rtenv);
++            } catch (...) {
+                 exception = std::current_exception();
+             }
+         };
+diff --git a/src/plugins/intel_cpu/src/exec_network.h b/src/plugins/intel_cpu/src/exec_network.h
+index 8b05b95e1a18..f3d2a2a9d60b 100644
+--- a/src/plugins/intel_cpu/src/exec_network.h
++++ b/src/plugins/intel_cpu/src/exec_network.h
+@@ -9,6 +9,7 @@
+ 
+ #include "graph.h"
+ #include "extension_mngr.h"
++#include "runtime_env.h"
+ #include <threading/ie_thread_local.hpp>
+ 
+ #include <vector>
+diff --git a/src/plugins/intel_cpu/src/graph.cpp b/src/plugins/intel_cpu/src/graph.cpp
+index faed04463797..d7f33d5db70c 100644
+--- a/src/plugins/intel_cpu/src/graph.cpp
++++ b/src/plugins/intel_cpu/src/graph.cpp
+@@ -67,27 +67,20 @@ namespace intel_cpu {
+ typedef std::unordered_set<EdgePtr> edge_cluster_t;
+ typedef std::vector<edge_cluster_t> edge_clusters_t;
+ 
+-dnnl::engine Graph::eng(dnnl::engine::kind::cpu, 0);
+-
+ Graph::~Graph() {
+     CPU_DEBUG_CAP_ENABLE(summary_perf(*this));
+ }
+ 
+ template<typename NET>
+-void Graph::CreateGraph(NET &net, const ExtensionManager::Ptr& extMgr,
+-        WeightsSharing::Ptr &w_cache, const std::shared_ptr<std::mutex>& mutex) {
++void Graph::CreateGraph(NET &net, RuntimeEnv::Ptr runtime_env) {
+     OV_ITT_SCOPE(FIRST_INFERENCE, itt::domains::intel_cpu_LT, "CreateGraph");
+ 
+     if (IsReady())
+         ForgetGraphData();
+-    // disable weights caching if graph was created only once
+-    weightsCache = config.streamExecutorConfig._streams != 1 ? w_cache : nullptr;
+ 
+-    rtParamsCache = std::make_shared<MultiCache>(config.rtCacheCapacity);
+-    sharedMutex = mutex;
+-    rtScratchPad = std::make_shared<DnnlScratchPad>(getEngine());
++    rtEnv = runtime_env;
+ 
+-    Replicate(net, extMgr);
++    Replicate(net);
+ 
+     InitGraph();
+ 
+@@ -96,15 +89,12 @@ void Graph::CreateGraph(NET &net, const ExtensionManager::Ptr& extMgr,
+ 
+ void Graph::CreateGraph(const std::vector<NodePtr> &graphNodes,
+                               const std::vector<EdgePtr> &graphEdges,
+-                              WeightsSharing::Ptr &w_cache,
++                              RuntimeEnv::Ptr runtime_env,
+                               std::string name) {
+     if (IsReady())
+         ForgetGraphData();
+-    // disable weights caching if graph was created only once
+-    weightsCache = config.streamExecutorConfig._streams != 1 ? w_cache : nullptr;
+ 
+-    rtParamsCache = std::make_shared<MultiCache>(config.rtCacheCapacity);
+-    rtScratchPad = std::make_shared<DnnlScratchPad>(getEngine());
++    rtEnv = runtime_env;
+ 
+     this->_name = std::move(name);
+     this->reuse_io_tensors = false;
+@@ -125,16 +115,14 @@ void Graph::CreateGraph(const std::vector<NodePtr> &graphNodes,
+     CPU_DEBUG_CAP_ENABLE(serialize(*this));
+ }
+ 
+-template void Graph::CreateGraph(const std::shared_ptr<const ngraph::Function>&,
+-        const ExtensionManager::Ptr&, WeightsSharing::Ptr&, const std::shared_ptr<std::mutex>& mutex);
+-template void Graph::CreateGraph(const CNNNetwork&,
+-        const ExtensionManager::Ptr&, WeightsSharing::Ptr&, const std::shared_ptr<std::mutex>& mutex);
++template void Graph::CreateGraph(const std::shared_ptr<const ngraph::Function>&, RuntimeEnv::Ptr);
++template void Graph::CreateGraph(const CNNNetwork&, RuntimeEnv::Ptr);
+ 
+-void Graph::Replicate(const std::shared_ptr<const ov::Model> &subgraph, const ExtensionManager::Ptr& extMgr) {
++void Graph::Replicate(const std::shared_ptr<const ov::Model> &subgraph) {
+     this->_name = "subgraph";
+     this->reuse_io_tensors = false;
+ 
+-    isQuantizedFlag = (config.lpTransformsMode == Config::On) &&
++    isQuantizedFlag = (rtEnv->config.lpTransformsMode == Config::On) &&
+                       ngraph::pass::low_precision::LowPrecision::isFunctionQuantized(subgraph);
+ 
+     // Map data object onto producer node
+@@ -156,15 +144,11 @@ void Graph::Replicate(const std::shared_ptr<const ov::Model> &subgraph, const Ex
+     };
+ 
+     for (const auto op : subgraph->get_ordered_ops()) {
+-        const NodePtr node {Node::factory().create(op, getEngine(), extMgr, weightsCache)};
++        const NodePtr node {Node::factory().create(op, rtEnv)};
+         if (isQuantized()) {
+             node->setQuantizedGraphFlag(true);
+         }
+ 
+-        node->setRuntimeCache(rtParamsCache);
+-        node->setSharedMutex(sharedMutex);
+-        node->setRuntimeScratchPad(rtScratchPad);
+-
+         graphNodes.push_back(node);
+ 
+         if (op->get_type_info() == ngraph::op::v0::Parameter::get_type_info_static()) {
+@@ -208,15 +192,18 @@ void Graph::Replicate(const std::shared_ptr<const ov::Model> &subgraph, const Ex
+         const auto nodeName = std::string("stub_") + std::to_string(unusedOutput.get_index()) + "_" + parentNode->getName();
+         const NodePtr outNode = std::make_shared<node::Input>(parentNode->outputShapes[port],
+                                                                         parentNode->getOriginalOutputPrecisionAtPort(port),
+-                                                                        nodeName, "Result", getEngine(), weightsCache);
++                                                                        nodeName, "Result", rtEnv);
+         EdgePtr edge(new Edge(parentNode, outNode, port, 0));
+         outNode->addEdge(edge);
+         graphEdges.push_back(edge);
+         graphNodes.push_back(outNode);
+     }
++
++    if (rtEnv->config.enforceBF16)
++        EnforceBF16();
+ }
+ 
+-void Graph::Replicate(const CNNNetwork &network, const ExtensionManager::Ptr& extMgr) {
++void Graph::Replicate(const CNNNetwork &network) {
+     OV_ITT_SCOPE_CHAIN(FIRST_INFERENCE, taskChain, itt::domains::intel_cpu_LT, "Graph::Replicate", "CNNNetwork");
+ 
+     InputsDataMap inputsInfo = network.getInputsInfo();
+@@ -228,12 +215,12 @@ void Graph::Replicate(const CNNNetwork &network, const ExtensionManager::Ptr& ex
+     // we perform model cloning and reshaping on Replicate stage to preserve input/output information
+     // it help to perform a graph compilation like in static case
+     // and handle dynamic batch case in inference stage with minimal code changes
+-    if (config.isNewApi && config.batchLimit > 0) {
++    if (rtEnv->config.isNewApi && rtEnv->config.batchLimit > 0) {
+         auto upperBoundModel = ngraph::clone_function(*network.getFunction());
+         std::map<ov::Output<ov::Node>, ov::PartialShape> newInShape;
+         for (const auto& in : upperBoundModel->get_parameters()) {
+             auto newShape = in->get_output_partial_shape(0);
+-            newShape[0] = config.batchLimit;
++            newShape[0] = rtEnv->config.batchLimit;
+             newInShape[in] = newShape;
+         }
+         upperBoundModel->reshape(newInShape);
+@@ -247,7 +234,7 @@ void Graph::Replicate(const CNNNetwork &network, const ExtensionManager::Ptr& ex
+         IE_THROW() << "Function pointer inside CNNNetwork is nullptr";
+     }
+ 
+-    isQuantizedFlag = (config.lpTransformsMode == Config::On) &&
++    isQuantizedFlag = (rtEnv->config.lpTransformsMode == Config::On) &&
+                       ngraph::pass::low_precision::LowPrecision::isFunctionQuantized(func);
+ 
+     auto orderedOps = func->get_ordered_ops();
+@@ -271,15 +258,11 @@ void Graph::Replicate(const CNNNetwork &network, const ExtensionManager::Ptr& ex
+ 
+     // Replicate All Nodes in topological order
+     for (const auto& op : orderedOps) {
+-        const NodePtr node(Node::factory().create(op, getEngine(), extMgr, weightsCache));
++        const NodePtr node(Node::factory().create(op, rtEnv));
+         if (isQuantized()) {
+             node->setQuantizedGraphFlag(true);
+         }
+ 
+-        node->setRuntimeCache(rtParamsCache);
+-        node->setSharedMutex(sharedMutex);
+-        node->setRuntimeScratchPad(rtScratchPad);
+-
+         graphNodes.push_back(node);
+ 
+         if (op->get_type_info() == ngraph::op::v0::Parameter::get_type_info_static()) {
+@@ -331,18 +314,18 @@ void Graph::Replicate(const CNNNetwork &network, const ExtensionManager::Ptr& ex
+         const auto nodeName = std::string("stub_") + std::to_string(unusedOutput.get_index()) + "_" + parentNode->getName();
+         const NodePtr outNode = std::make_shared<node::Input>(parentNode->outputShapes[port],
+                                                                         parentNode->getOriginalOutputPrecisionAtPort(port),
+-                                                                        nodeName, "Result", getEngine(), weightsCache);
++                                                                        nodeName, "Result", rtEnv);
+         EdgePtr edge(new Edge(parentNode, outNode, port, 0));
+         outNode->addEdge(edge);
+         graphEdges.push_back(edge);
+         graphNodes.push_back(outNode);
+     }
+ 
+-    if (config.enforceBF16)
++    if (rtEnv->config.enforceBF16)
+         EnforceBF16();
+ 
+-    if (config.fcSparseWeiDecompressionRate < 1.0f)
+-        setMinSparseRate(config.fcSparseWeiDecompressionRate);
++    if (rtEnv->config.fcSparseWeiDecompressionRate < 1.0f)
++        setMinSparseRate(rtEnv->config.fcSparseWeiDecompressionRate);
+ 
+     auto hasSubgraphConsumers = [] (const NodePtr& node) -> bool {
+         const auto & childEdges = node->getChildEdges();
+@@ -469,6 +452,7 @@ void Graph::InitDescriptors() {
+             if (inputNode)
+                 inputNode->withMeanImage();
+         }
++
+         OV_ITT_SCOPE_NEXT(FIRST_INFERENCE, taskChain, node->profiling.getSupportedDescriptors);
+         node->getSupportedDescriptors();
+ 
+@@ -524,7 +508,7 @@ void Graph::ExtractConstantAndExecutableNodes() {
+ 
+ void Graph::ExecuteConstantNodesOnly() const {
+     OV_ITT_SCOPE(FIRST_INFERENCE, itt::domains::intel_cpu_LT, "Graph::ExecuteConstantNodesOnly");
+-    dnnl::stream stream(eng);
++    dnnl::stream stream(getEngine());
+ 
+     using shared_memory_ptr = WeightsSharing::SharedMemory::Ptr;
+ 
+@@ -537,7 +521,7 @@ void Graph::ExecuteConstantNodesOnly() const {
+             auto edgePtr = node->getChildEdgeAt(i);
+             if (edgePtr) {
+                 if (edgePtr->isUseExternalMemory()) {
+-                    auto ptr = weightsCache->get(edgePtr->name());
++                    auto ptr = rtEnv->weightsCache->get(edgePtr->name());
+                     outputs.emplace_back(ptr);
+                     if (!ptr->isValid())
+                         hasExternalInvalidEdges = true;
+@@ -551,7 +535,7 @@ void Graph::ExecuteConstantNodesOnly() const {
+     };
+ 
+     for (const auto &node : constantGraphNodes) {
+-        if (weightsCache) {
++        if (rtEnv->weightsCache) {
+             auto sharedOutputs = acquireSharedOutputs(node);
+ 
+             if (std::get<0>(sharedOutputs) || std::get<1>(sharedOutputs)) {
+@@ -636,7 +620,7 @@ void Graph::InitEdges() {
+                                           inDesc.getPrecision().name() + "_" + outDesc.getPrecision().name();
+ 
+                 auto convertNode = std::make_shared<node::Convert>(inDesc.getShape(), inDesc.getPrecision(), outDesc.getPrecision(),
+-                                                                       convertName, this->getEngine(), this->weightsCache);
++                                                                       convertName, rtEnv);
+                 convertNode->setDescs(inDesc, outDesc);
+                 InsertNode(edge, convertNode, true);
+ 
+@@ -720,7 +704,7 @@ void Graph::AllocateWithReuse() {
+                     auto constNode = std::static_pointer_cast<node::Input>(edge->getParent());
+                     edge->reuse(std::const_pointer_cast<Memory>(constNode->getMemoryPtr()));
+                 } else {
+-                    edge->externalAllocate(weightsCache);
++                    edge->externalAllocate(rtEnv->weightsCache);
+                 }
+                 erase = true;
+             }
+@@ -790,7 +774,7 @@ void Graph::AllocateWithReuse() {
+     MemorySolver staticMemSolver(definedBoxes);
+     size_t total_size = static_cast<size_t>(staticMemSolver.solve()) * alignment;
+ 
+-    memWorkspace = std::make_shared<Memory>(eng);
++    memWorkspace = std::make_shared<Memory>(getEngine());
+     memWorkspace->Create(DnnlBlockedMemoryDesc(InferenceEngine::Precision::I8, Shape(InferenceEngine::SizeVector{total_size})));
+ 
+     if (edge_clusters.empty())
+@@ -935,7 +919,7 @@ void Graph::PushInputData(const std::string& name, const InferenceEngine::Blob::
+         if (ext_data_ptr != inter_data_ptr) {
+             auto ext_tdesc = MemoryDescUtils::convertToDnnlBlockedMemoryDesc(in->getTensorDesc());
+ 
+-            Memory ext_mem(eng);
++            Memory ext_mem(getEngine());
+             ext_mem.Create(ext_tdesc, ext_data_ptr, false);
+ 
+             // branch for handling dynamic batch feature in new API
+@@ -943,7 +927,7 @@ void Graph::PushInputData(const std::string& name, const InferenceEngine::Blob::
+                 auto newDims = childEdge->getMemory().getStaticDims();
+                 newDims[0] = ext_mem.getStaticDims()[0];
+ 
+-                Memory tmpMem(eng);
++                Memory tmpMem(getEngine());
+                 auto newDesc = childEdge->getMemory().getDesc().cloneWithNewDims(newDims, true);
+                 tmpMem.Create(newDesc, childEdge->getMemory().GetData(), false);
+ 
+@@ -1036,7 +1020,7 @@ void Graph::PullOutputData(BlobMap &out) {
+             auto outBlobDesc = expectedDesc.getLayout() == InferenceEngine::Layout::ANY
+                                 ? DnnlBlockedMemoryDesc(expectedDesc.getPrecision(), Shape(expectedDesc.getDims()))
+                                 : MemoryDescUtils::convertToDnnlBlockedMemoryDesc(expectedDesc);
+-            Memory outBloMem(eng);
++            Memory outBloMem(getEngine());
+             outBloMem.Create(outBlobDesc, ext_blob_ptr, false);
+ 
+             // branch for handling dynamic batch feature in new API
+@@ -1044,7 +1028,7 @@ void Graph::PullOutputData(BlobMap &out) {
+                 auto newDims = intr_blob.getStaticDims();
+                 newDims[0] = outBloMem.getStaticDims()[0];
+ 
+-                Memory tmpMem(eng);
++                Memory tmpMem(getEngine());
+                 auto newDesc = intr_blob.getDesc().cloneWithNewDims(newDims, true);
+                 tmpMem.Create(newDesc, intr_blob.GetData(), false);
+ 
+@@ -1070,11 +1054,11 @@ void Graph::PullOutputData(BlobMap &out) {
+ }
+ 
+ void Graph::InferStatic(InferRequestBase* request) {
+-    dnnl::stream stream(eng);
++    dnnl::stream stream(getEngine());
+ 
+     for (const auto& node : executableGraphNodes) {
+-        VERBOSE(node, config.debugCaps.verbose);
+-        PERF(node, config.collectPerfCounters);
++        VERBOSE(node, rtEnv->config.debugCaps.verbose);
++        PERF(node, rtEnv->config.collectPerfCounters);
+ 
+         if (request)
+             request->ThrowIfCanceled();
+@@ -1083,7 +1067,7 @@ void Graph::InferStatic(InferRequestBase* request) {
+ }
+ 
+ void Graph::InferDynamic(InferRequestBase* request) {
+-    dnnl::stream stream(eng);
++    dnnl::stream stream(getEngine());
+ 
+     std::set<size_t> syncIndsWorkSet;
+     for (const auto& nodeIndx : syncNodesInds) {
+@@ -1160,8 +1144,8 @@ void Graph::InferDynamic(InferRequestBase* request) {
+         updateNodes(stopIndx);
+         for (; inferCounter < stopIndx; ++inferCounter) {
+             auto& node = executableGraphNodes[inferCounter];
+-            VERBOSE(node, config.debugCaps.verbose);
+-            PERF(node, config.collectPerfCounters);
++            VERBOSE(node, rtEnv->config.debugCaps.verbose);
++            PERF(node, rtEnv->config.collectPerfCounters);
+ 
+             if (request)
+                 request->ThrowIfCanceled();
+@@ -1171,7 +1155,8 @@ void Graph::InferDynamic(InferRequestBase* request) {
+ }
+ 
+ inline void Graph::ExecuteNode(const NodePtr& node, const dnnl::stream& stream) const {
+-    DUMP(node, config.debugCaps, infer_count);
++    DUMP(node, rtEnv->config.debugCaps, infer_count);
++
+     OV_ITT_SCOPED_TASK(itt::domains::intel_cpu, node->profiling.execute);
+ 
+     if (node->isDynamicNode()) {
+@@ -1316,20 +1301,12 @@ void Graph::GetPerfData(std::map<std::string, InferenceEngine::InferenceEnginePr
+     }
+ }
+ 
+-void Graph::setConfig(const Config &cfg) {
+-    config = cfg;
+-}
+-
+-const Config& Graph::getConfig() const {
+-    return config;
+-}
+-
+ void Graph::setProperty(const std::map<std::string, std::string>& properties) {
+-    config.readProperties(properties);
++    rtEnv->config.readProperties(properties);
+ }
+ 
+ Config Graph::getProperty() const {
+-    return config;
++    return rtEnv->config;
+ }
+ 
+ void Graph::RemoveEdge(EdgePtr& edge) {
+@@ -1479,7 +1456,7 @@ void Graph::RemoveDroppedEdges() {
+ 
+ NodePtr Graph::InsertReorder(EdgePtr edge, std::string layerName, const MemoryDesc& inDesc, const MemoryDesc& outDesc,
+                                          bool isOptimized, const std::vector<int> & src_perm) {
+-    NodePtr newReorder(new node::Reorder(layerName, getEngine(), weightsCache));
++    NodePtr newReorder(new node::Reorder(layerName, rtEnv));
+     auto *reorderPtr = dynamic_cast<node::Reorder *>(newReorder.get());
+     if (reorderPtr == nullptr) {
+         IE_THROW() << "Graph::InsertReorder: Cannot cast to Reorder";
+@@ -1532,8 +1509,6 @@ bool Graph::InsertNode(NodePtr parent, NodePtr child, NodePtr node, int parentPo
+     if (isQuantized()) {
+         node->setQuantizedGraphFlag(true);
+     }
+-    node->setRuntimeCache(rtParamsCache);
+-    node->setRuntimeScratchPad(rtScratchPad);
+ 
+     if (initNode) {
+         node->getSupportedDescriptors();
+@@ -1553,7 +1528,7 @@ bool Graph::InsertNode(NodePtr parent, NodePtr child, NodePtr node, int parentPo
+ void Graph::EnforceBF16() {
+     // Floating point parts of FP32 + INT8 or FP32 + BIN mixed precision models will be executed in BF16 precision
+     // only if enforceBF16 flag was set manually because current performance is not good enough to enable it by default
+-    if (!implication(isQuantized(), config.manualEnforceBF16))
++    if (!implication(isQuantized(), rtEnv->config.manualEnforceBF16))
+         return;
+ 
+     std::function<void(const NodePtr&, std::unordered_set<NodePtr>& skipNodes)> searchForNodesToSkip;
+@@ -1594,6 +1569,9 @@ void Graph::EnforceBF16() {
+             continue;
+ 
+         if (node->getType() != Type::Input && node->getType() != Type::Output) {
++            DEBUG_LOG("#", node->getExecIndex(),
++                      " ", node->getName(),
++                      " is enforced to use BF16\n");
+             for (size_t i = 0; i < node->getOriginalInputsNumber(); i++) {
+                 const auto &parent = node->getParentEdgesAtPort(i)[0]->getParent();
+                 /* Skip BF16 enforcement for nodes after Constant Inputs for maintaining precision for fusing.
+diff --git a/src/plugins/intel_cpu/src/graph.h b/src/plugins/intel_cpu/src/graph.h
+index f8ab799196b6..3dc5b3ee097d 100644
+--- a/src/plugins/intel_cpu/src/graph.h
++++ b/src/plugins/intel_cpu/src/graph.h
+@@ -12,6 +12,7 @@
+ #include "edge.h"
+ #include "cache/multi_cache.h"
+ #include "dnnl_scratch_pad.h"
++#include "runtime_env.h"
+ #include <map>
+ #include <string>
+ #include <vector>
+@@ -27,7 +28,6 @@ class InferRequest;
+ class Graph {
+ public:
+     typedef std::shared_ptr<Graph> Ptr;
+-    WeightsSharing::Ptr weightsCache;
+ 
+     enum class Status {
+         NotReady = 0,
+@@ -42,21 +42,15 @@ class Graph {
+         return (status != Status::NotReady);
+     }
+ 
+-    void setConfig(const Config &cfg);
+-    const Config& getConfig() const;
+-
+     void setProperty(const std::map<std::string, std::string> &properties);
+     Config getProperty() const;
+ 
+     template<typename NET>
+-    void CreateGraph(NET &network,
+-                     const ExtensionManager::Ptr& extMgr,
+-                     WeightsSharing::Ptr &w_cache,
+-                     const std::shared_ptr<std::mutex>& mutex);
++    void CreateGraph(NET &network, RuntimeEnv::Ptr runtime_env);
+ 
+     void CreateGraph(const std::vector<NodePtr> &graphNodes,
+                      const std::vector<EdgePtr> &graphEdges,
+-                     WeightsSharing::Ptr &w_cache,
++                     RuntimeEnv::Ptr runtime_env,
+                      std::string name);
+ 
+     bool hasMeanImageFor(const std::string& name) {
+@@ -111,7 +105,11 @@ class Graph {
+     }
+ 
+     dnnl::engine getEngine() const {
+-        return eng;
++        return rtEnv->eng;
++    }
++
++    RuntimeEnv::Ptr getRuntimeEnv() const {
++        return rtEnv;
+     }
+ 
+     void GetPerfData(std::map<std::string, InferenceEngine::InferenceEngineProfileInfo> &perfMap) const;
+@@ -200,7 +198,6 @@ class Graph {
+ 
+     void ForgetGraphData() {
+         status = Status::NotReady;
+-        eng = dnnl::engine(dnnl::engine::kind::cpu, 0);
+ 
+         inputNodesMap.clear();
+         outputNodesMap.clear();
+@@ -210,7 +207,6 @@ class Graph {
+         syncNodesInds.clear();
+     }
+     Status status { Status::NotReady };
+-    Config config;
+ 
+     // For dumping purposes. -1 - no counting, all other positive
+     // values mean increment it within each Infer() call
+@@ -229,10 +225,8 @@ class Graph {
+     bool isQuantizedFlag = false;
+     bool graphHasDynamicInput = false;
+ 
+-    static dnnl::engine eng;
+-
+-    void Replicate(const InferenceEngine::CNNNetwork &network, const ExtensionManager::Ptr& extMgr);
+-    void Replicate(const std::shared_ptr<const ov::Model> &subgraph, const ExtensionManager::Ptr& extMgr);
++    void Replicate(const InferenceEngine::CNNNetwork &network);
++    void Replicate(const std::shared_ptr<const ov::Model> &subgraph);
+     void InitGraph();
+     void InitNodes();
+     void InitDescriptors();
+@@ -263,11 +257,10 @@ class Graph {
+     std::vector<NodePtr> constantGraphNodes;
+     std::vector<NodePtr> executableGraphNodes;
+ 
+-    MultiCachePtr rtParamsCache;
+-    std::shared_ptr<std::mutex> sharedMutex = nullptr;
+-    DnnlScratchPadPtr rtScratchPad;
+     std::unordered_map<Node*, size_t> syncNodesInds;
+ 
++    RuntimeEnv::Ptr rtEnv;
++
+     void EnforceBF16();
+     void setMinSparseRate(float minSparseRate);
+ };
+diff --git a/src/plugins/intel_cpu/src/graph_dumper.cpp b/src/plugins/intel_cpu/src/graph_dumper.cpp
+index 8d4ad7b3188d..a7dcfe61cf1a 100644
+--- a/src/plugins/intel_cpu/src/graph_dumper.cpp
++++ b/src/plugins/intel_cpu/src/graph_dumper.cpp
+@@ -210,7 +210,7 @@ std::shared_ptr<ngraph::Function> dump_graph_as_ie_ngraph_net(const Graph &graph
+ 
+ #ifdef CPU_DEBUG_CAPS
+ void serialize(const Graph &graph) {
+-    const std::string& path = graph.getConfig().debugCaps.execGraphPath;
++    const std::string& path = graph.getProperty().debugCaps.execGraphPath;
+ 
+     if (path.empty())
+         return;
+@@ -257,7 +257,7 @@ void serializeToCout(const Graph &graph) {
+ }
+ 
+ void summary_perf(const Graph &graph) {
+-    const std::string& summaryPerf = graph.getConfig().debugCaps.summaryPerf;
++    const std::string& summaryPerf = graph.getProperty().debugCaps.summaryPerf;
+ 
+     if (summaryPerf.empty())
+         return;
+diff --git a/src/plugins/intel_cpu/src/graph_optimizer.cpp b/src/plugins/intel_cpu/src/graph_optimizer.cpp
+index 886f0d81b081..0b2468611bb4 100644
+--- a/src/plugins/intel_cpu/src/graph_optimizer.cpp
++++ b/src/plugins/intel_cpu/src/graph_optimizer.cpp
+@@ -2206,10 +2206,10 @@ void GraphOptimizer::reshapeRnnSeq(Graph &graph) {
+                                                             parentNode->getOutputShapeAtPort(0).toPartialShape()), secondInput);
+             unsqueeze->set_friendly_name(parentNode->getName() + "_abc_a1bc_" + std::to_string(j));
+ 
+-            const auto cpuUnsqueeze = std::make_shared<Reshape>(unsqueeze, graph.getEngine(), graph.weightsCache);
++            const auto cpuUnsqueeze = std::make_shared<Reshape>(unsqueeze, graph.getRuntimeEnv());
+             graph.InsertNode(parentNode, childNode, cpuUnsqueeze, edge->getInputNum(), edge->getOutputNum(), false);
+ 
+-            const auto cpuConstant = std::make_shared<node::Input>(secondInput, graph.getEngine(), graph.weightsCache);
++            const auto cpuConstant = std::make_shared<node::Input>(secondInput, graph.getRuntimeEnv());
+             EdgePtr newEdge(new Edge(cpuConstant, cpuUnsqueeze, 0, 1));
+             cpuUnsqueeze->addEdge(newEdge);
+             auto &graphEdges = graph.GetEdges();
+diff --git a/src/plugins/intel_cpu/src/node.cpp b/src/plugins/intel_cpu/src/node.cpp
+index d689ffd88528..7373ff0cc2fb 100644
+--- a/src/plugins/intel_cpu/src/node.cpp
++++ b/src/plugins/intel_cpu/src/node.cpp
+@@ -77,9 +77,9 @@ Node::NodesFactory & Node::factory() {
+     return factoryInstance;
+ }
+ 
+-Node::Node(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &w_cache, const ShapeInferFactory& shapeInferFactory)
++Node::Node(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv, const ShapeInferFactory& shapeInferFactory)
+         : selectedPrimitiveDescriptorIndex(-1), permanent(false), temporary(false), constant(ConstantType::Unknown),
+-          weightCache(w_cache), engine(eng), name(op->get_friendly_name()), typeStr(op->get_type_name()),
++          rtEnv(rtEnv), engine(rtEnv->eng), weightCache(rtEnv->weightsCache), name(op->get_friendly_name()), typeStr(op->get_type_name()),
+           type(TypeFromName(op->get_type_name())), profiling(op->get_friendly_name()) {
+     algorithm = Algorithm::Default;
+     fusingPort = -1;
+@@ -170,9 +170,9 @@ Node::Node(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, Wei
+     }
+ }
+ 
+-Node::Node(const std::string& type, const std::string& name, const dnnl::engine& eng, WeightsSharing::Ptr &w_cache)
++Node::Node(const std::string& type, const std::string& name, RuntimeEnv::Ptr rtEnv)
+         : selectedPrimitiveDescriptorIndex(-1), permanent(false), temporary(false), constant(ConstantType::Unknown),
+-          weightCache(w_cache), engine(eng), fusingPort(-1), name(name), typeStr(type),
++          rtEnv(rtEnv), engine(rtEnv->eng), weightCache(rtEnv->weightsCache), fusingPort(-1), name(name), typeStr(type),
+           type(TypeFromName(type)), profiling(name) {
+     // TODO [NM]: What about filling inDims and outDims?
+ }
+@@ -1206,8 +1206,7 @@ InferenceEngine::Precision Node::getRuntimePrecision() const {
+     return runtimePrecision;
+ }
+ 
+-Node* Node::NodesFactory::create(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                             const ExtensionManager::Ptr& extMgr, WeightsSharing::Ptr &w_cache) {
++Node* Node::NodesFactory::create(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) {
+     // getExceptionDescWithoutStatus removes redundant information from the exception message. For instance, the NotImplemented
+     // exception is generated in the form: full_path_to_src_file:line_number [ NOT_IMPLEMENTED ] reason.
+     // An example for gather node:
+@@ -1229,15 +1228,15 @@ Node* Node::NodesFactory::create(const std::shared_ptr<ngraph::Node>& op, const
+     Node *newNode = nullptr;
+     std::string errorMessage;
+     {
+-        std::unique_ptr<Node> ol(createNodeIfRegistered(intel_cpu, Type::Generic, op, eng, w_cache));
+-        if (ol != nullptr && ol->created(extMgr))
++        std::unique_ptr<Node> ol(createNodeIfRegistered(intel_cpu, Type::Generic, op, rtEnv));
++        if (ol != nullptr && ol->created(rtEnv->extensionManager))
+             newNode = ol.release();
+     }
+ 
+     if (newNode == nullptr) {
+         try {
+-            std::unique_ptr<Node> ol(createNodeIfRegistered(intel_cpu, TypeFromName(op->get_type_name()), op, eng, w_cache));
+-            if (ol != nullptr && ol->created(extMgr))
++            std::unique_ptr<Node> ol(createNodeIfRegistered(intel_cpu, TypeFromName(op->get_type_name()), op, rtEnv));
++            if (ol != nullptr && ol->created(rtEnv->extensionManager))
+                 newNode = ol.release();
+         } catch (const InferenceEngine::Exception& ex) {
+             if (dynamic_cast<const InferenceEngine::NotImplemented*>(&ex) != nullptr) {
+@@ -1250,8 +1249,8 @@ Node* Node::NodesFactory::create(const std::shared_ptr<ngraph::Node>& op, const
+ 
+     if (newNode == nullptr) {
+         try {
+-            std::unique_ptr<Node> ol(new Reference(op, eng, w_cache, errorMessage));
+-            if (ol != nullptr && ol->created(extMgr))
++            std::unique_ptr<Node> ol(new Reference(op, rtEnv, errorMessage));
++            if (ol != nullptr && ol->created(rtEnv->extensionManager))
+                 newNode = ol.release();
+         } catch (const InferenceEngine::Exception& ex) {
+             if (dynamic_cast<const InferenceEngine::NotImplemented*>(&ex) != nullptr) {
+@@ -1264,19 +1263,6 @@ Node* Node::NodesFactory::create(const std::shared_ptr<ngraph::Node>& op, const
+         }
+     }
+ 
+-    //  WA-start : TI node requires all attributes to construct internal subgpath
+-    //             including extManager, socket and dnnl::eng.
+-    if (newNode) {
+-        if (newNode->getType() == Type::TensorIterator) {
+-            if (auto ti = dynamic_cast<TensorIterator*>(newNode))
+-                ti->setExtManager(extMgr);
+-        } else if (newNode->getType() == Type::If) {
+-            if (auto ifNode = dynamic_cast<If*>(newNode))
+-                ifNode->setExtManager(extMgr);
+-        }
+-    }
+-//    //  WA-end
+-
+     if (!newNode) {
+         std::string errorDetails;
+         if (!errorMessage.empty()) {
+diff --git a/src/plugins/intel_cpu/src/node.h b/src/plugins/intel_cpu/src/node.h
+index f41289cc5254..ee85d142cfd0 100644
+--- a/src/plugins/intel_cpu/src/node.h
++++ b/src/plugins/intel_cpu/src/node.h
+@@ -37,6 +37,7 @@
+ #include "utils/debug_capabilities.h"
+ 
+ #include "dnnl_postops_composer.h"
++#include "runtime_env.h"
+ 
+ namespace ov {
+ namespace intel_cpu {
+@@ -98,6 +99,8 @@ class NodeDesc {
+     impl_desc_type implementationType;
+ };
+ 
++class Graph;
++
+ class Node {
+ public:
+     Node(const Node &) = delete;
+@@ -573,18 +576,6 @@ class Node {
+     virtual void appendPostOps(dnnl::post_ops& ops, const VectorDims& postOpDims, std::unordered_map<int, MemoryPtr>& postOpsMem, const int channelAxis = 1);
+     virtual void appendPostOps(dnnl::post_ops& ops, const VectorDims& postOpDims, std::vector<const void*>& postOpsMem, const int channelAxis = 1);
+ 
+-    void setRuntimeCache(MultiCachePtr cache) {
+-        rtParamsCache = cache;
+-    }
+-
+-    void setRuntimeScratchPad(DnnlScratchPadPtr scratchPad) {
+-        rtScratchPad = scratchPad;
+-    }
+-
+-    void setSharedMutex(const std::shared_ptr<std::mutex>& mutex) {
+-        sharedMutex = mutex;
+-    }
+-
+ protected:
+     bool canFuseSimpleOperation(const NodePtr& node) const;
+ 
+@@ -618,8 +609,8 @@ class Node {
+ 
+     std::string originalLayers;  // contains names of the original layers separated by comma
+ 
+-    Node(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &w_cache, const ShapeInferFactory& shapeInferFactory);
+-    Node(const std::string& type, const std::string& name, const dnnl::engine& eng, WeightsSharing::Ptr &w_cache);
++    Node(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr runtime_env, const ShapeInferFactory& shapeInferFactory);
++    Node(const std::string& type, const std::string& name, RuntimeEnv::Ptr runtime_env);
+ 
+     int selectedPrimitiveDescriptorIndex = -1;
+     bool permanent = false;
+@@ -645,6 +636,7 @@ class Node {
+     Primitive prim;
+     std::vector<DnnlDesriptor> descs;
+ 
++    RuntimeEnv::Ptr rtEnv;
+     WeightsSharing::Ptr weightCache;
+ 
+     Algorithm algorithm = Algorithm::Default;
+@@ -716,11 +708,11 @@ class Node {
+     }
+ 
+     MultiCachePtr getRuntimeCache() const {
+-        return rtParamsCache;
++        return rtEnv->rtParamsCache;
+     }
+ 
+     DnnlScratchPadPtr getRuntimeScratchPad() const {
+-        return rtScratchPad;
++        return rtEnv->rtScratchPad;
+     }
+ 
+     MemoryPtr getScratchPadMem(const const_dnnl_primitive_desc_t& pd) {
+@@ -733,8 +725,6 @@ class Node {
+ 
+     std::shared_ptr<IShapeInfer> shapeInference;
+ 
+-    std::shared_ptr<std::mutex> sharedMutex = nullptr;
+-
+ private:
+     std::vector<EdgeWeakPtr> parentEdges;
+     std::vector<EdgeWeakPtr> childEdges;
+@@ -744,7 +734,7 @@ class Node {
+ 
+     int fusingPort;
+ 
+-    dnnl::engine engine;
++    const dnnl::engine engine;
+ 
+     std::string name;
+     std::string typeStr;
+@@ -756,8 +746,6 @@ class Node {
+     PerfCount perfCounter;
+     PerfCounters profiling;
+ 
+-    MultiCachePtr rtParamsCache;
+-    DnnlScratchPadPtr rtScratchPad;
+     MemoryPtr scratchpadMem;
+ 
+     bool isEdgesEmpty(const std::vector<EdgeWeakPtr>& edges) const;
+@@ -796,19 +784,17 @@ constexpr uint64_t PortMask(int n, T... rest) {
+ 
+ class Node::NodesFactory : public openvino::cc::Factory<Type,
+                                             Node*(const std::shared_ptr<ngraph::Node>& op,
+-                                                  const dnnl::engine &,
+-                                                  WeightsSharing::Ptr &)> {
++                                                  RuntimeEnv::Ptr)> {
+ public:
+     NodesFactory();
+ 
+-    Node* create(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                 const ExtensionManager::Ptr& extMgr, WeightsSharing::Ptr &w_cache);
++    Node* create(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ };
+ 
+ template<typename NodeType>
+ struct NodeImpl : public NodeType {
+-    NodeImpl(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : NodeType(op, eng, cache) {
++    NodeImpl(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : NodeType(op, rtEnv) {
+         NodeType::perfCounters().template buildClassCounters<NodeType>(NameFromType(NodeType::getType()));
+     }
+ };
+diff --git a/src/plugins/intel_cpu/src/nodes/adaptive_pooling.cpp b/src/plugins/intel_cpu/src/nodes/adaptive_pooling.cpp
+index 2775cbf9ce55..76d2e015813a 100644
+--- a/src/plugins/intel_cpu/src/nodes/adaptive_pooling.cpp
++++ b/src/plugins/intel_cpu/src/nodes/adaptive_pooling.cpp
+@@ -98,8 +98,8 @@ bool AdaptivePooling::isSupportedOperation(const std::shared_ptr<const ngraph::N
+     return true;
+ }
+ 
+-AdaptivePooling::AdaptivePooling(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                           WeightsSharing::Ptr &cache) : Node(op, eng, cache, AdaptivePoolingShapeInferFactory(op)) {
++AdaptivePooling::AdaptivePooling(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, AdaptivePoolingShapeInferFactory(op)) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+       errorPrefix = "Adaptive Pooling layer with name '" + getName() + "' ";
+diff --git a/src/plugins/intel_cpu/src/nodes/adaptive_pooling.h b/src/plugins/intel_cpu/src/nodes/adaptive_pooling.h
+index 7345e37ffd09..7c1193e1e106 100644
+--- a/src/plugins/intel_cpu/src/nodes/adaptive_pooling.h
++++ b/src/plugins/intel_cpu/src/nodes/adaptive_pooling.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class AdaptivePooling : public Node {
+ public:
+-  AdaptivePooling(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    AdaptivePooling(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/batch_to_space.cpp b/src/plugins/intel_cpu/src/nodes/batch_to_space.cpp
+index 657d7dbdda19..d91abdd2c022 100644
+--- a/src/plugins/intel_cpu/src/nodes/batch_to_space.cpp
++++ b/src/plugins/intel_cpu/src/nodes/batch_to_space.cpp
+@@ -36,8 +36,8 @@ bool BatchToSpace::isSupportedOperation(const std::shared_ptr<const ngraph::Node
+     return true;
+ }
+ 
+-BatchToSpace::BatchToSpace(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(1, 2, 3))) {
++BatchToSpace::BatchToSpace(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(1, 2, 3))) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/batch_to_space.h b/src/plugins/intel_cpu/src/nodes/batch_to_space.h
+index e8b22ffce4d0..5f0b4eb767c5 100644
+--- a/src/plugins/intel_cpu/src/nodes/batch_to_space.h
++++ b/src/plugins/intel_cpu/src/nodes/batch_to_space.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class BatchToSpace : public Node {
+ public:
+-    BatchToSpace(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    BatchToSpace(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/bin_conv.cpp b/src/plugins/intel_cpu/src/nodes/bin_conv.cpp
+index 1ae7a3329805..d2e853e9aa2d 100644
+--- a/src/plugins/intel_cpu/src/nodes/bin_conv.cpp
++++ b/src/plugins/intel_cpu/src/nodes/bin_conv.cpp
+@@ -897,9 +897,8 @@ bool BinaryConvolution::isSupportedOperation(const std::shared_ptr<const ngraph:
+     return true;
+ }
+ 
+-BinaryConvolution::BinaryConvolution(const std::shared_ptr<ngraph::Node>& op,
+-                                                         const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++BinaryConvolution::BinaryConvolution(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "BinaryConvolution node with name '" + getName() + "' ";
+diff --git a/src/plugins/intel_cpu/src/nodes/bin_conv.h b/src/plugins/intel_cpu/src/nodes/bin_conv.h
+index 18fa1a6a88f0..e435aaf3911e 100644
+--- a/src/plugins/intel_cpu/src/nodes/bin_conv.h
++++ b/src/plugins/intel_cpu/src/nodes/bin_conv.h
+@@ -77,7 +77,7 @@ struct jit_uni_bin_conv_kernel {
+ 
+ class BinaryConvolution : public Node {
+ public:
+-    BinaryConvolution(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    BinaryConvolution(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void createPrimitive() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/broadcast.cpp b/src/plugins/intel_cpu/src/nodes/broadcast.cpp
+index 0d4840b18828..64800f45c82c 100644
+--- a/src/plugins/intel_cpu/src/nodes/broadcast.cpp
++++ b/src/plugins/intel_cpu/src/nodes/broadcast.cpp
+@@ -49,8 +49,8 @@ bool Broadcast::isSupportedOperation(const std::shared_ptr<const ov::Node>& op,
+     return true;
+ }
+ 
+-Broadcast::Broadcast(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(TARGET_SHAPE_IDX, AXES_MAPPING_IDX))) {
++Broadcast::Broadcast(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(TARGET_SHAPE_IDX, AXES_MAPPING_IDX))) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/broadcast.h b/src/plugins/intel_cpu/src/nodes/broadcast.h
+index 9f93ff3f7884..7baeecee26fe 100644
+--- a/src/plugins/intel_cpu/src/nodes/broadcast.h
++++ b/src/plugins/intel_cpu/src/nodes/broadcast.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class Broadcast : public Node, public TileBroadcastCommon {
+ public:
+-    Broadcast(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Broadcast(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/bucketize.cpp b/src/plugins/intel_cpu/src/nodes/bucketize.cpp
+index bd2456c978d9..8096a288bb73 100644
+--- a/src/plugins/intel_cpu/src/nodes/bucketize.cpp
++++ b/src/plugins/intel_cpu/src/nodes/bucketize.cpp
+@@ -30,8 +30,8 @@ bool Bucketize::isSupportedOperation(const std::shared_ptr<const ngraph::Node>&
+     return true;
+ }
+ 
+-Bucketize::Bucketize(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                     WeightsSharing::Ptr &cache) : Node(op, eng, cache, PassThroughShapeInferFactory()) {
++Bucketize::Bucketize(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, PassThroughShapeInferFactory()) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/bucketize.h b/src/plugins/intel_cpu/src/nodes/bucketize.h
+index bf17706e9889..acebf1cb08a7 100644
+--- a/src/plugins/intel_cpu/src/nodes/bucketize.h
++++ b/src/plugins/intel_cpu/src/nodes/bucketize.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class Bucketize : public Node {
+ public:
+-    Bucketize(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Bucketize(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/color_convert.cpp b/src/plugins/intel_cpu/src/nodes/color_convert.cpp
+index 9a452a134a3f..aa9018886057 100644
+--- a/src/plugins/intel_cpu/src/nodes/color_convert.cpp
++++ b/src/plugins/intel_cpu/src/nodes/color_convert.cpp
+@@ -1037,10 +1037,8 @@ bool ColorConvert::isSupportedOperation(const std::shared_ptr<const ngraph::Node
+     return alg != Algorithm::Default;
+ }
+ 
+-ColorConvert::ColorConvert(const std::shared_ptr<ngraph::Node>& op,
+-                                               const dnnl::engine& eng,
+-                                               WeightsSharing::Ptr &cache)
+-    : Node(op, eng, cache, ColorConvertShapeInferFactory(op)) {
++ColorConvert::ColorConvert(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, ColorConvertShapeInferFactory(op)) {
+     std::string errorMessage;
+     std::tie(algorithm, errorMessage) = getAlgorithmFor(op);
+     if (algorithm == Algorithm::Default)
+diff --git a/src/plugins/intel_cpu/src/nodes/color_convert.h b/src/plugins/intel_cpu/src/nodes/color_convert.h
+index 65d911532c1c..0fb758e4ac7d 100644
+--- a/src/plugins/intel_cpu/src/nodes/color_convert.h
++++ b/src/plugins/intel_cpu/src/nodes/color_convert.h
+@@ -16,9 +16,7 @@ namespace node {
+ 
+ class ColorConvert : public Node {
+ public:
+-    ColorConvert(const std::shared_ptr<ngraph::Node>& op,
+-                 const dnnl::engine& eng,
+-                 WeightsSharing::Ptr &cache);
++    ColorConvert(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     class Converter;
+ 
+ public:
+diff --git a/src/plugins/intel_cpu/src/nodes/concat.cpp b/src/plugins/intel_cpu/src/nodes/concat.cpp
+index 5eefad2c0962..ff6a89f4aab2 100644
+--- a/src/plugins/intel_cpu/src/nodes/concat.cpp
++++ b/src/plugins/intel_cpu/src/nodes/concat.cpp
+@@ -49,8 +49,8 @@ bool Concat::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op,
+     return true;
+ }
+ 
+-Concat::Concat(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++Concat::Concat(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/concat.h b/src/plugins/intel_cpu/src/nodes/concat.h
+index cf9db6079fec..9393ff790ad3 100644
+--- a/src/plugins/intel_cpu/src/nodes/concat.h
++++ b/src/plugins/intel_cpu/src/nodes/concat.h
+@@ -15,7 +15,7 @@ namespace node {
+ 
+ class Concat : public Node {
+ public:
+-    Concat(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Concat(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/conv.cpp b/src/plugins/intel_cpu/src/nodes/conv.cpp
+index 6da41b63676d..1a4d6b2020f5 100644
+--- a/src/plugins/intel_cpu/src/nodes/conv.cpp
++++ b/src/plugins/intel_cpu/src/nodes/conv.cpp
+@@ -103,7 +103,7 @@ bool ConvKey::operator==(const ConvKey &rhs) const {
+ 
+ class Convolution::FusedSubgraph {
+ public:
+-    FusedSubgraph(const std::vector<NodePtr> &opList, const Convolution &conv, WeightsSharing::Ptr weightCache) {
++    FusedSubgraph(const std::vector<NodePtr> &opList, const Convolution &conv, RuntimeEnv::Ptr rtEnv) {
+         _graph = std::unique_ptr<Graph>(new Graph());
+ 
+         std::unordered_set<NodePtr> nodesSet;
+@@ -119,11 +119,11 @@ class Convolution::FusedSubgraph {
+ 
+         //Make inputs
+         const auto &inpMemDesc1 = conv.getBaseMemDescAtOutputPort(0);
+-        auto inp0 = std::make_shared<Input>(inpMemDesc1, "inp0", "Parameter", conv.getEngine(), weightCache);
++        auto inp0 = std::make_shared<Input>(inpMemDesc1, "inp0", "Parameter", rtEnv);
+         inputs.push_back(inp0);
+         const size_t sumPortNum = conv.getParentEdges().size() - 1;
+         const auto &inpMemDesc2 = conv.getBaseMemDescAtInputPort(sumPortNum);
+-        auto inp1 = std::make_shared<Input>(inpMemDesc2, "inp1", "Parameter", conv.getEngine(), weightCache);
++        auto inp1 = std::make_shared<Input>(inpMemDesc2, "inp1", "Parameter", rtEnv);
+         inputs.push_back(inp1);
+ 
+         auto itr = std::find_if(opList.begin(), opList.end(), [](const NodePtr &node) {
+@@ -162,13 +162,13 @@ class Convolution::FusedSubgraph {
+ 
+         //Make output
+         const auto &outMemDesc = conv.getBaseMemDescAtOutputPort(0);
+-        auto out = std::make_shared<Input>(outMemDesc, "out", "Result", conv.getEngine(), weightCache);
++        auto out = std::make_shared<Input>(outMemDesc, "out", "Result", rtEnv);
+         addEdge(*parentItr, out, 0, 0);
+         outputs.push_back(out);
+ 
+         std::vector<NodePtr> nodes(nodesSet.begin(), nodesSet.end());
+ 
+-        _graph->CreateGraph(nodes, edges, weightCache, "fused_subgraph");
++        _graph->CreateGraph(nodes, edges, rtEnv, "fused_subgraph");
+     }
+ 
+     std::shared_ptr<Input> getInput(size_t idx) const {
+@@ -222,8 +222,8 @@ bool Convolution::isSupportedOperation(const std::shared_ptr<const ngraph::Node>
+     return true;
+ }
+ 
+-Convolution::Convolution(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)), withBiases(false), withSum(false), withDWConv(false),
++Convolution::Convolution(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)), withBiases(false), withSum(false), withDWConv(false),
+           isGrouped(false), dw_conv_oc(0), dw_conv_ih(0), dw_conv_iw(0), dw_conv_in_dt(memory::data_type::undef),
+           groupNum(1lu), IC(1), groupIC(1), groupOC(1), eltwisePrecision(Precision::FP32) {
+     std::string errorMessage;
+@@ -1524,7 +1524,7 @@ void Convolution::redefineOutputMemory(const std::vector<VectorDims> &newOutputS
+         if (newOutputShapes.front() != sumInpMem.getStaticDims()) {
+             withSumBroadcast = true;
+             if (!subgraph) {
+-                subgraph = std::make_shared<FusedSubgraph>(fusedWith, *this, weightCache);
++                subgraph = std::make_shared<FusedSubgraph>(fusedWith, *this, rtEnv);
+             }
+             auto inp0 = subgraph->getInput(0);
+             inp0->redefineOutputMemory(newOutputShapes);
+diff --git a/src/plugins/intel_cpu/src/nodes/conv.h b/src/plugins/intel_cpu/src/nodes/conv.h
+index 63cea4ed6b89..89991b638546 100644
+--- a/src/plugins/intel_cpu/src/nodes/conv.h
++++ b/src/plugins/intel_cpu/src/nodes/conv.h
+@@ -19,7 +19,7 @@ class Eltwise;
+ 
+ class Convolution : public Node {
+ public:
+-    Convolution(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Convolution(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/convert.cpp b/src/plugins/intel_cpu/src/nodes/convert.cpp
+index 9d7a0637b5b5..6549a20b4849 100644
+--- a/src/plugins/intel_cpu/src/nodes/convert.cpp
++++ b/src/plugins/intel_cpu/src/nodes/convert.cpp
+@@ -31,8 +31,8 @@ bool Convert::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op
+     return true;
+ }
+ 
+-Convert::Convert(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, PassThroughShapeInferFactory()) {
++Convert::Convert(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, PassThroughShapeInferFactory()) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "Convert node with name '" + getName() + "'";
+@@ -45,8 +45,8 @@ Convert::Convert(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& en
+ }
+ 
+ Convert::Convert(const Shape &shape, const InferenceEngine::Precision &inPrc, const InferenceEngine::Precision &outPrc,
+-                 const std::string &nodeName, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node("Convert", nodeName, eng, cache)
++                 const std::string &nodeName, RuntimeEnv::Ptr rtEnv)
++        : Node("Convert", nodeName, rtEnv)
+         , origPrc(outPrc) {
+     inputShapes.push_back(shape);
+     addOriginalInputPrecision(inPrc);
+diff --git a/src/plugins/intel_cpu/src/nodes/convert.h b/src/plugins/intel_cpu/src/nodes/convert.h
+index 0fa8958d1a4f..62df8033df76 100644
+--- a/src/plugins/intel_cpu/src/nodes/convert.h
++++ b/src/plugins/intel_cpu/src/nodes/convert.h
+@@ -15,9 +15,9 @@ namespace node {
+ 
+ class Convert : public Node {
+ public:
+-    Convert(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Convert(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     Convert(const Shape &shape, const InferenceEngine::Precision &inPrc, const InferenceEngine::Precision &outPrc,
+-                      const std::string &nodeName, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++                      const std::string &nodeName, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder.cpp b/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder.cpp
+index ee02c11f6d35..4811c783db68 100644
+--- a/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder.cpp
++++ b/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder.cpp
+@@ -28,8 +28,8 @@ bool CTCGreedyDecoder::isSupportedOperation(const std::shared_ptr<const ngraph::
+     return true;
+ }
+ 
+-CTCGreedyDecoder::CTCGreedyDecoder(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++CTCGreedyDecoder::CTCGreedyDecoder(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder.h b/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder.h
+index 8b51568fa362..bcb197192c87 100644
+--- a/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder.h
++++ b/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class CTCGreedyDecoder : public Node {
+ public:
+-    CTCGreedyDecoder(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    CTCGreedyDecoder(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder_seq_len.cpp b/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder_seq_len.cpp
+index 29b3c4c151b9..f30caeb763c8 100644
+--- a/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder_seq_len.cpp
++++ b/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder_seq_len.cpp
+@@ -28,8 +28,8 @@ bool CTCGreedyDecoderSeqLen::isSupportedOperation(const std::shared_ptr<const ng
+     return true;
+ }
+ 
+-CTCGreedyDecoderSeqLen::CTCGreedyDecoderSeqLen(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++CTCGreedyDecoderSeqLen::CTCGreedyDecoderSeqLen(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder_seq_len.h b/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder_seq_len.h
+index f463e7b59726..f266b637cc26 100644
+--- a/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder_seq_len.h
++++ b/src/plugins/intel_cpu/src/nodes/ctc_greedy_decoder_seq_len.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class CTCGreedyDecoderSeqLen : public Node {
+ public:
+-    CTCGreedyDecoderSeqLen(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    CTCGreedyDecoderSeqLen(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/ctc_loss.cpp b/src/plugins/intel_cpu/src/nodes/ctc_loss.cpp
+index 17a83a4014f2..2b19c00b4ea8 100644
+--- a/src/plugins/intel_cpu/src/nodes/ctc_loss.cpp
++++ b/src/plugins/intel_cpu/src/nodes/ctc_loss.cpp
+@@ -27,8 +27,8 @@ bool CTCLoss::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op
+     return true;
+ }
+ 
+-CTCLoss::CTCLoss(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                     WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++CTCLoss::CTCLoss(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/ctc_loss.h b/src/plugins/intel_cpu/src/nodes/ctc_loss.h
+index 934a9f4245d9..afd0d2c657ed 100644
+--- a/src/plugins/intel_cpu/src/nodes/ctc_loss.h
++++ b/src/plugins/intel_cpu/src/nodes/ctc_loss.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class CTCLoss : public Node {
+ public:
+-    CTCLoss(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    CTCLoss(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/cum_sum.cpp b/src/plugins/intel_cpu/src/nodes/cum_sum.cpp
+index 985d2fc3d6d6..f20cd2f29f60 100644
+--- a/src/plugins/intel_cpu/src/nodes/cum_sum.cpp
++++ b/src/plugins/intel_cpu/src/nodes/cum_sum.cpp
+@@ -32,8 +32,7 @@ bool CumSum::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op,
+     return true;
+ }
+ 
+-CumSum::CumSum(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++CumSum::CumSum(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/cum_sum.h b/src/plugins/intel_cpu/src/nodes/cum_sum.h
+index dee5dbba939e..c6ad8eeac9f9 100644
+--- a/src/plugins/intel_cpu/src/nodes/cum_sum.h
++++ b/src/plugins/intel_cpu/src/nodes/cum_sum.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class CumSum : public Node {
+ public:
+-    CumSum(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    CumSum(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/deconv.cpp b/src/plugins/intel_cpu/src/nodes/deconv.cpp
+index 070d0ca5dc4d..4fb33125f205 100644
+--- a/src/plugins/intel_cpu/src/nodes/deconv.cpp
++++ b/src/plugins/intel_cpu/src/nodes/deconv.cpp
+@@ -151,7 +151,7 @@ bool Deconvolution::isSupportedOperation(const std::shared_ptr<const ngraph::Nod
+ }
+ 
+ Deconvolution::Deconvolution(const std::shared_ptr<ngraph::Node>& op,
+-                             const dnnl::engine& eng, WeightsSharing::Ptr &cache) : Node(op, eng, cache, DeconfolutionShapeInferFactory(op)) {
++                             RuntimeEnv::Ptr rtEnv) : Node(op, rtEnv, DeconfolutionShapeInferFactory(op)) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "Deconvolution node with name '" + getName() + "'";
+diff --git a/src/plugins/intel_cpu/src/nodes/deconv.h b/src/plugins/intel_cpu/src/nodes/deconv.h
+index 738704c7c351..21c8e090e72c 100644
+--- a/src/plugins/intel_cpu/src/nodes/deconv.h
++++ b/src/plugins/intel_cpu/src/nodes/deconv.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class Deconvolution : public Node {
+ public:
+-    Deconvolution(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Deconvolution(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void createDescriptor(const std::vector<MemoryDescPtr>& inputDesc,
+diff --git a/src/plugins/intel_cpu/src/nodes/def_conv.cpp b/src/plugins/intel_cpu/src/nodes/def_conv.cpp
+index bd7523126ec1..b9ca083b3617 100644
+--- a/src/plugins/intel_cpu/src/nodes/def_conv.cpp
++++ b/src/plugins/intel_cpu/src/nodes/def_conv.cpp
+@@ -740,8 +740,8 @@ bool DefConvKey::operator==(const DefConvKey &rhs) const {
+ 
+ } // namespace
+ 
+-DeformableConvolution::DeformableConvolution(const std::shared_ptr<ngraph::Node>& op,
+-        const dnnl::engine& eng, WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++DeformableConvolution::DeformableConvolution(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/def_conv.h b/src/plugins/intel_cpu/src/nodes/def_conv.h
+index 414f8778379a..85c9591fcead 100644
+--- a/src/plugins/intel_cpu/src/nodes/def_conv.h
++++ b/src/plugins/intel_cpu/src/nodes/def_conv.h
+@@ -71,7 +71,7 @@ struct jit_uni_def_conv_kernel {
+ 
+ class DeformableConvolution : public Node {
+ public:
+-    DeformableConvolution(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    DeformableConvolution(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/depth_to_space.cpp b/src/plugins/intel_cpu/src/nodes/depth_to_space.cpp
+index ad9e8b59b8c6..798b265c9195 100644
+--- a/src/plugins/intel_cpu/src/nodes/depth_to_space.cpp
++++ b/src/plugins/intel_cpu/src/nodes/depth_to_space.cpp
+@@ -67,8 +67,8 @@ bool DepthToSpace::isSupportedOperation(const std::shared_ptr<const ngraph::Node
+     return true;
+ }
+ 
+-DepthToSpace::DepthToSpace(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++DepthToSpace::DepthToSpace(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/depth_to_space.h b/src/plugins/intel_cpu/src/nodes/depth_to_space.h
+index c441ee56eb38..4fc9ddafd8d6 100644
+--- a/src/plugins/intel_cpu/src/nodes/depth_to_space.h
++++ b/src/plugins/intel_cpu/src/nodes/depth_to_space.h
+@@ -15,7 +15,7 @@ namespace node {
+ 
+ class DepthToSpace : public Node {
+ public:
+-    DepthToSpace(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    DepthToSpace(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/detection_output.cpp b/src/plugins/intel_cpu/src/nodes/detection_output.cpp
+index 7aaccc5ef19f..2e0d47a9b039 100644
+--- a/src/plugins/intel_cpu/src/nodes/detection_output.cpp
++++ b/src/plugins/intel_cpu/src/nodes/detection_output.cpp
+@@ -51,8 +51,8 @@ bool DetectionOutput::isSupportedOperation(const std::shared_ptr<const ov::Node>
+     return true;
+ }
+ 
+-DetectionOutput::DetectionOutput(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++DetectionOutput::DetectionOutput(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/detection_output.h b/src/plugins/intel_cpu/src/nodes/detection_output.h
+index a0539ea36078..26161ca93a1c 100644
+--- a/src/plugins/intel_cpu/src/nodes/detection_output.h
++++ b/src/plugins/intel_cpu/src/nodes/detection_output.h
+@@ -14,7 +14,7 @@ namespace node {
+ 
+ class DetectionOutput : public Node {
+ public:
+-    DetectionOutput(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    DetectionOutput(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/dft.cpp b/src/plugins/intel_cpu/src/nodes/dft.cpp
+index a0ca28253ca8..92285efd297b 100644
+--- a/src/plugins/intel_cpu/src/nodes/dft.cpp
++++ b/src/plugins/intel_cpu/src/nodes/dft.cpp
+@@ -44,8 +44,8 @@ bool DFT::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, st
+     return true;
+ }
+ 
+-DFT::DFT(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-               Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++DFT::DFT(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++               Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/dft.h b/src/plugins/intel_cpu/src/nodes/dft.h
+index 6186392dcab0..137683bc0b9f 100644
+--- a/src/plugins/intel_cpu/src/nodes/dft.h
++++ b/src/plugins/intel_cpu/src/nodes/dft.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class DFT : public Node {
+ public:
+-    DFT(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    DFT(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     ~DFT() override = default;
+ 
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/eltwise.cpp b/src/plugins/intel_cpu/src/nodes/eltwise.cpp
+index 49a5b34facef..5c4079c72c15 100644
+--- a/src/plugins/intel_cpu/src/nodes/eltwise.cpp
++++ b/src/plugins/intel_cpu/src/nodes/eltwise.cpp
+@@ -1666,8 +1666,8 @@ bool Eltwise::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op
+     return true;
+ }
+ 
+-Eltwise::Eltwise(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-    Node(op, eng, cache, EltwiseShapeInferFactory()), broadcastingPolicy(Undefined) {
++Eltwise::Eltwise(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++    Node(op, rtEnv, EltwiseShapeInferFactory()), broadcastingPolicy(Undefined) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/eltwise.h b/src/plugins/intel_cpu/src/nodes/eltwise.h
+index 7d243f714ef0..b761116b7520 100644
+--- a/src/plugins/intel_cpu/src/nodes/eltwise.h
++++ b/src/plugins/intel_cpu/src/nodes/eltwise.h
+@@ -90,7 +90,7 @@ class Eltwise : public Node {
+     using executorPtr = std::shared_ptr<IEltwiseExecutor>;
+ 
+ public:
+-    Eltwise(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Eltwise(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/embedding_bag_offset_sum.cpp b/src/plugins/intel_cpu/src/nodes/embedding_bag_offset_sum.cpp
+index 0d2dbb095b65..c54aed7d2fda 100644
+--- a/src/plugins/intel_cpu/src/nodes/embedding_bag_offset_sum.cpp
++++ b/src/plugins/intel_cpu/src/nodes/embedding_bag_offset_sum.cpp
+@@ -27,8 +27,9 @@ bool EmbeddingBagOffsetSum::isSupportedOperation(const std::shared_ptr<const ngr
+     return true;
+ }
+ 
+-EmbeddingBagOffsetSum::EmbeddingBagOffsetSum(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)), EmbeddingBagSum(op, 3lu, 1lu, 4lu, 3lu) {
++EmbeddingBagOffsetSum::EmbeddingBagOffsetSum(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)),
++      EmbeddingBagSum(op, 3lu, 1lu, 4lu, 3lu) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/embedding_bag_offset_sum.h b/src/plugins/intel_cpu/src/nodes/embedding_bag_offset_sum.h
+index 92f12cca5f30..3f73764b006c 100644
+--- a/src/plugins/intel_cpu/src/nodes/embedding_bag_offset_sum.h
++++ b/src/plugins/intel_cpu/src/nodes/embedding_bag_offset_sum.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class EmbeddingBagOffsetSum : public Node, public EmbeddingBagSum {
+ public:
+-    EmbeddingBagOffsetSum(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    EmbeddingBagOffsetSum(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/embedding_bag_packed_sum.cpp b/src/plugins/intel_cpu/src/nodes/embedding_bag_packed_sum.cpp
+index 6c877db591bd..1e77e695c8ac 100644
+--- a/src/plugins/intel_cpu/src/nodes/embedding_bag_packed_sum.cpp
++++ b/src/plugins/intel_cpu/src/nodes/embedding_bag_packed_sum.cpp
+@@ -27,8 +27,9 @@ bool EmbeddingBagPackedSum::isSupportedOperation(const std::shared_ptr<const ngr
+     return true;
+ }
+ 
+-EmbeddingBagPackedSum::EmbeddingBagPackedSum(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)), EmbeddingBagSum(op, 2lu, 1lu, 2lu, 3lu) {
++EmbeddingBagPackedSum::EmbeddingBagPackedSum(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)),
++      EmbeddingBagSum(op, 2lu, 1lu, 2lu, 3lu) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/embedding_bag_packed_sum.h b/src/plugins/intel_cpu/src/nodes/embedding_bag_packed_sum.h
+index a979e14030aa..4461783e32ee 100644
+--- a/src/plugins/intel_cpu/src/nodes/embedding_bag_packed_sum.h
++++ b/src/plugins/intel_cpu/src/nodes/embedding_bag_packed_sum.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class EmbeddingBagPackedSum : public Node, public EmbeddingBagSum {
+ public:
+-    EmbeddingBagPackedSum(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    EmbeddingBagPackedSum(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/embedding_segments_sum.cpp b/src/plugins/intel_cpu/src/nodes/embedding_segments_sum.cpp
+index 6fe7e9060a32..def85b14ac4c 100644
+--- a/src/plugins/intel_cpu/src/nodes/embedding_segments_sum.cpp
++++ b/src/plugins/intel_cpu/src/nodes/embedding_segments_sum.cpp
+@@ -27,8 +27,9 @@ bool EmbeddingSegmentsSum::isSupportedOperation(const std::shared_ptr<const ngra
+     return true;
+ }
+ 
+-EmbeddingSegmentsSum::EmbeddingSegmentsSum(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(NUM_SEGMENTS_IDX))), EmbeddingBagSum(op, 4lu, 1lu, 5lu, 4lu) {
++EmbeddingSegmentsSum::EmbeddingSegmentsSum(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(NUM_SEGMENTS_IDX))),
++      EmbeddingBagSum(op, 4lu, 1lu, 5lu, 4lu) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/embedding_segments_sum.h b/src/plugins/intel_cpu/src/nodes/embedding_segments_sum.h
+index 7909401948e9..7e14b93202f3 100644
+--- a/src/plugins/intel_cpu/src/nodes/embedding_segments_sum.h
++++ b/src/plugins/intel_cpu/src/nodes/embedding_segments_sum.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class EmbeddingSegmentsSum : public Node, public EmbeddingBagSum {
+ public:
+-    EmbeddingSegmentsSum(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    EmbeddingSegmentsSum(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_detection_output.cpp b/src/plugins/intel_cpu/src/nodes/experimental_detectron_detection_output.cpp
+index bfc2db2d999b..2b6f7f1bc29f 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_detection_output.cpp
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_detection_output.cpp
+@@ -236,9 +236,9 @@ bool ExperimentalDetectronDetectionOutput::isSupportedOperation(const std::share
+     return true;
+ }
+ 
+-ExperimentalDetectronDetectionOutput::ExperimentalDetectronDetectionOutput
+-                        (const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                         WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ExperimentalDetectronDetectionOutput::ExperimentalDetectronDetectionOutput(const std::shared_ptr<ngraph::Node>& op,
++                                                                           RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_detection_output.h b/src/plugins/intel_cpu/src/nodes/experimental_detectron_detection_output.h
+index 4478298da391..1b7be531d3b7 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_detection_output.h
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_detection_output.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class ExperimentalDetectronDetectionOutput : public Node {
+ public:
+-    ExperimentalDetectronDetectionOutput(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ExperimentalDetectronDetectionOutput(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_generate_proposals_single_image.cpp b/src/plugins/intel_cpu/src/nodes/experimental_detectron_generate_proposals_single_image.cpp
+index c71e038953ed..6466ef6c28b2 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_generate_proposals_single_image.cpp
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_generate_proposals_single_image.cpp
+@@ -285,9 +285,10 @@ bool ExperimentalDetectronGenerateProposalsSingleImage::isSupportedOperation
+     return true;
+ }
+ 
+-ExperimentalDetectronGenerateProposalsSingleImage::ExperimentalDetectronGenerateProposalsSingleImage
+-        (const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ExperimentalDetectronGenerateProposalsSingleImage::ExperimentalDetectronGenerateProposalsSingleImage(
++    const std::shared_ptr<ngraph::Node>& op,
++    RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_generate_proposals_single_image.h b/src/plugins/intel_cpu/src/nodes/experimental_detectron_generate_proposals_single_image.h
+index d94b28ae6fa1..f11b8e26cf9d 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_generate_proposals_single_image.h
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_generate_proposals_single_image.h
+@@ -14,7 +14,7 @@ namespace node {
+ class ExperimentalDetectronGenerateProposalsSingleImage : public Node {
+ public:
+     ExperimentalDetectronGenerateProposalsSingleImage(const std::shared_ptr<ngraph::Node>& op,
+-        const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++        RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_priorgridgenerator.cpp b/src/plugins/intel_cpu/src/nodes/experimental_detectron_priorgridgenerator.cpp
+index f7342a7f0ebc..11e163adc54a 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_priorgridgenerator.cpp
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_priorgridgenerator.cpp
+@@ -28,9 +28,10 @@ bool ExperimentalDetectronPriorGridGenerator::isSupportedOperation(const std::sh
+     return true;
+ }
+ 
+-ExperimentalDetectronPriorGridGenerator::ExperimentalDetectronPriorGridGenerator
+-        (const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ExperimentalDetectronPriorGridGenerator::ExperimentalDetectronPriorGridGenerator(
++    const std::shared_ptr<ngraph::Node>& op,
++    RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_priorgridgenerator.h b/src/plugins/intel_cpu/src/nodes/experimental_detectron_priorgridgenerator.h
+index 37dafbbbb1af..48df60c61cb5 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_priorgridgenerator.h
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_priorgridgenerator.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class ExperimentalDetectronPriorGridGenerator : public Node {
+ public:
+-    ExperimentalDetectronPriorGridGenerator(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ExperimentalDetectronPriorGridGenerator(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_roifeatureextractor.cpp b/src/plugins/intel_cpu/src/nodes/experimental_detectron_roifeatureextractor.cpp
+index 7a4329e5073a..688002f5cf92 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_roifeatureextractor.cpp
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_roifeatureextractor.cpp
+@@ -324,9 +324,10 @@ bool ExperimentalDetectronROIFeatureExtractor::isSupportedOperation(const std::s
+     return true;
+ }
+ 
+-ExperimentalDetectronROIFeatureExtractor::ExperimentalDetectronROIFeatureExtractor
+-        (const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ExperimentalDetectronROIFeatureExtractor::ExperimentalDetectronROIFeatureExtractor(
++    const std::shared_ptr<ngraph::Node>& op,
++    RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_roifeatureextractor.h b/src/plugins/intel_cpu/src/nodes/experimental_detectron_roifeatureextractor.h
+index 011bd60e9a65..f01e58def99b 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_roifeatureextractor.h
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_roifeatureextractor.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class ExperimentalDetectronROIFeatureExtractor : public Node {
+ public:
+-    ExperimentalDetectronROIFeatureExtractor(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ExperimentalDetectronROIFeatureExtractor(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_topkrois.cpp b/src/plugins/intel_cpu/src/nodes/experimental_detectron_topkrois.cpp
+index 33b354936a14..e8c96395fd8b 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_topkrois.cpp
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_topkrois.cpp
+@@ -30,8 +30,9 @@ bool ExperimentalDetectronTopKROIs::isSupportedOperation(const std::shared_ptr<c
+     return true;
+ }
+ 
+-ExperimentalDetectronTopKROIs::ExperimentalDetectronTopKROIs(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ExperimentalDetectronTopKROIs::ExperimentalDetectronTopKROIs(const std::shared_ptr<ngraph::Node>& op,
++                                                             RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/experimental_detectron_topkrois.h b/src/plugins/intel_cpu/src/nodes/experimental_detectron_topkrois.h
+index 17c7d401c108..b6c5ce1bb916 100644
+--- a/src/plugins/intel_cpu/src/nodes/experimental_detectron_topkrois.h
++++ b/src/plugins/intel_cpu/src/nodes/experimental_detectron_topkrois.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class ExperimentalDetectronTopKROIs : public Node {
+ public:
+-    ExperimentalDetectronTopKROIs(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ExperimentalDetectronTopKROIs(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/extract_image_patches.cpp b/src/plugins/intel_cpu/src/nodes/extract_image_patches.cpp
+index e4ccc7416d5f..6f7004391505 100644
+--- a/src/plugins/intel_cpu/src/nodes/extract_image_patches.cpp
++++ b/src/plugins/intel_cpu/src/nodes/extract_image_patches.cpp
+@@ -327,8 +327,8 @@ bool ExtractImagePatchesKey::operator==(const ExtractImagePatchesKey& rhs) const
+ }
+ }  // namespace
+ 
+-ExtractImagePatches::ExtractImagePatches(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ExtractImagePatches::ExtractImagePatches(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/extract_image_patches.h b/src/plugins/intel_cpu/src/nodes/extract_image_patches.h
+index 506d283d5219..3fdbae091895 100644
+--- a/src/plugins/intel_cpu/src/nodes/extract_image_patches.h
++++ b/src/plugins/intel_cpu/src/nodes/extract_image_patches.h
+@@ -44,7 +44,7 @@ struct jit_uni_extract_image_patches_kernel {
+ 
+ class ExtractImagePatches : public Node {
+ public:
+-    ExtractImagePatches(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ExtractImagePatches(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/eye.cpp b/src/plugins/intel_cpu/src/nodes/eye.cpp
+index 949d2fdc8da1..95b1d168ef1c 100644
+--- a/src/plugins/intel_cpu/src/nodes/eye.cpp
++++ b/src/plugins/intel_cpu/src/nodes/eye.cpp
+@@ -48,8 +48,7 @@ class EyeShapeInferFactory : public ShapeInferFactory {
+ };
+ } // namespace
+ 
+-Eye::Eye(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng,
+-         WeightsSharing::Ptr &cache) : Node(op, eng, cache, EyeShapeInferFactory(op)) {
++Eye::Eye(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv) : Node(op, rtEnv, EyeShapeInferFactory(op)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+             IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/eye.h b/src/plugins/intel_cpu/src/nodes/eye.h
+index b0ed937d7fd5..56ebb554f031 100644
+--- a/src/plugins/intel_cpu/src/nodes/eye.h
++++ b/src/plugins/intel_cpu/src/nodes/eye.h
+@@ -22,7 +22,7 @@ class Eye : public Node {
+     static constexpr size_t BATCH_SHAPE = 3lu;
+ 
+ public:
+-    Eye(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Eye(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/fake_quantize.cpp b/src/plugins/intel_cpu/src/nodes/fake_quantize.cpp
+index af2f0b8a1f0f..39ecc0c0a06f 100644
+--- a/src/plugins/intel_cpu/src/nodes/fake_quantize.cpp
++++ b/src/plugins/intel_cpu/src/nodes/fake_quantize.cpp
+@@ -914,8 +914,8 @@ struct FakeQuantKey {
+ };
+ }  // namespace
+ 
+-FakeQuantize::FakeQuantize(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++FakeQuantize::FakeQuantize(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         algorithm = Algorithm::FQCommon;
+diff --git a/src/plugins/intel_cpu/src/nodes/fake_quantize.h b/src/plugins/intel_cpu/src/nodes/fake_quantize.h
+index a7aa85738d30..100ce8a55d16 100644
+--- a/src/plugins/intel_cpu/src/nodes/fake_quantize.h
++++ b/src/plugins/intel_cpu/src/nodes/fake_quantize.h
+@@ -68,7 +68,7 @@ struct jit_uni_quantize_kernel {
+ 
+ class FakeQuantize : public Node {
+ public:
+-    FakeQuantize(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    FakeQuantize(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void initSupportedPrimitiveDescriptors() override;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/fullyconnected.cpp b/src/plugins/intel_cpu/src/nodes/fullyconnected.cpp
+index 62d483b0536e..029823b3f59d 100644
+--- a/src/plugins/intel_cpu/src/nodes/fullyconnected.cpp
++++ b/src/plugins/intel_cpu/src/nodes/fullyconnected.cpp
+@@ -113,8 +113,8 @@ bool FullyConnected::isSupportedOperation(const std::shared_ptr<const ngraph::No
+     return true;
+ }
+ 
+-FullyConnected::FullyConnected(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)), withBiases(false) {
++FullyConnected::FullyConnected(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)), withBiases(false) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "FullyConnected node with name '" + getName() + "'";
+diff --git a/src/plugins/intel_cpu/src/nodes/fullyconnected.h b/src/plugins/intel_cpu/src/nodes/fullyconnected.h
+index 91431365d599..8d289dbd74c3 100644
+--- a/src/plugins/intel_cpu/src/nodes/fullyconnected.h
++++ b/src/plugins/intel_cpu/src/nodes/fullyconnected.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class FullyConnected : public Node {
+ public:
+-    FullyConnected(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    FullyConnected(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     std::vector<dnnl::memory::format_tag> getAvailableFormatsForDims(const Shape &dims) const override;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/gather.cpp b/src/plugins/intel_cpu/src/nodes/gather.cpp
+index a9dcbd161b8d..f425907fa0d7 100644
+--- a/src/plugins/intel_cpu/src/nodes/gather.cpp
++++ b/src/plugins/intel_cpu/src/nodes/gather.cpp
+@@ -41,8 +41,9 @@ bool Gather::isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std
+     return true;
+ }
+ 
+-Gather::Gather(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(GATHER_AXIS))), batchDims(0) {
++Gather::Gather(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(GATHER_AXIS))),
++      batchDims(0) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/gather.h b/src/plugins/intel_cpu/src/nodes/gather.h
+index 378012b21a92..14eddf775232 100644
+--- a/src/plugins/intel_cpu/src/nodes/gather.h
++++ b/src/plugins/intel_cpu/src/nodes/gather.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class Gather : public Node {
+ public:
+-    Gather(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Gather(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/gather_elements.cpp b/src/plugins/intel_cpu/src/nodes/gather_elements.cpp
+index d9ff55deec66..ad6c9dca77d8 100644
+--- a/src/plugins/intel_cpu/src/nodes/gather_elements.cpp
++++ b/src/plugins/intel_cpu/src/nodes/gather_elements.cpp
+@@ -32,8 +32,8 @@ bool GatherElements::isSupportedOperation(const std::shared_ptr<const ov::Node>&
+     return true;
+ }
+ 
+-GatherElements::GatherElements(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++GatherElements::GatherElements(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/gather_elements.h b/src/plugins/intel_cpu/src/nodes/gather_elements.h
+index f17f3d8d3113..fce4d6e09b3c 100644
+--- a/src/plugins/intel_cpu/src/nodes/gather_elements.h
++++ b/src/plugins/intel_cpu/src/nodes/gather_elements.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class GatherElements : public Node {
+ public:
+-    GatherElements(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    GatherElements(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/gather_nd.cpp b/src/plugins/intel_cpu/src/nodes/gather_nd.cpp
+index 290da63d10d2..3affd6483a7e 100644
+--- a/src/plugins/intel_cpu/src/nodes/gather_nd.cpp
++++ b/src/plugins/intel_cpu/src/nodes/gather_nd.cpp
+@@ -34,8 +34,8 @@ bool GatherND::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& o
+     return true;
+ }
+ 
+-GatherND::GatherND(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++GatherND::GatherND(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/gather_nd.h b/src/plugins/intel_cpu/src/nodes/gather_nd.h
+index 361ad9da2a91..c163cf4fb89e 100644
+--- a/src/plugins/intel_cpu/src/nodes/gather_nd.h
++++ b/src/plugins/intel_cpu/src/nodes/gather_nd.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class GatherND : public Node {
+ public:
+-    GatherND(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    GatherND(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/gather_tree.cpp b/src/plugins/intel_cpu/src/nodes/gather_tree.cpp
+index d8d3b27ab09d..9ac1ab7610be 100644
+--- a/src/plugins/intel_cpu/src/nodes/gather_tree.cpp
++++ b/src/plugins/intel_cpu/src/nodes/gather_tree.cpp
+@@ -30,8 +30,8 @@ bool GatherTree::isSupportedOperation(const std::shared_ptr<const ngraph::Node>&
+     return true;
+ }
+ 
+-GatherTree::GatherTree(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++GatherTree::GatherTree(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/gather_tree.h b/src/plugins/intel_cpu/src/nodes/gather_tree.h
+index a817fd7e1621..5bb37e9e1ec8 100644
+--- a/src/plugins/intel_cpu/src/nodes/gather_tree.h
++++ b/src/plugins/intel_cpu/src/nodes/gather_tree.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class GatherTree : public Node {
+ public:
+-    GatherTree(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    GatherTree(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/generate_proposals.cpp b/src/plugins/intel_cpu/src/nodes/generate_proposals.cpp
+index abbdcdd3ce58..00881bdcb465 100644
+--- a/src/plugins/intel_cpu/src/nodes/generate_proposals.cpp
++++ b/src/plugins/intel_cpu/src/nodes/generate_proposals.cpp
+@@ -289,8 +289,8 @@ bool GenerateProposals::isSupportedOperation
+     return true;
+ }
+ 
+-GenerateProposals::GenerateProposals(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                     WeightsSharing::Ptr &cache) : Node(op, eng, cache, InternalDynShapeInferFactory()) {
++GenerateProposals::GenerateProposals(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, InternalDynShapeInferFactory()) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/generate_proposals.h b/src/plugins/intel_cpu/src/nodes/generate_proposals.h
+index f422cade2978..d69ece169f7a 100644
+--- a/src/plugins/intel_cpu/src/nodes/generate_proposals.h
++++ b/src/plugins/intel_cpu/src/nodes/generate_proposals.h
+@@ -13,8 +13,7 @@ namespace node {
+ 
+ class GenerateProposals : public Node {
+ public:
+-    GenerateProposals(const std::shared_ptr<ngraph::Node>& op,
+-        const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    GenerateProposals(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/generic.cpp b/src/plugins/intel_cpu/src/nodes/generic.cpp
+index 338762f52a91..b61f5eadf24a 100644
+--- a/src/plugins/intel_cpu/src/nodes/generic.cpp
++++ b/src/plugins/intel_cpu/src/nodes/generic.cpp
+@@ -43,8 +43,8 @@ class GenericShapeInferFactory : public ShapeInferFactory {
+ };
+ } // namespace
+ 
+-Generic::Generic(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-    : Node(op, eng, cache, GenericShapeInferFactory()), ngraphOp(op) {
++Generic::Generic(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, GenericShapeInferFactory()), ngraphOp(op) {
+ }
+ 
+ void Generic::getSupportedDescriptors() {
+diff --git a/src/plugins/intel_cpu/src/nodes/generic.h b/src/plugins/intel_cpu/src/nodes/generic.h
+index 024a1bd516fd..32b598f1638f 100644
+--- a/src/plugins/intel_cpu/src/nodes/generic.h
++++ b/src/plugins/intel_cpu/src/nodes/generic.h
+@@ -18,7 +18,7 @@ namespace node {
+ 
+ class Generic : public Node {
+ public:
+-    Generic(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Generic(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     ~Generic() = default;
+ 
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/grid_sample.cpp b/src/plugins/intel_cpu/src/nodes/grid_sample.cpp
+index a97a8590e9c5..4103c63f2f27 100644
+--- a/src/plugins/intel_cpu/src/nodes/grid_sample.cpp
++++ b/src/plugins/intel_cpu/src/nodes/grid_sample.cpp
+@@ -34,8 +34,8 @@ bool GridSample::isSupportedOperation(const std::shared_ptr<const ov::Node>& op,
+     return true;
+ }
+ 
+-GridSample::GridSample(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(1))) {
++GridSample::GridSample(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(1))) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/grid_sample.hpp b/src/plugins/intel_cpu/src/nodes/grid_sample.hpp
+index a35673b0482f..c841cbd77f0d 100644
+--- a/src/plugins/intel_cpu/src/nodes/grid_sample.hpp
++++ b/src/plugins/intel_cpu/src/nodes/grid_sample.hpp
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class GridSample : public Node {
+ public:
+-    GridSample(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    GridSample(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv);
+     static bool isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std::string& errorMessage) noexcept;
+ 
+     void getSupportedDescriptors() override {};
+diff --git a/src/plugins/intel_cpu/src/nodes/grn.cpp b/src/plugins/intel_cpu/src/nodes/grn.cpp
+index 37d9503b3917..c100989080f4 100644
+--- a/src/plugins/intel_cpu/src/nodes/grn.cpp
++++ b/src/plugins/intel_cpu/src/nodes/grn.cpp
+@@ -27,8 +27,8 @@ bool GRN::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, st
+     return true;
+ }
+ 
+-GRN::GRN(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++GRN::GRN(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/grn.h b/src/plugins/intel_cpu/src/nodes/grn.h
+index 1f15423889aa..89f04e4323e2 100644
+--- a/src/plugins/intel_cpu/src/nodes/grn.h
++++ b/src/plugins/intel_cpu/src/nodes/grn.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class GRN : public Node {
+ public:
+-    GRN(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    GRN(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/if.cpp b/src/plugins/intel_cpu/src/nodes/if.cpp
+index 55130d591377..3da5f330ac99 100644
+--- a/src/plugins/intel_cpu/src/nodes/if.cpp
++++ b/src/plugins/intel_cpu/src/nodes/if.cpp
+@@ -58,8 +58,8 @@ bool If::isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std::st
+     return true;
+ }
+ 
+-If::If(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, InternalDynShapeInferFactory()), ovOp(op) {
++If::If(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, InternalDynShapeInferFactory()), ovOp(op) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+@@ -71,8 +71,8 @@ void If::getSupportedDescriptors() {
+ 
+     const std::shared_ptr<const ov::Model>& thenBody = ifOp->get_then_body();
+     const std::shared_ptr<const ov::Model>& elseBody = ifOp->get_else_body();
+-    subGraphThen.CreateGraph(thenBody, ext_mng, weightCache, sharedMutex);
+-    subGraphElse.CreateGraph(elseBody, ext_mng, weightCache, sharedMutex);
++    subGraphThen.CreateGraph(thenBody, rtEnv);
++    subGraphElse.CreateGraph(elseBody, rtEnv);
+ 
+     const auto &inMapThen = subGraphThen.GetInputNodesMap();
+     for (const auto &param : ifOp->get_then_body()->get_parameters()) {
+diff --git a/src/plugins/intel_cpu/src/nodes/if.h b/src/plugins/intel_cpu/src/nodes/if.h
+index 1926747c190f..6d17e38f00e4 100644
+--- a/src/plugins/intel_cpu/src/nodes/if.h
++++ b/src/plugins/intel_cpu/src/nodes/if.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class If : public Node {
+ public:
+-    If(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    If(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std::string& errorMessage) noexcept;
+     void initSupportedPrimitiveDescriptors() override;
+@@ -27,8 +27,6 @@ class If : public Node {
+     void execute(dnnl::stream strm) override;
+     bool isExecutable() const override { return true; }
+ 
+-    void inline setExtManager(const ExtensionManager::Ptr& extMgr) { ext_mng = extMgr; }
+-
+ protected:
+     void executeDynamicImpl(dnnl::stream strm) override;
+     bool needPrepareParams() const override { return false; };
+diff --git a/src/plugins/intel_cpu/src/nodes/input.cpp b/src/plugins/intel_cpu/src/nodes/input.cpp
+index b1039589ac78..3ce76954861d 100644
+--- a/src/plugins/intel_cpu/src/nodes/input.cpp
++++ b/src/plugins/intel_cpu/src/nodes/input.cpp
+@@ -230,8 +230,8 @@ jit_has_subnormals_base::fn_t jit_has_subnormals_function() {
+ 
+ }   // namespace
+ 
+-Input::Input(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, PassThroughShapeInferFactory()) {
++Input::Input(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, PassThroughShapeInferFactory()) {
+     if (!one_of(op->get_type_info(),
+             v0::Parameter::get_type_info_static(),
+             v0::Constant::get_type_info_static(),
+@@ -363,9 +363,12 @@ void Input::cloneBlobIfRequired() {
+     }
+ }
+ 
+-Input::Input(const Shape& shape, const InferenceEngine::Precision &prc, const std::string &name,
+-             const std::string &type, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(type, name, eng, cache) {
++Input::Input(const Shape& shape,
++             const InferenceEngine::Precision& prc,
++             const std::string& name,
++             const std::string& type,
++             RuntimeEnv::Ptr rtEnv)
++    : Node(type, name, rtEnv) {
+     constant = ConstantType::NoConst;
+     if (getType() == Type::Input) {
+         outputShapes.emplace_back(shape);
+@@ -376,9 +379,8 @@ Input::Input(const Shape& shape, const InferenceEngine::Precision &prc, const st
+     }
+ }
+ 
+-Input::Input(MemoryDescPtr memDesc, const std::string &name, const std::string &type,
+-             const dnnl::engine &eng, WeightsSharing::Ptr &cache) :
+-    Input(memDesc->getShape(), memDesc->getPrecision(), name, type, eng, cache) {
++Input::Input(MemoryDescPtr memDesc, const std::string& name, const std::string& type, RuntimeEnv::Ptr rtEnv)
++    : Input(memDesc->getShape(), memDesc->getPrecision(), name, type, rtEnv) {
+     extMemDesc = memDesc;
+ }
+ 
+diff --git a/src/plugins/intel_cpu/src/nodes/input.h b/src/plugins/intel_cpu/src/nodes/input.h
+index f62012befda5..5a63a0bca668 100644
+--- a/src/plugins/intel_cpu/src/nodes/input.h
++++ b/src/plugins/intel_cpu/src/nodes/input.h
+@@ -15,11 +15,13 @@ namespace node {
+ 
+ class Input : public Node {
+ public:
+-    Input(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
+-    Input(const Shape& shape, const InferenceEngine::Precision &prc, const std::string &name,
+-                    const std::string &type, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
+-    Input(MemoryDescPtr memDesc, const std::string &name, const std::string &type, const dnnl::engine& eng,
+-                    WeightsSharing::Ptr &cache);
++    Input(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
++    Input(const Shape& shape,
++          const InferenceEngine::Precision& prc,
++          const std::string& name,
++          const std::string& type,
++          RuntimeEnv::Ptr rtEnv);
++    Input(MemoryDescPtr memDesc, const std::string& name, const std::string& type, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/interaction.cpp b/src/plugins/intel_cpu/src/nodes/interaction.cpp
+index 682b7a69279c..a76997e953e5 100644
+--- a/src/plugins/intel_cpu/src/nodes/interaction.cpp
++++ b/src/plugins/intel_cpu/src/nodes/interaction.cpp
+@@ -155,8 +155,8 @@ struct jit_move_scale_kernel : public jit_uni_move_scale_kernel, public jit_gene
+     std::unordered_map<size_t, std::unique_ptr<jit_emitter>> emitters;
+ };
+ 
+-Interaction::Interaction(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++Interaction::Interaction(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/interaction.h b/src/plugins/intel_cpu/src/nodes/interaction.h
+index bf942826b3f0..087dc5ccb705 100644
+--- a/src/plugins/intel_cpu/src/nodes/interaction.h
++++ b/src/plugins/intel_cpu/src/nodes/interaction.h
+@@ -46,7 +46,7 @@ struct jit_uni_move_scale_kernel {
+ 
+ class Interaction : public Node {
+ public:
+-    Interaction(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Interaction(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+     void execute(dnnl::stream strm) override;
+diff --git a/src/plugins/intel_cpu/src/nodes/interpolate.cpp b/src/plugins/intel_cpu/src/nodes/interpolate.cpp
+index 59f6c630c361..857b5286ae10 100644
+--- a/src/plugins/intel_cpu/src/nodes/interpolate.cpp
++++ b/src/plugins/intel_cpu/src/nodes/interpolate.cpp
+@@ -1576,8 +1576,8 @@ class InterpolateShapeInferFactory : public ShapeInferFactory {
+ };
+ } // namespace
+ 
+-Interpolate::Interpolate(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, InterpolateShapeInferFactory(op)) {
++Interpolate::Interpolate(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, InterpolateShapeInferFactory(op)) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "Interpolate node with name '" + getName() + "'";
+diff --git a/src/plugins/intel_cpu/src/nodes/interpolate.h b/src/plugins/intel_cpu/src/nodes/interpolate.h
+index 31495cfdd7a8..2e031398d850 100644
+--- a/src/plugins/intel_cpu/src/nodes/interpolate.h
++++ b/src/plugins/intel_cpu/src/nodes/interpolate.h
+@@ -102,7 +102,7 @@ class Interpolate : public Node {
+     static constexpr int CUBIC_GRID_LEN = 4;
+ 
+ public:
+-    Interpolate(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Interpolate(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/log_softmax.cpp b/src/plugins/intel_cpu/src/nodes/log_softmax.cpp
+index 5b9ed1ef6422..bac996381ee4 100644
+--- a/src/plugins/intel_cpu/src/nodes/log_softmax.cpp
++++ b/src/plugins/intel_cpu/src/nodes/log_softmax.cpp
+@@ -27,8 +27,8 @@ bool LogSoftmax::isSupportedOperation(const std::shared_ptr<const ngraph::Node>&
+     return true;
+ }
+ 
+-LogSoftmax::LogSoftmax(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                     WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++LogSoftmax::LogSoftmax(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/log_softmax.h b/src/plugins/intel_cpu/src/nodes/log_softmax.h
+index e945c9e3366d..f438c2af6294 100644
+--- a/src/plugins/intel_cpu/src/nodes/log_softmax.h
++++ b/src/plugins/intel_cpu/src/nodes/log_softmax.h
+@@ -13,8 +13,7 @@ namespace node {
+ 
+ class LogSoftmax : public Node {
+ public:
+-    LogSoftmax(const std::shared_ptr<ngraph::Node>& op,
+-        const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    LogSoftmax(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/lrn.cpp b/src/plugins/intel_cpu/src/nodes/lrn.cpp
+index 0cc11582516a..7b75c5776012 100644
+--- a/src/plugins/intel_cpu/src/nodes/lrn.cpp
++++ b/src/plugins/intel_cpu/src/nodes/lrn.cpp
+@@ -106,8 +106,8 @@ bool Lrn::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, st
+     return true;
+ }
+ 
+-Lrn::Lrn(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, PassThroughShapeInferFactory()) {
++Lrn::Lrn(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, PassThroughShapeInferFactory()) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "LRN node with name '" + getName() + "'";
+diff --git a/src/plugins/intel_cpu/src/nodes/lrn.h b/src/plugins/intel_cpu/src/nodes/lrn.h
+index 5eb731a980cf..fb0179e950b2 100644
+--- a/src/plugins/intel_cpu/src/nodes/lrn.h
++++ b/src/plugins/intel_cpu/src/nodes/lrn.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class Lrn : public Node {
+ public:
+-    Lrn(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Lrn(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void createDescriptor(const std::vector<MemoryDescPtr>& inputDesc,
+diff --git a/src/plugins/intel_cpu/src/nodes/mathematics.cpp b/src/plugins/intel_cpu/src/nodes/mathematics.cpp
+index 24fd1b524a71..26ea8547ef2d 100644
+--- a/src/plugins/intel_cpu/src/nodes/mathematics.cpp
++++ b/src/plugins/intel_cpu/src/nodes/mathematics.cpp
+@@ -39,8 +39,11 @@ bool Math::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, s
+     return true;
+ }
+ 
+-Math::Math(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, PassThroughShapeInferFactory()), alpha(0.f), beta(0.f), gamma(0.f) {
++Math::Math(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, PassThroughShapeInferFactory()),
++      alpha(0.f),
++      beta(0.f),
++      gamma(0.f) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/mathematics.h b/src/plugins/intel_cpu/src/nodes/mathematics.h
+index d748b0619b8e..9769250b95a6 100644
+--- a/src/plugins/intel_cpu/src/nodes/mathematics.h
++++ b/src/plugins/intel_cpu/src/nodes/mathematics.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class Math : public Node {
+ public:
+-    Math(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Math(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/matmul.cpp b/src/plugins/intel_cpu/src/nodes/matmul.cpp
+index 4446253f8c66..495572a4369f 100644
+--- a/src/plugins/intel_cpu/src/nodes/matmul.cpp
++++ b/src/plugins/intel_cpu/src/nodes/matmul.cpp
+@@ -110,8 +110,8 @@ bool MatMul::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op,
+     return true;
+ }
+ 
+-MatMul::MatMul(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-    Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)), withBiases(false) {
++MatMul::MatMul(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++    Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)), withBiases(false) {
+     std::string errorMessage;
+     errorPrefix = "MatMul node with name '" + getName() + "'";
+ 
+diff --git a/src/plugins/intel_cpu/src/nodes/matmul.h b/src/plugins/intel_cpu/src/nodes/matmul.h
+index cbf0481acde2..62fbf9155b5e 100644
+--- a/src/plugins/intel_cpu/src/nodes/matmul.h
++++ b/src/plugins/intel_cpu/src/nodes/matmul.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class MatMul : public Node {
+ public:
+-    MatMul(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    MatMul(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void createDescriptor(const std::vector<MemoryDescPtr>& inputDesc,
+diff --git a/src/plugins/intel_cpu/src/nodes/matrix_nms.cpp b/src/plugins/intel_cpu/src/nodes/matrix_nms.cpp
+index 933a7c7702e7..376b67873f04 100644
+--- a/src/plugins/intel_cpu/src/nodes/matrix_nms.cpp
++++ b/src/plugins/intel_cpu/src/nodes/matrix_nms.cpp
+@@ -48,8 +48,8 @@ bool MatrixNms::isSupportedOperation(const std::shared_ptr<const ngraph::Node>&
+     return true;
+ }
+ 
+-MatrixNms::MatrixNms(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr& cache)
+-    : Node(op, eng, cache, InternalDynShapeInferFactory()) {
++MatrixNms::MatrixNms(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, InternalDynShapeInferFactory()) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/matrix_nms.h b/src/plugins/intel_cpu/src/nodes/matrix_nms.h
+index 4fa811b44dd2..c16c594f2677 100644
+--- a/src/plugins/intel_cpu/src/nodes/matrix_nms.h
++++ b/src/plugins/intel_cpu/src/nodes/matrix_nms.h
+@@ -25,7 +25,7 @@ enum MatrixNmsDecayFunction { GAUSSIAN, LINEAR };
+ 
+ class MatrixNms : public Node {
+ public:
+-    MatrixNms(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr& cache);
++    MatrixNms(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/memory.cpp b/src/plugins/intel_cpu/src/nodes/memory.cpp
+index 81ff1448cfe7..35c7ec3db76e 100644
+--- a/src/plugins/intel_cpu/src/nodes/memory.cpp
++++ b/src/plugins/intel_cpu/src/nodes/memory.cpp
+@@ -48,8 +48,8 @@ bool MemoryOutput::isSupportedOperation(const std::shared_ptr<const ngraph::Node
+     return true;
+ }
+ 
+-MemoryOutput::MemoryOutput(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) , MemoryNode(op) {
++MemoryOutput::MemoryOutput(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) , MemoryNode(op) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+@@ -106,8 +106,8 @@ bool MemoryInput::isSupportedOperation(const std::shared_ptr<const ngraph::Node>
+     return true;
+ }
+ 
+-MemoryInput::MemoryInput(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Input(op, eng, cache), MemoryNode(op), dataStore(new Memory{eng}) {
++MemoryInput::MemoryInput(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Input(op, rtEnv), MemoryNode(op), dataStore(new Memory{rtEnv->eng}) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/memory.hpp b/src/plugins/intel_cpu/src/nodes/memory.hpp
+index e433106cee47..11e42ca89d27 100644
+--- a/src/plugins/intel_cpu/src/nodes/memory.hpp
++++ b/src/plugins/intel_cpu/src/nodes/memory.hpp
+@@ -61,7 +61,7 @@ class MemoryNodeVirtualEdge {
+ 
+ class MemoryOutput : public Node, public MemoryNode {
+ public:
+-    MemoryOutput(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    MemoryOutput(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     ~MemoryOutput() override;
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+@@ -86,7 +86,7 @@ class MemoryOutput : public Node, public MemoryNode {
+ 
+ class MemoryInput : public Input, public MemoryNode {
+ public:
+-    MemoryInput(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    MemoryInput(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     ~MemoryInput() override;
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+diff --git a/src/plugins/intel_cpu/src/nodes/mha.cpp b/src/plugins/intel_cpu/src/nodes/mha.cpp
+index e0473e5f7d39..3fe5b9971d63 100644
+--- a/src/plugins/intel_cpu/src/nodes/mha.cpp
++++ b/src/plugins/intel_cpu/src/nodes/mha.cpp
+@@ -738,8 +738,8 @@ bool MHA::isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std::s
+     return true;
+ }
+ 
+-MHA::MHA(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++MHA::MHA(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/mha.h b/src/plugins/intel_cpu/src/nodes/mha.h
+index b442728f777e..49938e46c1b6 100644
+--- a/src/plugins/intel_cpu/src/nodes/mha.h
++++ b/src/plugins/intel_cpu/src/nodes/mha.h
+@@ -127,7 +127,7 @@ struct jit_uni_convert_transpose_kernel {
+ 
+ class MHA : public Node {
+ public:
+-    MHA(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    MHA(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/multiclass_nms.cpp b/src/plugins/intel_cpu/src/nodes/multiclass_nms.cpp
+index 216be4cee56b..3ab33a70ef4a 100644
+--- a/src/plugins/intel_cpu/src/nodes/multiclass_nms.cpp
++++ b/src/plugins/intel_cpu/src/nodes/multiclass_nms.cpp
+@@ -42,8 +42,8 @@ bool MultiClassNms::isSupportedOperation(const std::shared_ptr<const ov::Node>&
+     return true;
+ }
+ 
+-MultiClassNms::MultiClassNms(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr& cache)
+-    : Node(op, eng, cache, InternalDynShapeInferFactory()) {
++MultiClassNms::MultiClassNms(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, InternalDynShapeInferFactory()) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/multiclass_nms.hpp b/src/plugins/intel_cpu/src/nodes/multiclass_nms.hpp
+index f5a069672482..124a048d6e4f 100644
+--- a/src/plugins/intel_cpu/src/nodes/multiclass_nms.hpp
++++ b/src/plugins/intel_cpu/src/nodes/multiclass_nms.hpp
+@@ -21,7 +21,7 @@ enum class MulticlassNmsSortResultType {
+ 
+ class MultiClassNms : public Node {
+ public:
+-    MultiClassNms(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr& cache);
++    MultiClassNms(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/mvn.cpp b/src/plugins/intel_cpu/src/nodes/mvn.cpp
+index 41a6e3d17eec..a9a35a196c97 100644
+--- a/src/plugins/intel_cpu/src/nodes/mvn.cpp
++++ b/src/plugins/intel_cpu/src/nodes/mvn.cpp
+@@ -1134,8 +1134,8 @@ bool MVN::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, st
+     return true;
+ }
+ 
+-MVN::MVN(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++MVN::MVN(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/mvn.h b/src/plugins/intel_cpu/src/nodes/mvn.h
+index ebd4feef42e8..c4c998ea4a25 100644
+--- a/src/plugins/intel_cpu/src/nodes/mvn.h
++++ b/src/plugins/intel_cpu/src/nodes/mvn.h
+@@ -80,7 +80,7 @@ struct jit_uni_mvn_kernel {
+ 
+ class MVN : public Node {
+ public:
+-    MVN(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    MVN(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/non_max_suppression.cpp b/src/plugins/intel_cpu/src/nodes/non_max_suppression.cpp
+index ad3f6f4e4b5a..8e3a46f11ee4 100644
+--- a/src/plugins/intel_cpu/src/nodes/non_max_suppression.cpp
++++ b/src/plugins/intel_cpu/src/nodes/non_max_suppression.cpp
+@@ -575,24 +575,25 @@ bool NonMaxSuppression::isSupportedOperation(const std::shared_ptr<const ngraph:
+     return true;
+ }
+ 
+-NonMaxSuppression::NonMaxSuppression(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, InternalDynShapeInferFactory()), isSoftSuppressedByIOU(false) {
+-        std::string errorMessage;
+-        if (!isSupportedOperation(op, errorMessage)) {
+-            IE_THROW(NotImplemented) << errorMessage;
+-        }
++NonMaxSuppression::NonMaxSuppression(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, InternalDynShapeInferFactory()),
++      isSoftSuppressedByIOU(false) {
++    std::string errorMessage;
++    if (!isSupportedOperation(op, errorMessage)) {
++        IE_THROW(NotImplemented) << errorMessage;
++    }
+ 
+-        errorPrefix = "NMS layer with name '" + op->get_friendly_name() + "' ";
++    errorPrefix = "NMS layer with name '" + op->get_friendly_name() + "' ";
+ 
+-        if (getOriginalInputsNumber() < 2 || getOriginalInputsNumber() > 6)
+-            IE_THROW() << errorPrefix << "has incorrect number of input edges: " << getOriginalInputsNumber();
++    if (getOriginalInputsNumber() < 2 || getOriginalInputsNumber() > 6)
++        IE_THROW() << errorPrefix << "has incorrect number of input edges: " << getOriginalInputsNumber();
+ 
+-        if (getOriginalOutputsNumber() != 3)
+-            IE_THROW() << errorPrefix << "has incorrect number of output edges: " << getOriginalOutputsNumber();
++    if (getOriginalOutputsNumber() != 3)
++        IE_THROW() << errorPrefix << "has incorrect number of output edges: " << getOriginalOutputsNumber();
+ 
+-        if (const auto nms9 = std::dynamic_pointer_cast<const ngraph::op::v9::NonMaxSuppression>(op)) {
+-            boxEncodingType = static_cast<NMSBoxEncodeType>(nms9->get_box_encoding());
+-            sortResultDescending = nms9->get_sort_result_descending();
++    if (const auto nms9 = std::dynamic_pointer_cast<const ngraph::op::v9::NonMaxSuppression>(op)) {
++        boxEncodingType = static_cast<NMSBoxEncodeType>(nms9->get_box_encoding());
++        sortResultDescending = nms9->get_sort_result_descending();
+         // TODO [DS NMS]: remove when nodes from models where nms is not last node in model supports DS
+         } else if (const auto nmsIe = std::dynamic_pointer_cast<const ngraph::op::internal::NonMaxSuppressionIEInternal>(op)) {
+             boxEncodingType = nmsIe->m_center_point_box ? NMSBoxEncodeType::CENTER : NMSBoxEncodeType::CORNER;
+diff --git a/src/plugins/intel_cpu/src/nodes/non_max_suppression.h b/src/plugins/intel_cpu/src/nodes/non_max_suppression.h
+index f83140749aad..b17b1532e051 100644
+--- a/src/plugins/intel_cpu/src/nodes/non_max_suppression.h
++++ b/src/plugins/intel_cpu/src/nodes/non_max_suppression.h
+@@ -64,7 +64,7 @@ struct jit_uni_nms_kernel {
+ 
+ class NonMaxSuppression : public Node {
+ public:
+-    NonMaxSuppression(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    NonMaxSuppression(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/non_zero.cpp b/src/plugins/intel_cpu/src/nodes/non_zero.cpp
+index 68c191fbd007..1681b9e37a9e 100644
+--- a/src/plugins/intel_cpu/src/nodes/non_zero.cpp
++++ b/src/plugins/intel_cpu/src/nodes/non_zero.cpp
+@@ -32,8 +32,8 @@ bool NonZero::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op
+     return true;
+ }
+ 
+-NonZero::NonZero(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                     WeightsSharing::Ptr &cache) : Node(op, eng, cache, InternalDynShapeInferFactory()) {
++NonZero::NonZero(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, InternalDynShapeInferFactory()) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "NonZero layer with name '" + getName() + "' ";
+diff --git a/src/plugins/intel_cpu/src/nodes/non_zero.h b/src/plugins/intel_cpu/src/nodes/non_zero.h
+index 7086f95da793..d7fd3e607bf8 100644
+--- a/src/plugins/intel_cpu/src/nodes/non_zero.h
++++ b/src/plugins/intel_cpu/src/nodes/non_zero.h
+@@ -18,7 +18,7 @@ namespace node {
+ 
+ class NonZero : public Node {
+ public:
+-  NonZero(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++  NonZero(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/normalize.cpp b/src/plugins/intel_cpu/src/nodes/normalize.cpp
+index 4bc883a96fc9..e2af763c55a0 100644
+--- a/src/plugins/intel_cpu/src/nodes/normalize.cpp
++++ b/src/plugins/intel_cpu/src/nodes/normalize.cpp
+@@ -752,8 +752,8 @@ bool NormalizeL2::isSupportedOperation(const std::shared_ptr<const ngraph::Node>
+     return true;
+ }
+ 
+-NormalizeL2::NormalizeL2(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, PassThroughShapeInferFactory()) {
++NormalizeL2::NormalizeL2(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, PassThroughShapeInferFactory()) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/normalize.h b/src/plugins/intel_cpu/src/nodes/normalize.h
+index d5d07285d6b2..ecc73c7fa5ac 100644
+--- a/src/plugins/intel_cpu/src/nodes/normalize.h
++++ b/src/plugins/intel_cpu/src/nodes/normalize.h
+@@ -78,7 +78,7 @@ struct jit_uni_normalize_kernel {
+ 
+ class NormalizeL2 : public Node {
+ public:
+-    NormalizeL2(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    NormalizeL2(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override {};
+diff --git a/src/plugins/intel_cpu/src/nodes/one_hot.cpp b/src/plugins/intel_cpu/src/nodes/one_hot.cpp
+index babae9427632..51d5cf5a8017 100644
+--- a/src/plugins/intel_cpu/src/nodes/one_hot.cpp
++++ b/src/plugins/intel_cpu/src/nodes/one_hot.cpp
+@@ -94,8 +94,8 @@ bool OneHot::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op,
+     return true;
+ }
+ 
+-OneHot::OneHot(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, OneHotShapeInferFactory(op)) {
++OneHot::OneHot(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, OneHotShapeInferFactory(op)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/one_hot.h b/src/plugins/intel_cpu/src/nodes/one_hot.h
+index da0f5d751def..8b8c101231c6 100644
+--- a/src/plugins/intel_cpu/src/nodes/one_hot.h
++++ b/src/plugins/intel_cpu/src/nodes/one_hot.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class OneHot : public Node {
+ public:
+-    OneHot(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    OneHot(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/pad.cpp b/src/plugins/intel_cpu/src/nodes/pad.cpp
+index 7389f67ee4e7..bede00c5ae3c 100644
+--- a/src/plugins/intel_cpu/src/nodes/pad.cpp
++++ b/src/plugins/intel_cpu/src/nodes/pad.cpp
+@@ -60,8 +60,8 @@ bool Pad::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, st
+     return true;
+ }
+ 
+-Pad::Pad(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(PADS_BEGIN_ID, PADS_END_ID))) {
++Pad::Pad(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(PADS_BEGIN_ID, PADS_END_ID))) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/pad.h b/src/plugins/intel_cpu/src/nodes/pad.h
+index b481983f16b8..f76d92fbab5b 100644
+--- a/src/plugins/intel_cpu/src/nodes/pad.h
++++ b/src/plugins/intel_cpu/src/nodes/pad.h
+@@ -14,7 +14,7 @@ namespace node {
+ 
+ class Pad : public Node {
+ public:
+-    Pad(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Pad(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/pooling.cpp b/src/plugins/intel_cpu/src/nodes/pooling.cpp
+index 00a6f4aeaee3..d41075421046 100644
+--- a/src/plugins/intel_cpu/src/nodes/pooling.cpp
++++ b/src/plugins/intel_cpu/src/nodes/pooling.cpp
+@@ -139,8 +139,8 @@ bool Pooling::isSupportedOperation(const std::shared_ptr<const ov::Node>& op, st
+     return true;
+ }
+ 
+-Pooling::Pooling(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++Pooling::Pooling(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/pooling.h b/src/plugins/intel_cpu/src/nodes/pooling.h
+index 108c7407728b..19118826fd60 100644
+--- a/src/plugins/intel_cpu/src/nodes/pooling.h
++++ b/src/plugins/intel_cpu/src/nodes/pooling.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class Pooling : public Node {
+ public:
+-    Pooling(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Pooling(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void createDescriptor(const std::vector<MemoryDescPtr>& inputDesc,
+                           const std::vector<MemoryDescPtr>& outputDesc) override;
+diff --git a/src/plugins/intel_cpu/src/nodes/priorbox.cpp b/src/plugins/intel_cpu/src/nodes/priorbox.cpp
+index 9f80ab2265da..c7dfba714511 100644
+--- a/src/plugins/intel_cpu/src/nodes/priorbox.cpp
++++ b/src/plugins/intel_cpu/src/nodes/priorbox.cpp
+@@ -88,10 +88,8 @@ bool PriorBox::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& o
+     return true;
+ }
+ 
+-PriorBox::PriorBox(
+-    const std::shared_ptr<ngraph::Node>& op,
+-    const dnnl::engine& eng,
+-    WeightsSharing::Ptr &cache) : Node(op, eng, cache, PriorBoxShapeInferFactory(op)) {
++PriorBox::PriorBox(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, PriorBoxShapeInferFactory(op)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/priorbox.h b/src/plugins/intel_cpu/src/nodes/priorbox.h
+index 83e1d34e4415..988d3e5b57b0 100644
+--- a/src/plugins/intel_cpu/src/nodes/priorbox.h
++++ b/src/plugins/intel_cpu/src/nodes/priorbox.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class PriorBox : public Node {
+ public:
+-    PriorBox(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    PriorBox(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/priorbox_clustered.cpp b/src/plugins/intel_cpu/src/nodes/priorbox_clustered.cpp
+index 34c6546a3d0f..3dc89e7580fc 100644
+--- a/src/plugins/intel_cpu/src/nodes/priorbox_clustered.cpp
++++ b/src/plugins/intel_cpu/src/nodes/priorbox_clustered.cpp
+@@ -79,10 +79,8 @@ bool PriorBoxClustered::isSupportedOperation(const std::shared_ptr<const ngraph:
+     return true;
+ }
+ 
+-PriorBoxClustered::PriorBoxClustered(
+-    const std::shared_ptr<ngraph::Node>& op,
+-    const dnnl::engine& eng,
+-    WeightsSharing::Ptr &cache) : Node(op, eng, cache, PriorBoxClusteredShapeInferFactory(op)) {
++PriorBoxClustered::PriorBoxClustered(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, PriorBoxClusteredShapeInferFactory(op)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/priorbox_clustered.h b/src/plugins/intel_cpu/src/nodes/priorbox_clustered.h
+index a94479d35335..8b8f9548b058 100644
+--- a/src/plugins/intel_cpu/src/nodes/priorbox_clustered.h
++++ b/src/plugins/intel_cpu/src/nodes/priorbox_clustered.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class PriorBoxClustered : public Node {
+ public:
+-    PriorBoxClustered(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    PriorBoxClustered(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/proposal.cpp b/src/plugins/intel_cpu/src/nodes/proposal.cpp
+index 5fd2943b0ce7..187abd107f1d 100644
+--- a/src/plugins/intel_cpu/src/nodes/proposal.cpp
++++ b/src/plugins/intel_cpu/src/nodes/proposal.cpp
+@@ -93,8 +93,8 @@ bool Proposal::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& o
+     return true;
+ }
+ 
+-Proposal::Proposal(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++Proposal::Proposal(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/proposal.h b/src/plugins/intel_cpu/src/nodes/proposal.h
+index 83f87926a929..1a79798c3f2c 100644
+--- a/src/plugins/intel_cpu/src/nodes/proposal.h
++++ b/src/plugins/intel_cpu/src/nodes/proposal.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class Proposal : public Node {
+ public:
+-    Proposal(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Proposal(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/psroi_pooling.cpp b/src/plugins/intel_cpu/src/nodes/psroi_pooling.cpp
+index 56d9234092a6..8f9d5e7338b5 100644
+--- a/src/plugins/intel_cpu/src/nodes/psroi_pooling.cpp
++++ b/src/plugins/intel_cpu/src/nodes/psroi_pooling.cpp
+@@ -57,8 +57,8 @@ bool PSROIPooling::isSupportedOperation(const std::shared_ptr<const ngraph::Node
+     return true;
+ }
+ 
+-PSROIPooling::PSROIPooling(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++PSROIPooling::PSROIPooling(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/psroi_pooling.h b/src/plugins/intel_cpu/src/nodes/psroi_pooling.h
+index 59cf92270473..7286fdf2e876 100644
+--- a/src/plugins/intel_cpu/src/nodes/psroi_pooling.h
++++ b/src/plugins/intel_cpu/src/nodes/psroi_pooling.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class PSROIPooling : public Node {
+ public:
+-    PSROIPooling(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    PSROIPooling(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/range.cpp b/src/plugins/intel_cpu/src/nodes/range.cpp
+index 0d1050632c72..85d201c95704 100644
+--- a/src/plugins/intel_cpu/src/nodes/range.cpp
++++ b/src/plugins/intel_cpu/src/nodes/range.cpp
+@@ -27,8 +27,8 @@ bool Range::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op,
+     return true;
+ }
+ 
+-Range::Range(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, InternalDynShapeInferFactory()) {
++Range::Range(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, InternalDynShapeInferFactory()) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/range.h b/src/plugins/intel_cpu/src/nodes/range.h
+index f50601836677..d7cfc80436e4 100644
+--- a/src/plugins/intel_cpu/src/nodes/range.h
++++ b/src/plugins/intel_cpu/src/nodes/range.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class Range : public Node {
+ public:
+-    Range(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Range(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/rdft.cpp b/src/plugins/intel_cpu/src/nodes/rdft.cpp
+index 0ee3026a483d..32883512a7de 100644
+--- a/src/plugins/intel_cpu/src/nodes/rdft.cpp
++++ b/src/plugins/intel_cpu/src/nodes/rdft.cpp
+@@ -76,8 +76,8 @@ static std::vector<int> getDefaultSignalSizes(const VectorDims& inputShape, cons
+     return signalSizes;
+ }
+ 
+-RDFT::RDFT(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-               Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++RDFT::RDFT(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++               Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/rdft.h b/src/plugins/intel_cpu/src/nodes/rdft.h
+index da177dec66e6..c58d65d23a5f 100644
+--- a/src/plugins/intel_cpu/src/nodes/rdft.h
++++ b/src/plugins/intel_cpu/src/nodes/rdft.h
+@@ -75,7 +75,7 @@ struct RDFTExecutor {
+ 
+ class RDFT : public Node {
+ public:
+-    RDFT(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    RDFT(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/reduce.cpp b/src/plugins/intel_cpu/src/nodes/reduce.cpp
+index b04411cd59df..37b1e53a5b6f 100644
+--- a/src/plugins/intel_cpu/src/nodes/reduce.cpp
++++ b/src/plugins/intel_cpu/src/nodes/reduce.cpp
+@@ -1738,8 +1738,8 @@ bool Reduce::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op,
+     return true;
+ }
+ 
+-Reduce::Reduce(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(REDUCE_INDEXES))) {
++Reduce::Reduce(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(REDUCE_INDEXES))) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "Reduce node with name '" + getName() + "'";
+diff --git a/src/plugins/intel_cpu/src/nodes/reduce.h b/src/plugins/intel_cpu/src/nodes/reduce.h
+index a8adb54cfc82..db2249e99335 100644
+--- a/src/plugins/intel_cpu/src/nodes/reduce.h
++++ b/src/plugins/intel_cpu/src/nodes/reduce.h
+@@ -85,7 +85,7 @@ struct jit_uni_reduce_post_kernel {
+ 
+ class Reduce : public Node {
+ public:
+-    Reduce(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Reduce(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/reference.cpp b/src/plugins/intel_cpu/src/nodes/reference.cpp
+index ad4426b970f0..a20079b555a0 100644
+--- a/src/plugins/intel_cpu/src/nodes/reference.cpp
++++ b/src/plugins/intel_cpu/src/nodes/reference.cpp
+@@ -17,9 +17,9 @@ namespace ov {
+ namespace intel_cpu {
+ namespace node {
+ 
+-Reference::Reference(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache,
++Reference::Reference(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv,
+                                          const std::string& errorMessage) :
+-        Node(op, eng, cache, NgraphShapeInferFactory(op, FULL_PORT_MASK)), ngraphOp(op), additionalErrorMessage(errorMessage) {
++        Node(op, rtEnv, NgraphShapeInferFactory(op, FULL_PORT_MASK)), ngraphOp(op), additionalErrorMessage(errorMessage) {
+     if (!op->has_evaluate()) {
+         IE_THROW(NotImplemented) << "Cannot fallback on ngraph reference implementation (Ngraph::Node::evaluate() is not implemented)";
+     }
+diff --git a/src/plugins/intel_cpu/src/nodes/reference.h b/src/plugins/intel_cpu/src/nodes/reference.h
+index eb8b968f20a8..91111eccde98 100644
+--- a/src/plugins/intel_cpu/src/nodes/reference.h
++++ b/src/plugins/intel_cpu/src/nodes/reference.h
+@@ -12,7 +12,7 @@ namespace node {
+ 
+ class Reference : public Node {
+ public:
+-    Reference(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache, const std::string& errorMessage);
++    Reference(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv, const std::string& errorMessage);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/region_yolo.cpp b/src/plugins/intel_cpu/src/nodes/region_yolo.cpp
+index dfdbaa6f292f..08b8498156ff 100644
+--- a/src/plugins/intel_cpu/src/nodes/region_yolo.cpp
++++ b/src/plugins/intel_cpu/src/nodes/region_yolo.cpp
+@@ -244,8 +244,8 @@ bool RegionYolo::needPrepareParams() const {
+     return false;
+ }
+ 
+-RegionYolo::RegionYolo(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++RegionYolo::RegionYolo(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/region_yolo.h b/src/plugins/intel_cpu/src/nodes/region_yolo.h
+index 036854f13f7f..5b5b6df4598f 100644
+--- a/src/plugins/intel_cpu/src/nodes/region_yolo.h
++++ b/src/plugins/intel_cpu/src/nodes/region_yolo.h
+@@ -41,7 +41,7 @@ struct jit_uni_logistic_kernel {
+ 
+ class RegionYolo : public Node {
+ public:
+-    RegionYolo(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    RegionYolo(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/reorder.cpp b/src/plugins/intel_cpu/src/nodes/reorder.cpp
+index 9fc31ad52357..f4e08c57ed43 100644
+--- a/src/plugins/intel_cpu/src/nodes/reorder.cpp
++++ b/src/plugins/intel_cpu/src/nodes/reorder.cpp
+@@ -55,13 +55,13 @@ bool Reorder::isExecutable() const {
+     return Node::isExecutable() && !isOptimized;
+ }
+ 
+-Reorder::Reorder(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &w_cache) :
+-        Node(op, eng, w_cache, PassThroughShapeInferFactory()) {
++Reorder::Reorder(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, PassThroughShapeInferFactory()) {
+     IE_THROW() << "Can't create reorder node from ngraph node";
+ }
+ 
+-Reorder::Reorder(const std::string& name, const dnnl::engine& eng, WeightsSharing::Ptr &w_cache) :
+-        Node("Reorder", name, eng, w_cache) {}
++Reorder::Reorder(const std::string& name, RuntimeEnv::Ptr rtEnv) :
++        Node("Reorder", name, rtEnv) {}
+ 
+ void Reorder::getSupportedDescriptors() {
+     if (getParentEdges().size() != 1)
+diff --git a/src/plugins/intel_cpu/src/nodes/reorder.h b/src/plugins/intel_cpu/src/nodes/reorder.h
+index 31128453737e..c09c67e53566 100644
+--- a/src/plugins/intel_cpu/src/nodes/reorder.h
++++ b/src/plugins/intel_cpu/src/nodes/reorder.h
+@@ -17,8 +17,8 @@ namespace node {
+ 
+ class Reorder : public Node {
+ public:
+-    Reorder(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
+-    Reorder(const std::string& name, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Reorder(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
++    Reorder(const std::string& name, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/reorg_yolo.cpp b/src/plugins/intel_cpu/src/nodes/reorg_yolo.cpp
+index 2e0f6a0f4160..3f99a9a80d83 100644
+--- a/src/plugins/intel_cpu/src/nodes/reorg_yolo.cpp
++++ b/src/plugins/intel_cpu/src/nodes/reorg_yolo.cpp
+@@ -27,8 +27,8 @@ bool ReorgYolo::isSupportedOperation(const std::shared_ptr<const ngraph::Node>&
+     return true;
+ }
+ 
+-ReorgYolo::ReorgYolo(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ReorgYolo::ReorgYolo(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/reorg_yolo.h b/src/plugins/intel_cpu/src/nodes/reorg_yolo.h
+index 567ccd5ec55a..3e05f61f2367 100644
+--- a/src/plugins/intel_cpu/src/nodes/reorg_yolo.h
++++ b/src/plugins/intel_cpu/src/nodes/reorg_yolo.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class ReorgYolo : public Node {
+ public:
+-    ReorgYolo(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ReorgYolo(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/reshape.cpp b/src/plugins/intel_cpu/src/nodes/reshape.cpp
+index 62a6e755e82f..dd7da73509d0 100644
+--- a/src/plugins/intel_cpu/src/nodes/reshape.cpp
++++ b/src/plugins/intel_cpu/src/nodes/reshape.cpp
+@@ -34,8 +34,8 @@ bool Reshape::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op
+     return true;
+ }
+ 
+-Reshape::Reshape(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(1))) {
++Reshape::Reshape(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(1))) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/reshape.h b/src/plugins/intel_cpu/src/nodes/reshape.h
+index a05dcccb94d6..9c3564c8888a 100644
+--- a/src/plugins/intel_cpu/src/nodes/reshape.h
++++ b/src/plugins/intel_cpu/src/nodes/reshape.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class Reshape : public Node {
+ public:
+-    Reshape(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Reshape(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/reverse_sequence.cpp b/src/plugins/intel_cpu/src/nodes/reverse_sequence.cpp
+index 6583e1e0ec04..199b92dd10f9 100644
+--- a/src/plugins/intel_cpu/src/nodes/reverse_sequence.cpp
++++ b/src/plugins/intel_cpu/src/nodes/reverse_sequence.cpp
+@@ -28,8 +28,8 @@ bool ReverseSequence::isSupportedOperation(const std::shared_ptr<const ngraph::N
+     return true;
+ }
+ 
+-ReverseSequence::ReverseSequence(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                         WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ReverseSequence::ReverseSequence(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/reverse_sequence.h b/src/plugins/intel_cpu/src/nodes/reverse_sequence.h
+index d650a8c30035..2300f6971352 100644
+--- a/src/plugins/intel_cpu/src/nodes/reverse_sequence.h
++++ b/src/plugins/intel_cpu/src/nodes/reverse_sequence.h
+@@ -13,7 +13,7 @@ namespace node {
+ 
+ class ReverseSequence : public Node {
+ public:
+-    ReverseSequence(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ReverseSequence(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/rnn.cpp b/src/plugins/intel_cpu/src/nodes/rnn.cpp
+index 4084a173839f..b6d530e6bd25 100644
+--- a/src/plugins/intel_cpu/src/nodes/rnn.cpp
++++ b/src/plugins/intel_cpu/src/nodes/rnn.cpp
+@@ -342,8 +342,8 @@ class RnnShapeInferFactory final : public ShapeInferFactory {
+ 
+ } // namespace
+ 
+-RNN::RNN(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, RnnShapeInferFactory(op)) {
++RNN::RNN(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, RnnShapeInferFactory(op)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/rnn.h b/src/plugins/intel_cpu/src/nodes/rnn.h
+index 7f02755d8d2c..33e7073b7e13 100644
+--- a/src/plugins/intel_cpu/src/nodes/rnn.h
++++ b/src/plugins/intel_cpu/src/nodes/rnn.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class RNN : public Node {
+ public:
+-    RNN(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    RNN(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     static bool isCell(const std::shared_ptr<const ngraph::Node>& op);
+diff --git a/src/plugins/intel_cpu/src/nodes/roi_align.cpp b/src/plugins/intel_cpu/src/nodes/roi_align.cpp
+index 5f8e039bcac5..0f6bce9d204e 100644
+--- a/src/plugins/intel_cpu/src/nodes/roi_align.cpp
++++ b/src/plugins/intel_cpu/src/nodes/roi_align.cpp
+@@ -674,8 +674,8 @@ bool ROIAlign::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& o
+     return true;
+ }
+ 
+-ROIAlign::ROIAlign(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                       WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ROIAlign::ROIAlign(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "ROIPooling layer with name '" + getName() + "' ";
+diff --git a/src/plugins/intel_cpu/src/nodes/roi_align.h b/src/plugins/intel_cpu/src/nodes/roi_align.h
+index 8aec94829082..b43019ca588a 100644
+--- a/src/plugins/intel_cpu/src/nodes/roi_align.h
++++ b/src/plugins/intel_cpu/src/nodes/roi_align.h
+@@ -67,7 +67,7 @@ struct jit_uni_roi_align_kernel {
+ 
+ class ROIAlign : public Node {
+ public:
+-    ROIAlign(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ROIAlign(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/roi_pooling.cpp b/src/plugins/intel_cpu/src/nodes/roi_pooling.cpp
+index 826c9f42a5f1..358e686450ac 100644
+--- a/src/plugins/intel_cpu/src/nodes/roi_pooling.cpp
++++ b/src/plugins/intel_cpu/src/nodes/roi_pooling.cpp
+@@ -383,8 +383,8 @@ bool ROIPooling::isSupportedOperation(const std::shared_ptr<const ngraph::Node>&
+     return true;
+ }
+ 
+-ROIPooling::ROIPooling(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ROIPooling::ROIPooling(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/roi_pooling.h b/src/plugins/intel_cpu/src/nodes/roi_pooling.h
+index af4f731a285d..2aa189e0dbc1 100644
+--- a/src/plugins/intel_cpu/src/nodes/roi_pooling.h
++++ b/src/plugins/intel_cpu/src/nodes/roi_pooling.h
+@@ -68,7 +68,7 @@ struct jit_uni_roi_pooling_kernel {
+ 
+ class ROIPooling : public Node {
+ public:
+-    ROIPooling(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ROIPooling(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/roll.cpp b/src/plugins/intel_cpu/src/nodes/roll.cpp
+index 9f76d2f3e766..7ca3bf7351df 100644
+--- a/src/plugins/intel_cpu/src/nodes/roll.cpp
++++ b/src/plugins/intel_cpu/src/nodes/roll.cpp
+@@ -35,8 +35,8 @@ bool Roll::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, s
+     return true;
+ }
+ 
+-Roll::Roll(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-                Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++Roll::Roll(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++                Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         layerErrorPrefix = "Roll layer with name '" + getName() + "'";
+diff --git a/src/plugins/intel_cpu/src/nodes/roll.h b/src/plugins/intel_cpu/src/nodes/roll.h
+index a03a289c906a..e76b45d1cdc0 100644
+--- a/src/plugins/intel_cpu/src/nodes/roll.h
++++ b/src/plugins/intel_cpu/src/nodes/roll.h
+@@ -14,7 +14,7 @@ namespace node {
+ 
+ class Roll : public Node {
+ public:
+-    Roll(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Roll(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/scatter_update.cpp b/src/plugins/intel_cpu/src/nodes/scatter_update.cpp
+index d1779b564037..2c5591f1eb30 100644
+--- a/src/plugins/intel_cpu/src/nodes/scatter_update.cpp
++++ b/src/plugins/intel_cpu/src/nodes/scatter_update.cpp
+@@ -41,8 +41,8 @@ bool ScatterUpdate::isExecutable() const {
+     return !isInputTensorAtPortEmpty(DATA_ID);
+ }
+ 
+-ScatterUpdate::ScatterUpdate(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)),
++ScatterUpdate::ScatterUpdate(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)),
+           dataSize(0lu), indicesSize(0lu), axisSize(0lu),
+           dataPrec(Precision::UNSPECIFIED),
+           indicesPrec(Precision::UNSPECIFIED),
+diff --git a/src/plugins/intel_cpu/src/nodes/scatter_update.h b/src/plugins/intel_cpu/src/nodes/scatter_update.h
+index 619149ead194..467cf91dfb10 100644
+--- a/src/plugins/intel_cpu/src/nodes/scatter_update.h
++++ b/src/plugins/intel_cpu/src/nodes/scatter_update.h
+@@ -22,7 +22,7 @@ enum class ScatterUpdateMode {
+ 
+ class ScatterUpdate : public Node {
+ public:
+-    ScatterUpdate(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ScatterUpdate(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/select.cpp b/src/plugins/intel_cpu/src/nodes/select.cpp
+index 95226aecb66f..4149f3d8f4f3 100644
+--- a/src/plugins/intel_cpu/src/nodes/select.cpp
++++ b/src/plugins/intel_cpu/src/nodes/select.cpp
+@@ -36,8 +36,8 @@ bool Select::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op,
+     return true;
+ }
+ 
+-Select::Select(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++Select::Select(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/select.h b/src/plugins/intel_cpu/src/nodes/select.h
+index d58ec1217e80..99c753715119 100644
+--- a/src/plugins/intel_cpu/src/nodes/select.h
++++ b/src/plugins/intel_cpu/src/nodes/select.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class Select : public Node {
+ public:
+-    Select(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Select(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/shapeof.cpp b/src/plugins/intel_cpu/src/nodes/shapeof.cpp
+index 130fbd0b43a9..eed1a1225959 100644
+--- a/src/plugins/intel_cpu/src/nodes/shapeof.cpp
++++ b/src/plugins/intel_cpu/src/nodes/shapeof.cpp
+@@ -55,8 +55,8 @@ bool ShapeOf::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op
+     return true;
+ }
+ 
+-ShapeOf::ShapeOf(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-                                     WeightsSharing::Ptr &cache) : Node(op, eng, cache, ShapeOfShapeInferFactory()) {
++ShapeOf::ShapeOf(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, ShapeOfShapeInferFactory()) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "ShapeOf layer with name '" + getName() + "' ";
+diff --git a/src/plugins/intel_cpu/src/nodes/shapeof.h b/src/plugins/intel_cpu/src/nodes/shapeof.h
+index 06d652c4b305..a813f6e8e5fd 100644
+--- a/src/plugins/intel_cpu/src/nodes/shapeof.h
++++ b/src/plugins/intel_cpu/src/nodes/shapeof.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class ShapeOf : public Node {
+ public:
+-    ShapeOf(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ShapeOf(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/shuffle_channels.cpp b/src/plugins/intel_cpu/src/nodes/shuffle_channels.cpp
+index 1114c38d8ac2..82068f9b62e4 100644
+--- a/src/plugins/intel_cpu/src/nodes/shuffle_channels.cpp
++++ b/src/plugins/intel_cpu/src/nodes/shuffle_channels.cpp
+@@ -65,8 +65,8 @@ bool ShuffleChannels::isSupportedOperation(const std::shared_ptr<const ngraph::N
+     return true;
+ }
+ 
+-ShuffleChannels::ShuffleChannels(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++ShuffleChannels::ShuffleChannels(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/shuffle_channels.h b/src/plugins/intel_cpu/src/nodes/shuffle_channels.h
+index 027aa6e1a195..7213368f39d7 100644
+--- a/src/plugins/intel_cpu/src/nodes/shuffle_channels.h
++++ b/src/plugins/intel_cpu/src/nodes/shuffle_channels.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class ShuffleChannels : public Node {
+ public:
+-    ShuffleChannels(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    ShuffleChannels(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     ~ShuffleChannels() override = default;
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+diff --git a/src/plugins/intel_cpu/src/nodes/softmax.cpp b/src/plugins/intel_cpu/src/nodes/softmax.cpp
+index 7aa226492438..5389a6928f8c 100644
+--- a/src/plugins/intel_cpu/src/nodes/softmax.cpp
++++ b/src/plugins/intel_cpu/src/nodes/softmax.cpp
+@@ -66,8 +66,8 @@ bool SoftMax::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op
+     return true;
+ }
+ 
+-SoftMax::SoftMax(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, PassThroughShapeInferFactory()) {
++SoftMax::SoftMax(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, PassThroughShapeInferFactory()) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/softmax.h b/src/plugins/intel_cpu/src/nodes/softmax.h
+index 23d65f2560a4..3cb6724449a8 100644
+--- a/src/plugins/intel_cpu/src/nodes/softmax.h
++++ b/src/plugins/intel_cpu/src/nodes/softmax.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class SoftMax : public Node {
+ public:
+-    SoftMax(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    SoftMax(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void initOptimalPrimitiveDescriptor() override;
+     void createDescriptor(const std::vector<MemoryDescPtr>& inputDesc,
+diff --git a/src/plugins/intel_cpu/src/nodes/space_to_batch.cpp b/src/plugins/intel_cpu/src/nodes/space_to_batch.cpp
+index 84c1d7fe3dbd..d0344e12bd9b 100644
+--- a/src/plugins/intel_cpu/src/nodes/space_to_batch.cpp
++++ b/src/plugins/intel_cpu/src/nodes/space_to_batch.cpp
+@@ -38,8 +38,8 @@ bool SpaceToBatch::isSupportedOperation(const std::shared_ptr<const ngraph::Node
+     return true;
+ }
+ 
+-SpaceToBatch::SpaceToBatch(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng,
+-        WeightsSharing::Ptr &cache) : Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(1, 2, 3))) {
++SpaceToBatch::SpaceToBatch(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(1, 2, 3))) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/space_to_batch.h b/src/plugins/intel_cpu/src/nodes/space_to_batch.h
+index 5e328de98a1b..1f98d718d63b 100644
+--- a/src/plugins/intel_cpu/src/nodes/space_to_batch.h
++++ b/src/plugins/intel_cpu/src/nodes/space_to_batch.h
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class SpaceToBatch : public Node {
+ public:
+-    SpaceToBatch(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    SpaceToBatch(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override {};
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/space_to_depth.cpp b/src/plugins/intel_cpu/src/nodes/space_to_depth.cpp
+index f0d1ee796d02..ae9b1c90cc36 100644
+--- a/src/plugins/intel_cpu/src/nodes/space_to_depth.cpp
++++ b/src/plugins/intel_cpu/src/nodes/space_to_depth.cpp
+@@ -72,10 +72,8 @@ bool SpaceToDepth::isSupportedOperation(const std::shared_ptr<const ngraph::Node
+     return true;
+ }
+ 
+-SpaceToDepth::SpaceToDepth(const std::shared_ptr<ngraph::Node>& op,
+-                                               const dnnl::engine& eng,
+-                                               WeightsSharing::Ptr& cache)
+-    : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++SpaceToDepth::SpaceToDepth(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++    : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/space_to_depth.h b/src/plugins/intel_cpu/src/nodes/space_to_depth.h
+index 8c4e68c4221c..42c167f6a433 100644
+--- a/src/plugins/intel_cpu/src/nodes/space_to_depth.h
++++ b/src/plugins/intel_cpu/src/nodes/space_to_depth.h
+@@ -15,7 +15,7 @@ namespace node {
+ 
+ class SpaceToDepth : public Node {
+ public:
+-    SpaceToDepth(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    SpaceToDepth(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/split.cpp b/src/plugins/intel_cpu/src/nodes/split.cpp
+index a1174c698aea..1d2478203b64 100644
+--- a/src/plugins/intel_cpu/src/nodes/split.cpp
++++ b/src/plugins/intel_cpu/src/nodes/split.cpp
+@@ -46,8 +46,8 @@ bool Split::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op,
+     return true;
+ }
+ 
+-Split::Split(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(1, 2))) {
++Split::Split(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(1, 2))) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/split.h b/src/plugins/intel_cpu/src/nodes/split.h
+index 68b249347286..166d08ffbfaa 100644
+--- a/src/plugins/intel_cpu/src/nodes/split.h
++++ b/src/plugins/intel_cpu/src/nodes/split.h
+@@ -14,7 +14,7 @@ namespace node {
+ 
+ class Split : public Node {
+ public:
+-    Split(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Split(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/strided_slice.cpp b/src/plugins/intel_cpu/src/nodes/strided_slice.cpp
+index 3402b069b38c..25dc801d78a3 100644
+--- a/src/plugins/intel_cpu/src/nodes/strided_slice.cpp
++++ b/src/plugins/intel_cpu/src/nodes/strided_slice.cpp
+@@ -38,8 +38,8 @@ bool StridedSlice::isSupportedOperation(const std::shared_ptr<const ov::Node>& o
+     return true;
+ }
+ 
+-StridedSlice::StridedSlice(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(1, 2, 3, 4))) {
++StridedSlice::StridedSlice(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(1, 2, 3, 4))) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/strided_slice.h b/src/plugins/intel_cpu/src/nodes/strided_slice.h
+index 6ae6210d1cc5..c26caad0e378 100644
+--- a/src/plugins/intel_cpu/src/nodes/strided_slice.h
++++ b/src/plugins/intel_cpu/src/nodes/strided_slice.h
+@@ -14,7 +14,7 @@ namespace node {
+ 
+ class StridedSlice : public Node {
+ public:
+-    StridedSlice(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    StridedSlice(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/subgraph.cpp b/src/plugins/intel_cpu/src/nodes/subgraph.cpp
+index afe66545c66a..03b2ea705b3c 100644
+--- a/src/plugins/intel_cpu/src/nodes/subgraph.cpp
++++ b/src/plugins/intel_cpu/src/nodes/subgraph.cpp
+@@ -36,8 +36,8 @@ namespace intel_cpu {
+ namespace node {
+ 
+ 
+-Snippet::Snippet(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++Snippet::Snippet(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     host_isa = dnnl::impl::cpu::x64::mayiuse(dnnl::impl::cpu::x64::avx512_core) ?
+         dnnl::impl::cpu::x64::avx512_core : dnnl::impl::cpu::x64::avx2;
+     original_snippet = ov::as_type_ptr<ngraph::snippets::op::Subgraph>(op);
+@@ -55,10 +55,7 @@ void Snippet::copy_snippet() {
+     std::shared_ptr<ov::Model> new_body = nullptr;
+     // Ticket[79554]: TypeRelaxed ops aren't thread safe so we use mutex to avoid collision in throughput mode
+     if (original_snippet->has_type_relaxed_ops()) {
+-        if (!sharedMutex) {
+-            IE_THROW() << "Subgraph doesn't have shared mutex";
+-        }
+-        std::lock_guard<std::mutex> lock(*sharedMutex);
++        std::lock_guard<std::mutex> lock(*rtEnv->sharedMutex);
+         new_body = ov::clone_model(*original_snippet->body_ptr());
+     } else {
+         new_body = ov::clone_model(*original_snippet->body_ptr());
+diff --git a/src/plugins/intel_cpu/src/nodes/subgraph.h b/src/plugins/intel_cpu/src/nodes/subgraph.h
+index 9c302555fb68..080e79cf0548 100644
+--- a/src/plugins/intel_cpu/src/nodes/subgraph.h
++++ b/src/plugins/intel_cpu/src/nodes/subgraph.h
+@@ -24,7 +24,7 @@ namespace node {
+ /// precision: fp32
+ class Snippet : public Node {
+ public:
+-    Snippet(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Snippet(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     ~Snippet() override = default;
+ 
+     void getSupportedDescriptors() override {};
+diff --git a/src/plugins/intel_cpu/src/nodes/tensoriterator.cpp b/src/plugins/intel_cpu/src/nodes/tensoriterator.cpp
+index 5e6c2603d126..c6c2b9a6ed8e 100644
+--- a/src/plugins/intel_cpu/src/nodes/tensoriterator.cpp
++++ b/src/plugins/intel_cpu/src/nodes/tensoriterator.cpp
+@@ -350,8 +350,8 @@ bool TensorIterator::isSupportedOperation(const std::shared_ptr<const ov::Node>&
+     return true;
+ }
+ 
+-TensorIterator::TensorIterator(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, InternalDynShapeInferFactory()), ngraphOp(op) {
++TensorIterator::TensorIterator(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, InternalDynShapeInferFactory()), ngraphOp(op) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+@@ -364,7 +364,7 @@ void TensorIterator::getSupportedDescriptors() {
+         THROW_ERROR << "cannot be cast to ov::op::util::SubGraphOp";
+     }
+     const std::shared_ptr<const ov::Model> body = tiOp->get_function();
+-    sub_graph.CreateGraph(body, ext_mng, weightCache, sharedMutex);
++    sub_graph.CreateGraph(body, rtEnv);
+ 
+     const auto &inMap = sub_graph.GetInputNodesMap();
+     for (const auto &param : tiOp->get_function()->get_parameters()) {
+diff --git a/src/plugins/intel_cpu/src/nodes/tensoriterator.h b/src/plugins/intel_cpu/src/nodes/tensoriterator.h
+index 659fcdce8528..63cc3f2af541 100644
+--- a/src/plugins/intel_cpu/src/nodes/tensoriterator.h
++++ b/src/plugins/intel_cpu/src/nodes/tensoriterator.h
+@@ -96,7 +96,7 @@ class DynamicBuffer {
+ 
+ class TensorIterator : public Node {
+ public:
+-    TensorIterator(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    TensorIterator(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std::string& errorMessage) noexcept;
+     void initSupportedPrimitiveDescriptors() override;
+@@ -106,8 +106,6 @@ class TensorIterator : public Node {
+     void execute(dnnl::stream strm) override;
+     bool isExecutable() const override { return true; }
+ 
+-    void setExtManager(const ExtensionManager::Ptr& extMgr) { ext_mng = extMgr; }
+-
+ protected:
+     //  needShapeInfer() should return false
+     //  because we cannot resolve the output dimensions before the inference is completed
+diff --git a/src/plugins/intel_cpu/src/nodes/tile.cpp b/src/plugins/intel_cpu/src/nodes/tile.cpp
+index 0fcbb53a7e7c..1d98d8483bac 100644
+--- a/src/plugins/intel_cpu/src/nodes/tile.cpp
++++ b/src/plugins/intel_cpu/src/nodes/tile.cpp
+@@ -32,8 +32,8 @@ bool Tile::isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std::
+     return true;
+ }
+ 
+-Tile::Tile(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(TILE_REPEATS))) {
++Tile::Tile(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(TILE_REPEATS))) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/tile.h b/src/plugins/intel_cpu/src/nodes/tile.h
+index 172ecf6adab6..390c04815cfd 100644
+--- a/src/plugins/intel_cpu/src/nodes/tile.h
++++ b/src/plugins/intel_cpu/src/nodes/tile.h
+@@ -14,7 +14,7 @@ namespace node {
+ 
+ class Tile : public Node, public TileBroadcastCommon {
+ public:
+-    Tile(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Tile(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     void getSupportedDescriptors() override;
+     void initSupportedPrimitiveDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/topk.cpp b/src/plugins/intel_cpu/src/nodes/topk.cpp
+index f9229f5fb774..1c2bbd578079 100644
+--- a/src/plugins/intel_cpu/src/nodes/topk.cpp
++++ b/src/plugins/intel_cpu/src/nodes/topk.cpp
+@@ -1821,8 +1821,8 @@ bool TopK::isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, s
+     return true;
+ }
+ 
+-TopK::TopK(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, PortMask(TOPK_K))) {
++TopK::TopK(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, PortMask(TOPK_K))) {
+     std::string errorMessage;
+     if (isSupportedOperation(op, errorMessage)) {
+         errorPrefix = "TopK layer with name '" + getName() + "'";
+diff --git a/src/plugins/intel_cpu/src/nodes/topk.h b/src/plugins/intel_cpu/src/nodes/topk.h
+index cc26e6cdd957..baa7abdbc5d6 100644
+--- a/src/plugins/intel_cpu/src/nodes/topk.h
++++ b/src/plugins/intel_cpu/src/nodes/topk.h
+@@ -78,7 +78,7 @@ struct jit_uni_topk_kernel {
+ 
+ class TopK : public Node {
+ public:
+-    TopK(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    TopK(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+     ~TopK() override = default;
+ 
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/transpose.cpp b/src/plugins/intel_cpu/src/nodes/transpose.cpp
+index 5e16e08d1c51..1c7c637e837f 100644
+--- a/src/plugins/intel_cpu/src/nodes/transpose.cpp
++++ b/src/plugins/intel_cpu/src/nodes/transpose.cpp
+@@ -61,8 +61,8 @@ bool Transpose::isSupportedOperation(const std::shared_ptr<const ov::Node>& op,
+     return true;
+ }
+ 
+-Transpose::Transpose(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache)
+-        : Node(op, eng, cache, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
++Transpose::Transpose(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv)
++        : Node(op, rtEnv, NgraphShapeInferFactory(op, EMPTY_PORT_MASK)) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/transpose.h b/src/plugins/intel_cpu/src/nodes/transpose.h
+index 2ba726326c12..bb09dd6f53ca 100644
+--- a/src/plugins/intel_cpu/src/nodes/transpose.h
++++ b/src/plugins/intel_cpu/src/nodes/transpose.h
+@@ -17,7 +17,7 @@ namespace node {
+ 
+ class Transpose : public Node {
+ public:
+-    Transpose(const std::shared_ptr<ngraph::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Transpose(const std::shared_ptr<ngraph::Node>& op, RuntimeEnv::Ptr rtEnv);
+ 
+     static bool isSupportedOperation(const std::shared_ptr<const ngraph::Node>& op, std::string& errorMessage) noexcept;
+     void getSupportedDescriptors() override;
+diff --git a/src/plugins/intel_cpu/src/nodes/unique.cpp b/src/plugins/intel_cpu/src/nodes/unique.cpp
+index 62463cd6643c..520d2b151bbb 100644
+--- a/src/plugins/intel_cpu/src/nodes/unique.cpp
++++ b/src/plugins/intel_cpu/src/nodes/unique.cpp
+@@ -32,8 +32,8 @@ bool Unique::isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std
+     return true;
+ }
+ 
+-Unique::Unique(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache) :
+-        Node(op, eng, cache, InternalDynShapeInferFactory()) {
++Unique::Unique(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv) :
++        Node(op, rtEnv, InternalDynShapeInferFactory()) {
+     std::string errorMessage;
+     if (!isSupportedOperation(op, errorMessage)) {
+         IE_THROW(NotImplemented) << errorMessage;
+diff --git a/src/plugins/intel_cpu/src/nodes/unique.hpp b/src/plugins/intel_cpu/src/nodes/unique.hpp
+index c96c8d9d8a69..5c79e37082df 100644
+--- a/src/plugins/intel_cpu/src/nodes/unique.hpp
++++ b/src/plugins/intel_cpu/src/nodes/unique.hpp
+@@ -16,7 +16,7 @@ namespace node {
+ 
+ class Unique : public Node {
+ public:
+-    Unique(const std::shared_ptr<ov::Node>& op, const dnnl::engine& eng, WeightsSharing::Ptr &cache);
++    Unique(const std::shared_ptr<ov::Node>& op, RuntimeEnv::Ptr rtEnv);
+     static bool isSupportedOperation(const std::shared_ptr<const ov::Node>& op, std::string& errorMessage) noexcept;
+ 
+     void getSupportedDescriptors() override {};
+diff --git a/src/plugins/intel_cpu/src/plugin.cpp b/src/plugins/intel_cpu/src/plugin.cpp
+index 7fd81e89ff31..c39e386a6360 100644
+--- a/src/plugins/intel_cpu/src/plugin.cpp
++++ b/src/plugins/intel_cpu/src/plugin.cpp
+@@ -594,6 +594,9 @@ QueryNetworkResult Engine::QueryNetwork(const CNNNetwork& network, const std::ma
+         IE_THROW() << "Only ngraph-based models are supported!";
+     }
+ 
++    auto rtEnv =
++        std::make_shared<RuntimeEnv>(conf, extensionManager, fake_w_cache, std::make_shared<std::mutex>(), 0, 0);
++
+     auto supported = GetSupportedNodes(model,
+                                        [&](std::shared_ptr<ov::Model>& model) {
+                                            Transformations transformation(model, enableLPT, enableSnippets, conf.enforceBF16, isLegacyAPI(), engConfig);
+@@ -603,7 +606,7 @@ QueryNetworkResult Engine::QueryNetwork(const CNNNetwork& network, const std::ma
+                                        [&](const std::shared_ptr<ngraph::Node>& op) {
+                                            std::unique_ptr<Node> ptr;
+                                            try {
+-                                               ptr.reset(Node::factory().create(op, {dnnl::engine::kind::cpu, 0}, extensionManager, fake_w_cache));
++                                               ptr.reset(Node::factory().create(op, rtEnv));
+                                            } catch (const InferenceEngine::Exception&) {
+                                                return false;
+                                            }
+diff --git a/src/plugins/intel_cpu/src/runtime_env.cpp b/src/plugins/intel_cpu/src/runtime_env.cpp
+new file mode 100644
+index 000000000000..672de9900d74
+--- /dev/null
++++ b/src/plugins/intel_cpu/src/runtime_env.cpp
+@@ -0,0 +1,13 @@
++// Copyright (C) 2018-2022 Intel Corporation
++// SPDX-License-Identifier: Apache-2.0
++//
++#include <dnnl_types.h>
++#include "runtime_env.h"
++
++namespace ov {
++namespace intel_cpu {
++
++dnnl::engine RuntimeEnv::eng(dnnl::engine::kind::cpu, 0);
++
++}   // namespace intel_cpu
++}   // namespace ov
+diff --git a/src/plugins/intel_cpu/src/runtime_env.h b/src/plugins/intel_cpu/src/runtime_env.h
+new file mode 100644
+index 000000000000..5b302a8ceb49
+--- /dev/null
++++ b/src/plugins/intel_cpu/src/runtime_env.h
+@@ -0,0 +1,52 @@
++// Copyright (C) 2018-2022 Intel Corporation
++// SPDX-License-Identifier: Apache-2.0
++//
++
++#pragma once
++
++#include "cache/multi_cache.h"
++#include "config.h"
++#include "extension_mngr.h"
++#include "dnnl_scratch_pad.h"
++#include "weights_cache.hpp"
++
++namespace ov {
++namespace intel_cpu {
++
++struct RuntimeEnv {
++    typedef std::shared_ptr<RuntimeEnv> Ptr;
++
++    Config config;  // network-level config
++
++    ExtensionManager::Ptr extensionManager;
++    WeightsSharing::Ptr weightsCache;         // per NUMA node caches for sharing weights data
++    std::shared_ptr<std::mutex> sharedMutex;  // mutex for protection of type-relaxed Op in clone_model()
++
++    MultiCachePtr rtParamsCache;     // primitive cache
++    DnnlScratchPadPtr rtScratchPad;  // scratch pad
++    static dnnl::engine eng;         // onednn engine (singleton)
++
++    int streamId;                    // the stream ID for current runtime (so instance of RuntimeEnv is per-stream)
++    int numaNodeId;                  // the NUMA node ID for current runtime
++
++    RuntimeEnv(const Config& config,
++               ExtensionManager::Ptr extensionManager,
++               WeightsSharing::Ptr w_cache,
++               std::shared_ptr<std::mutex> sharedMutex,
++               int streamId,
++               int numaNodeId)
++        : config(config),
++          extensionManager(extensionManager),
++          sharedMutex(sharedMutex),
++          streamId(streamId),
++          numaNodeId(numaNodeId) {
++        // disable weights caching if graph was created only once
++        weightsCache = config.streamExecutorConfig._streams != 1 ? w_cache : nullptr;
++
++        rtParamsCache = std::make_shared<MultiCache>(config.rtCacheCapacity);
++        rtScratchPad = std::make_shared<DnnlScratchPad>(eng);
++    }
++};
++
++}  // namespace intel_cpu
++}  // namespace ov
+diff --git a/src/plugins/intel_cpu/tests/unit/nodes/reorder_node_test.cpp b/src/plugins/intel_cpu/tests/unit/nodes/reorder_node_test.cpp
+index cecb75c615bf..ce556fa2c468 100644
+--- a/src/plugins/intel_cpu/tests/unit/nodes/reorder_node_test.cpp
++++ b/src/plugins/intel_cpu/tests/unit/nodes/reorder_node_test.cpp
+@@ -108,20 +108,25 @@ class ReorderCPUTestGraph {
+ public:
+     void buildReorderGraph(const ov::intel_cpu::CpuBlockedMemoryDesc& inputDesc,
+                     const ov::intel_cpu::CpuBlockedMemoryDesc& outputDesc) {
+-        const dnnl::engine cpuEngine = {dnnl::engine::kind::cpu, 0};
+-        ov::intel_cpu::WeightsSharing::Ptr weightsCache;
++        Config conf;
++        conf.rtCacheCapacity = 100;
++        auto rtEnv = std::make_shared<RuntimeEnv>(conf,
++                                                  nullptr,
++                                                  std::make_shared<WeightsSharing>(),
++                                                  std::make_shared<std::mutex>(),
++                                                  0,
++                                                  0);
++        const dnnl::engine cpuEngine = rtEnv->eng;
+ 
+         inputNode = std::make_shared<ov::intel_cpu::node::Input>(inputDesc.clone(),
+                                                                       "Reorder_Input",
+                                                                       "Parameter",
+-                                                                      cpuEngine,
+-                                                                      weightsCache);
+-        reorderNode = std::make_shared<ov::intel_cpu::node::Reorder>("Reorder", cpuEngine, weightsCache);
++                                                                      rtEnv);
++        reorderNode = std::make_shared<ov::intel_cpu::node::Reorder>("Reorder", rtEnv);
+         outputNode = std::make_shared<ov::intel_cpu::node::Input>(outputDesc.clone(),
+                                                                        "Reorder_Output",
+                                                                        "Result",
+-                                                                       cpuEngine,
+-                                                                       weightsCache);
++                                                                       rtEnv);
+ 
+         parentEdge = std::make_shared<ov::intel_cpu::Edge>(inputNode, reorderNode, 0, 0);
+         childEdge = std::make_shared<ov::intel_cpu::Edge>(reorderNode, outputNode, 0, 0);
+@@ -130,8 +135,6 @@ class ReorderCPUTestGraph {
+         reorderNode->addEdge(parentEdge);
+         reorderNode->addEdge(childEdge);
+ 
+-        auto rtParamsCache = std::make_shared<ov::intel_cpu::MultiCache>(100);
+-
+         auto parentMemory = std::make_shared<ov::intel_cpu::Memory>(cpuEngine);
+         auto childMemory = std::make_shared<ov::intel_cpu::Memory>(cpuEngine);
+         parentMemory->Create(inputDesc, nullptr);
+@@ -141,7 +144,6 @@ class ReorderCPUTestGraph {
+         childEdge->reuse(childMemory);
+ 
+         reorderNode->setDescs(inputDesc, outputDesc);
+-        reorderNode->setRuntimeCache(rtParamsCache);
+         std::array<std::shared_ptr<ov::intel_cpu::Node>, 3> nodes{inputNode, reorderNode, outputNode};
+         for (auto& n : nodes) {
+             n->init();

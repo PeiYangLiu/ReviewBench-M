@@ -1,0 +1,14 @@
+{
+  "id": "github__apache__iotdb__pull_5976__comment_880613644__api_design",
+  "repo": "apache/iotdb",
+  "start_sha": "08273289aff1b80ae302c71e19c5712a239b21bb",
+  "locality": {
+    "diff_hunk": "@@ -289,15 +293,45 @@ public short allocNewSegment(short size) throws IOException, SchemaPageOverflowE\n     return thisIndex;\n   }\n \n+  /**\n+   * Allocate all space of the page to construct an {@link InternalSegment}. <br>\n+   * This method will modify nearly all status of the page, making a poor encapsulation.\n+   */\n+  @Override\n+  public synchronized short allocInternalSegment(int ptr) throws SchemaPageOverflowException {\n+    // any segment left (even internal) will stop allocating InternalSegment\n+    for (Short off : segOffsetLst) {",
+    "line": 303,
+    "path": "server/src/main/java/org/apache/iotdb/db/metadata/mtree/store/disk/schemafile/SchemaPage.java",
+    "start_line": 300
+  },
+  "category": "api_design",
+  "task_instruction": "Suggest refactor abstraction since this encapsulation may cause exceptions with incautious call",
+  "inferred_language": "Java"
+}

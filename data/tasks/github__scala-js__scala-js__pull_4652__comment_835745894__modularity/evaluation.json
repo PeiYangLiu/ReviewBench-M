@@ -1,0 +1,16 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "test-suite/shared/src/test/scala/org/scalajs/testsuite/javalib/util/ArraysTest.scala",
+    "test-suite/js/src/test/scala/org/scalajs/testsuite/typedarray/ArraysTest.scala"
+  ],
+  "test_command": "cd /workspace && java -XX:ActiveProcessorCount=2 -Xms256m -Xmx4g -Dsbt.task.cpus=2 -Dsbt.supershell=false -Dsbt.override.build.repos=true -jar /opt/sbt-launch.jar 'testSuite2_12/testOnly org.scalajs.testsuite.javalib.util.ArraysTest org.scalajs.testsuite.typedarray.ArraysTest'",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline Scala repository at /workspace (base image: eclipse-temurin:11-jdk-jammy); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

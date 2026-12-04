@@ -1,0 +1,26 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**/*.js",
+    "**/*.jsx",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.mjs",
+    "**/*.cjs",
+    "*.js",
+    "*.jsx",
+    "*.ts",
+    "*.tsx",
+    "*.mjs",
+    "*.cjs"
+  ],
+  "test_files": [
+    "packages/cli/src/lib/usecases/generate-documentation.session.spec.ts"
+  ],
+  "test_command": "cd /workspace && mkdir -p /workspace/packages/cli/src/lib/usecases && cp /opt/oracle/session/45/generate-documentation.session.spec.ts /workspace/packages/cli/src/lib/usecases/generate-documentation.session.spec.ts && cd /workspace/packages/cli && corepack pnpm@9.14.4 exec vitest run src/lib/usecases/generate-documentation.session.spec.ts",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Node 22.17.1 on Debian bookworm; repository at exact start_sha in /workspace; test cwd /workspace/packages/cli. Original oracle dependencies preinstalled independently at build time. Tests run offline. Complete session fixtures are grader-only in /opt/oracle, absent from solver image. Production-source helpers are allowed; tests/fixtures/manifests must not be edited.",
+  "apply_oracle_repairs": true
+}

@@ -1,0 +1,14 @@
+{
+  "id": "github__smithy-lang__smithy-swift__pull_450__comment_1010508361__complexity",
+  "repo": "smithy-lang/smithy-swift",
+  "start_sha": "bc6f6e0734efc82eb20b84f8ec2c9cc2b226c084",
+  "locality": {
+    "diff_hunk": "@@ -0,0 +1,112 @@\n+//\n+// Copyright Amazon.com Inc. or its affiliates.\n+// All Rights Reserved.\n+//\n+// SPDX-License-Identifier: Apache-2.0\n+//\n+\n+import Foundation\n+\n+/// The interface for the type which delays per the wait schedule, performs the request, and evaluates the result.\n+/// Called by the `Waiter` to make the initial request, then called again for an additional request when retry\n+/// is needed.\n+/// Having a retryer protocol allows `WaiterRetryer` to be mocked for testing.\n+protocol WaiterRetryerInterface {\n+    associatedtype RetryerInput\n+    associatedtype RetryerOutput\n+\n+    ///\n+    func waitThenRequest(\n+        scheduler: WaiterScheduler,\n+        input: RetryerInput,\n+        config: WaiterConfiguration<RetryerInput, RetryerOutput>,\n+        operation: (RetryerInput) async throws -> RetryerOutput\n+    ) async throws -> WaiterOutcome<RetryerOutput>?\n+}\n+\n+/// Container used to type-erase the retryer which implements `WaiterRetryerInterface`\n+/// Used to permit injection of a `WaiterRetryerMock` when testing `Waiter`.\n+class WaiterRetryerContainer<Input, Output>: WaiterRetryerInterface {",
+    "line": 29,
+    "path": "Packages/ClientRuntime/Sources/Waiters/WaiterRetryer.swift",
+    "start_line": 29
+  },
+  "category": "complexity",
+  "task_instruction": "Can we remove this class in favor of reworking `WaiterRetryer` to be more like this container aka more composable? This would prevent our testability things from leaking into our implementation. Additionally, it'll make things a bit simpler by no longer needing two constructs with similar names and purposes (WaiterRetryer + WaiterRetryerContainer) and we no longer need the protocol either.",
+  "inferred_language": "Swift"
+}

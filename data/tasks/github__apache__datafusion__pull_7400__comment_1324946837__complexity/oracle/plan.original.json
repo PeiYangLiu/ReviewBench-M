@@ -1,0 +1,19 @@
+{
+  "session_files": [
+    {
+      "path": "tests/oracle-datafusion/Cargo.toml",
+      "source": "session/023/oracle-Cargo.toml",
+      "purpose": "Define a standalone public-API session harness so DataFusion production remains an ordinary instrumented dependency."
+    },
+    {
+      "path": "tests/oracle-datafusion/Cargo.lock",
+      "source": "session/023/oracle-Cargo.lock",
+      "purpose": "Pin the dependency graph from the exact commit-era DataFusion CLI lock."
+    },
+    {
+      "path": "tests/oracle-datafusion/tests/oracle_spill.rs",
+      "source": "session/023/oracle_spill.rs",
+      "purpose": "Execute a real grouped SQL aggregate that exceeds its memory pool, spills, and returns every expected group."
+    }
+  ]
+}

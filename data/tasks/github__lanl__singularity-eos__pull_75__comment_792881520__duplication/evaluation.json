@@ -1,0 +1,27 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "*.hpp"
+  ],
+  "test_files": [
+    "test/CMakeLists.txt",
+    "test/Makefile",
+    "test/accumulate_timings.py",
+    "test/compare_on_data.cpp",
+    "test/compare_on_dataset.cpp",
+    "test/compare_to_eospac.cpp",
+    "test/eos_unit_tests.cpp",
+    "test/plot_timings.py",
+    "test/profile_eos.cpp",
+    "test/profile_stellar_collapse.cpp",
+    "test/test_f_iface.f90",
+    "test/test_pte.cpp",
+    "test/test_pte_flag.cpp"
+  ],
+  "test_command": "bash /opt/oracle/run-restored.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Original task toolchains/dependencies restored into this self-contained image; original complete oracle inputs are grader-only.",
+  "apply_oracle_repairs": true
+}

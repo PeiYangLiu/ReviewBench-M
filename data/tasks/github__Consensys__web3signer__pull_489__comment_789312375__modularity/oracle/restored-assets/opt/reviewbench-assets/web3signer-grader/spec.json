@@ -1,0 +1,17 @@
+{
+  "expected_tests": [
+    "tech.pegasys.web3signer.tests.keymanager.DeleteKeystoresAcceptanceTest#invalidRequestBodyReturnsError()",
+    "tech.pegasys.web3signer.tests.keymanager.DeleteKeystoresAcceptanceTest#deletingNonExistingKeyReturnNotFound()",
+    "tech.pegasys.web3signer.tests.keymanager.DeleteKeystoresAcceptanceTest#deletingExistingKeyReturnDeleted()",
+    "tech.pegasys.web3signer.tests.keymanager.DeleteKeystoresAcceptanceTest#deletingExistingTwiceReturnsNotActive()",
+    "tech.pegasys.web3signer.tests.keymanager.DeleteKeystoresAcceptanceTest#deletingRemovesSignerFromActiveSigners()",
+    "tech.pegasys.web3signer.tests.keymanager.DeleteKeystoresAcceptanceTest#testRequestBodyParsing()"
+  ],
+  "id": "github__Consensys__web3signer__pull_489__comment_789312375__modularity",
+  "jacoco_agent_sha256": "47e700ccb0fdb9e27c5241353f8161938f4e53c3561dd35e063c5fe88dc3349b",
+  "original_command": "rm -rf acceptance-tests/build/test-results acceptance-tests/build/reports/tests acceptance-tests/build/tmp/test; export JAVA_TOOL_OPTIONS='-javaagent:/oracle-cache/jacocoagent.jar=destfile=/task/start.exec,append=true,dumponexit=true'; bash ./gradlew --no-daemon --console=plain :acceptance-tests:cleanAcceptanceTest :acceptance-tests:acceptanceTest --tests 'tech.pegasys.web3signer.tests.keymanager.DeleteKeystoresAcceptanceTest' -I /oracle-cache/oracle.init.gradle",
+  "original_init_sha256": "d1e1ffee7439e1144bcf571918be80ba5d6798ff9b530466056089229e501f65",
+  "schema_version": "reviewbench-web3signer-original-execution/v1",
+  "test_source_path": "acceptance-tests/src/test/java/tech/pegasys/web3signer/tests/keymanager/DeleteKeystoresAcceptanceTest.java",
+  "test_source_sha256": "45e07ac64a5c220887a02b59948c10c26dfcea893cc440afaa3c6d2b929cd64e"
+}

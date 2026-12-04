@@ -1,0 +1,12 @@
+diff --git a/global.json b/global.json
+index d4a3f85c..226cfb88 100644
+--- a/global.json
++++ b/global.json
+@@ -1,5 +1,6 @@
+ {
+   "sdk": {
+-    "version": "8.0.100-rtm.23506.1"
++    "version": "8.0.423",
++    "rollForward": "latestPatch"
+   },
+   "tools": {

@@ -1,0 +1,27 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "include/**/*.h",
+    "include/**/*.hpp",
+    "include/*.hpp",
+    "src/**",
+    "src/**/*.cc",
+    "src/**/*.cpp",
+    "src/**/*.h",
+    "src/**/*.hpp",
+    "src/*.cc",
+    "src/*.cpp",
+    "src/*.h"
+  ],
+  "test_files": [],
+  "configure_command": "set -e; export CCACHE_BASEDIR=$PWD; git submodule update --init --recursive --jobs 8; cmake -S . -B build-oracle -GNinja -DCMAKE_BUILD_TYPE=Debug -DENABLE_TESTS=ON -DENABLE_FUNCTIONAL_TESTS=ON -DENABLE_DATA=OFF -DENABLE_SAMPLES=OFF -DENABLE_PYTHON=OFF -DENABLE_OPENCV=OFF -DENABLE_GAPI_PREPROCESSING=OFF -DENABLE_CLDNN=OFF -DENABLE_INTEL_GNA=OFF -DENABLE_INTEL_MYRIAD=OFF -DENABLE_INTEL_MYRIAD_COMMON=OFF -DENABLE_OV_ONNX_FRONTEND=OFF -DENABLE_OV_PADDLE_FRONTEND=OFF -DENABLE_OV_TF_FRONTEND=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_FLAGS='-O0 -g --coverage' -DCMAKE_CXX_FLAGS='-O0 -g --coverage' -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_SHARED_LINKER_FLAGS=--coverage >/dev/null",
+  "test_command": "set -e\nexport ORACLE_VARIANT=start\nset -e; export CCACHE_BASEDIR=$PWD; cmake -S . -B build-oracle >/dev/null; cmake --build build-oracle --target ov_cpu_func_tests -j8\nbin/intel64/Debug/ov_cpu_func_tests --gtest_filter='smoke_QuantMatMul_u8i8/QuantMatMulTest.CompareWithRefs/*' --gtest_color=no",
+  "test_timeout_seconds": 18000,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "GCC/G++/gcov 9.4, CMake/Ninja, ccache, exact recursive submodules, OpenVINO CPU functional tests; repository is /workspace.",
+  "grading_symlinks": {
+    "/opt/oracle/cache": "/opt/deps"
+  },
+  "apply_oracle_repairs": true
+}

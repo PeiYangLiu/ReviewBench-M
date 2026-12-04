@@ -1,0 +1,16 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "**"
+  ],
+  "test_files": [
+    "test/EFCore.Sqlite.FunctionalTests/Query/AdHocMiscellaneousQuerySqliteTest.cs",
+    "test/EFCore.Relational.Specification.Tests/Query/AdHocMiscellaneousQueryRelationalTestBase.cs"
+  ],
+  "test_command": "cd /workspace && dotnet build test/EFCore.Sqlite.FunctionalTests/EFCore.Sqlite.FunctionalTests.csproj --no-restore -m:2 -p:NuGetAudit=false && ./artifacts/bin/EFCore.Sqlite.FunctionalTests/Debug/net12.0/Microsoft.EntityFrameworkCore.Sqlite.FunctionalTests --filter-method '*AdHocMiscellaneousQuerySqliteTest.Distinct_value_converted_*' || exit 1",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Offline C# repository at /workspace (base image: mcr.microsoft.com/dotnet/sdk:10.0.404-noble); dependencies are pre-cached locally for offline builds (no network access).",
+  "apply_oracle_repairs": false
+}

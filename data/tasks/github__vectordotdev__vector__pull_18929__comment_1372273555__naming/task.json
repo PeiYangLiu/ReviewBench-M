@@ -1,0 +1,14 @@
+{
+  "id": "github__vectordotdev__vector__pull_18929__comment_1372273555__naming",
+  "repo": "vectordotdev/vector",
+  "start_sha": "6ff4a8bf7b9b5f3f447410a791fb37ae202987d3",
+  "locality": {
+    "diff_hunk": "@@ -78,35 +73,48 @@ pub struct DatadogCommonConfig {\n     pub acknowledgements: AcknowledgementsConfig,\n }\n \n-impl Default for DatadogCommonConfig {\n-    fn default() -> Self {\n+impl DatadogCommonConfig {",
+    "line": 76,
+    "path": "src/sinks/datadog/mod.rs",
+    "start_line": 76
+  },
+  "category": "naming",
+  "task_instruction": "After this change, we now have two configs that we have to reason about within the internals of each sink. To consolidate and to prevent accidental misuse, how do you feel about the following proposal? 1. Make all fields private on `DatadogCommonConfig` and rename it something like `LocalDatadogCommonConfig` 2. Create a new struct `DatadogCommonConfig`. Note that `site` and `default_api_key` are no longer optional and the fields are public. The relevant methods defined for the old `DatadogCommonConfig` will be moved to this struct. 3. Create a new `LocalDatadogCommonConfig::with_globals(...) -> Result<DatadogCommonConfig>` method that merges the local and global values. Here, we will return an error if `site` or `default_api_key` are undefined, maintaining the existing config requirements. 4. Within the sinks themselves, we replace the usage of the old `DatadogCommonConfig` with the new version. This structure would prevent the accidental misuse of the config options and avoid us having to pass around, validate, and reason about two config objects within the sinks themselves.",
+  "inferred_language": "Rust"
+}

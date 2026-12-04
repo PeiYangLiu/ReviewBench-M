@@ -1,0 +1,1269 @@
+diff --git a/mtags-shared/src/main/scala/scala/meta/internal/pc/HoverMarkup.scala b/mtags-shared/src/main/scala/scala/meta/internal/pc/HoverMarkup.scala
+index c3291903bf98..9a7e2add956b 100644
+--- a/mtags-shared/src/main/scala/scala/meta/internal/pc/HoverMarkup.scala
++++ b/mtags-shared/src/main/scala/scala/meta/internal/pc/HoverMarkup.scala
+@@ -18,9 +18,16 @@ object HoverMarkup {
+       expressionType: String,
+       optSymbolSignature: Option[String],
+       docstring: String,
+-      forceExpressionType: Boolean = false
++      forceExpressionType: Boolean = false,
++      contextInfo: List[String] = Nil
+   ): String = {
+     val markdown = new StringBuilder()
++    if (contextInfo.nonEmpty) {
++      markdown
++        .append("```scala\n")
++        .append(contextInfo.mkString("\n"))
++        .append("\n```\n\n")
++    }
+     if (forceExpressionType || optSymbolSignature.isEmpty) {
+       markdown
+         .append(
+diff --git a/mtags-shared/src/main/scala/scala/meta/internal/pc/ScalaHover.scala b/mtags-shared/src/main/scala/scala/meta/internal/pc/ScalaHover.scala
+index ab3c2e16d2d3..d4125bb1fecc 100644
+--- a/mtags-shared/src/main/scala/scala/meta/internal/pc/ScalaHover.scala
++++ b/mtags-shared/src/main/scala/scala/meta/internal/pc/ScalaHover.scala
+@@ -12,9 +12,26 @@ case class ScalaHover(
+     symbolSignature: Option[String] = None,
+     docstring: Option[String] = None,
+     forceExpressionType: Boolean = false,
+-    range: Option[lsp4j.Range] = None
++    range: Option[lsp4j.Range] = None,
++    contextInfo: List[String] // e.g. info about rename imports
+ ) extends HoverSignature {
+ 
++  def this(
++      expressionType: Option[String],
++      symbolSignature: Option[String],
++      docstring: Option[String],
++      forceExpressionType: Boolean,
++      range: Option[lsp4j.Range]
++  ) =
++    this(
++      expressionType,
++      symbolSignature,
++      docstring,
++      forceExpressionType,
++      range,
++      contextInfo = Nil
++    )
++
+   def signature(): Optional[String] = symbolSignature.asJava
+   def toLsp(): lsp4j.Hover = {
+     val markdown =
+@@ -22,7 +39,8 @@ case class ScalaHover(
+         expressionType.getOrElse(""),
+         symbolSignature,
+         docstring.getOrElse(""),
+-        forceExpressionType
++        forceExpressionType,
++        contextInfo
+       )
+     new lsp4j.Hover(markdown.toMarkupContent, range.orNull)
+   }
+@@ -35,7 +53,8 @@ case class ScalaHover(
+       symbolSignature,
+       docstring,
+       forceExpressionType,
+-      Some(range)
++      Some(range),
++      contextInfo
+     )
+ 
+ }
+diff --git a/mtags/src/main/scala-2/scala/meta/internal/pc/HoverProvider.scala b/mtags/src/main/scala-2/scala/meta/internal/pc/HoverProvider.scala
+index ad2cb19384ce..870cd28ca5fa 100644
+--- a/mtags/src/main/scala-2/scala/meta/internal/pc/HoverProvider.scala
++++ b/mtags/src/main/scala-2/scala/meta/internal/pc/HoverProvider.scala
+@@ -6,6 +6,7 @@ import scala.reflect.internal.{Flags => gf}
+ import scala.meta.internal.metals.Report
+ import scala.meta.internal.metals.ReportContext
+ import scala.meta.internal.mtags.MtagsEnrichments._
++import scala.meta.internal.mtags.WithRenames
+ import scala.meta.pc.HoverSignature
+ import scala.meta.pc.OffsetParams
+ import scala.meta.pc.RangeParams
+@@ -217,13 +218,22 @@ class HoverProvider(val compiler: MetalsGlobal, params: OffsetParams)(implicit
+         pos.start != pos.end && (symbol == null || symbol == NoSymbol || symbol.isErroneous)
+       ) {
+         val context = doLocateContext(pos)
++        val re: scala.collection.Map[Symbol, Name] = renamedSymbols(context)
+         val history = new ShortenedNames(
+-          lookupSymbol = name => context.lookupSymbol(name, _ => true) :: Nil
++          lookupSymbol = name => context.lookupSymbol(name, _ => true) :: Nil,
++          renames = re
+         )
+-        val prettyType = metalsToLongString(tpe.widen.finalResultType, history)
++        val prettyType =
++          metalsToLongStringWithRenames(tpe.widen.finalResultType, history)
+         val lspRange = if (range.isRange) Some(range.toLsp) else None
+         Some(
+-          new ScalaHover(expressionType = Some(prettyType), range = lspRange)
++          new ScalaHover(
++            expressionType = Some(prettyType.tpe),
++            range = lspRange,
++            contextInfo = prettyType.renames.map { case (to, from) =>
++              s"type $to = $from"
++            }.toList
++          )
+         )
+       } else if (symbol == null || tpe.typeSymbol.isAnonymousClass) None
+       else if (symbol.hasPackageFlag || symbol.hasModuleFlag) {
+@@ -231,13 +241,16 @@ class HoverProvider(val compiler: MetalsGlobal, params: OffsetParams)(implicit
+           new ScalaHover(
+             expressionType = Some(
+               s"${symbol.javaClassSymbol.keyString} ${symbol.fullName}"
+-            )
++            ),
++            contextInfo = Nil
+           )
+         )
+       } else {
+         val context = doLocateContext(pos)
++        val re: scala.collection.Map[Symbol, Name] = renamedSymbols(context)
+         val history = new ShortenedNames(
+-          lookupSymbol = name => context.lookupSymbol(name, _ => true) :: Nil
++          lookupSymbol = name => context.lookupSymbol(name, _ => true) :: Nil,
++          renames = re
+         )
+         val symbolInfo =
+           if (seenFrom.isErroneous) symbol.info
+@@ -254,12 +267,13 @@ class HoverProvider(val compiler: MetalsGlobal, params: OffsetParams)(implicit
+         val flags = List(symbolFlagString(symbol), keyword, name)
+           .filterNot(_.isEmpty)
+           .mkString(" ")
+-        val prettyType = metalsToLongString(tpe.widen.finalResultType, history)
++        val WithRenames(prettyType, renames1) =
++          metalsToLongStringWithRenames(tpe.widen.finalResultType, history)
+         val macroSuffix =
+           if (symbol.isMacro) " = macro"
+           else ""
+-        val prettySignature =
+-          printer.defaultMethodSignature(flags) + macroSuffix
++        val WithRenames(prettySignature, renames2) =
++          printer.defaultMethodSignatureWithRenames(flags).map(_ + macroSuffix)
+         val docstring =
+           if (metalsConfig.isHoverDocumentationEnabled) {
+             symbolDocumentation(symbol).fold("")(_.docstring())
+@@ -273,7 +287,10 @@ class HoverProvider(val compiler: MetalsGlobal, params: OffsetParams)(implicit
+             docstring = Some(docstring),
+             forceExpressionType =
+               pos.start != pos.end || !prettySignature.endsWith(prettyType),
+-            range = if (range.isRange) Some(range.toLsp) else None
++            range = if (range.isRange) Some(range.toLsp) else None,
++            contextInfo = (renames1 ++ renames2).map { case (to, from) =>
++              s"type $to = $from"
++            }.toList
+           )
+         )
+       }
+diff --git a/mtags/src/main/scala-2/scala/meta/internal/pc/MetalsGlobal.scala b/mtags/src/main/scala-2/scala/meta/internal/pc/MetalsGlobal.scala
+index b5ca5fb3970b..d3fa5e14930e 100644
+--- a/mtags/src/main/scala-2/scala/meta/internal/pc/MetalsGlobal.scala
++++ b/mtags/src/main/scala-2/scala/meta/internal/pc/MetalsGlobal.scala
+@@ -22,6 +22,7 @@ import scala.{meta => m}
+ 
+ import scala.meta.internal.jdk.CollectionConverters._
+ import scala.meta.internal.mtags.MtagsEnrichments._
++import scala.meta.internal.mtags.WithRenames
+ import scala.meta.internal.semanticdb.scalac.SemanticdbOps
+ import scala.meta.pc.ParentSymbols
+ import scala.meta.pc.PresentationCompilerConfig
+@@ -271,13 +272,16 @@ class MetalsGlobal(
+    * with fully qualified names. This method strips out package prefixes to shorten the names while
+    * making sure to not convert two different symbols into same short name.
+    */
+-  def shortType(longType: Type, history: ShortenedNames): Type = {
++  def shortTypeWithRenames(
++      longType: Type,
++      history: ShortenedNames
++  ): WithRenames[Type] = {
+     val isVisited = mutable.Set.empty[(Type, Option[ShortName])]
+-    val cached = new ju.HashMap[(Type, Option[ShortName]), Type]()
+-    def loop(tpe: Type, name: Option[ShortName]): Type = {
++    val cached = new ju.HashMap[(Type, Option[ShortName]), WithRenames[Type]]()
++    def loop(tpe: Type, name: Option[ShortName]): WithRenames[Type] = {
+       val key = tpe -> name
+       // NOTE(olafur) Prevent infinite recursion, see https://github.com/scalameta/metals/issues/749
+-      if (isVisited(key)) return cached.getOrDefault(key, tpe)
++      if (isVisited(key)) return cached.getOrDefault(key, WithRenames(tpe))
+       isVisited += key
+       val result = tpe match {
+         case TypeRef(pre, sym, args) =>
+@@ -293,11 +297,11 @@ class MetalsGlobal(
+             else backtickify(sym)
+           }
+           if (history.isSymbolInScope(sym, pre)) {
+-            TypeRef(
+-              NoPrefix,
+-              shortSymbol,
+-              args.map(arg => loop(arg, None))
+-            )
++            for {
++              argsShort <- WithRenames.sequence(
++                args.map(arg => loop(arg, None))
++              )
++            } yield TypeRef(NoPrefix, shortSymbol, argsShort)
+           } else {
+             val ownerSymbol = pre.termSymbol
+             def hasConflictingMembersInScope =
+@@ -320,23 +324,30 @@ class MetalsGlobal(
+ 
+             history.config.get(ownerSymbol) match {
+               case Some(rename) if canRename(rename, ownerSymbol) =>
+-                TypeRef(
+-                  SingleType(
+-                    NoPrefix,
+-                    sym.newErrorSymbol(rename)
+-                  ),
+-                  shortSymbol,
+-                  args.map(arg => loop(arg, None))
+-                )
++                for {
++                  short <- WithRenames(
++                    SingleType(
++                      NoPrefix,
++                      sym.newErrorSymbol(rename)
++                    ),
++                    Map(rename.toString -> ownerSymbol.nameString)
++                  )
++                  argsShort <- WithRenames.sequence(
++                    args.map(arg => loop(arg, None))
++                  )
++                } yield TypeRef(short, shortSymbol, argsShort)
+               case _ =>
+                 history.renames.get(sym) match {
+-                  case Some(rename)
+-                      if history.nameResolvesToSymbol(rename, sym) =>
+-                    TypeRef(
+-                      NoPrefix,
+-                      sym.newErrorSymbol(rename),
+-                      args.map(arg => loop(arg, None))
+-                    )
++                  case Some(rename) =>
++                    for {
++                      short <- WithRenames(
++                        sym.newErrorSymbol(rename),
++                        Map(rename.toString -> sym.nameString)
++                      )
++                      argsShort <- WithRenames.sequence(
++                        args.map(arg => loop(arg, None))
++                      )
++                    } yield TypeRef(NoPrefix, short, argsShort)
+                   case _ =>
+                     if (
+                       sym.isAliasType &&
+@@ -350,24 +361,29 @@ class MetalsGlobal(
+                       loop(tpe.dealias, name)
+                     } else if (history.owners(pre.typeSymbol)) {
+                       if (history.nameResolvesToSymbol(sym.name, sym)) {
+-                        TypeRef(
+-                          NoPrefix,
+-                          shortSymbol,
+-                          args.map(arg => loop(arg, None))
+-                        )
++                        for {
++                          argsShort <- WithRenames.sequence(
++                            args.map(arg => loop(arg, None))
++                          )
++                        } yield TypeRef(NoPrefix, shortSymbol, argsShort)
+                       } else {
+-                        TypeRef(
++                        for {
++                          argsShort <- WithRenames.sequence(
++                            args.map(arg => loop(arg, None))
++                          )
++                        } yield TypeRef(
+                           ThisType(pre.typeSymbol),
+                           shortSymbol,
+-                          args.map(arg => loop(arg, None))
++                          argsShort
+                         )
+                       }
+                     } else {
+-                      TypeRef(
+-                        loop(pre, Some(ShortName(sym))),
+-                        shortSymbol,
+-                        args.map(arg => loop(arg, None))
+-                      )
++                      for {
++                        short <- loop(pre, Some(ShortName(sym)))
++                        argsShort <- WithRenames.sequence(
++                          args.map(arg => loop(arg, None))
++                        )
++                      } yield TypeRef(short, shortSymbol, argsShort)
+                     }
+                 }
+             }
+@@ -389,20 +405,19 @@ class MetalsGlobal(
+                 ShortName(name0.symbol.cloneSymbol(sym))
+               }
+             }
+-            if (history.tryShortenName(dotSyntaxFriendlyName)) NoPrefix
+-            else SingleType(pre, backtickifiedSymbol)
++            if (history.tryShortenName(dotSyntaxFriendlyName))
++              WithRenames(NoPrefix)
++            else WithRenames(SingleType(pre, backtickifiedSymbol))
+           } else {
+             if (history.isSymbolInScope(sym, pre))
+-              SingleType(NoPrefix, backtickifiedSymbol)
++              WithRenames(SingleType(NoPrefix, backtickifiedSymbol))
+             else {
+               pre match {
+                 case ThisType(psym) if history.isSymbolInScope(psym, pre) =>
+-                  SingleType(NoPrefix, backtickifiedSymbol)
++                  WithRenames(SingleType(NoPrefix, backtickifiedSymbol))
+                 case _ =>
+-                  SingleType(
+-                    loop(pre, Some(ShortName(sym))),
+-                    backtickifiedSymbol
+-                  )
++                  loop(pre, Some(ShortName(sym)))
++                    .map(SingleType(_, backtickifiedSymbol))
+               }
+             }
+           }
+@@ -412,7 +427,8 @@ class MetalsGlobal(
+           // what is saved in renames is actually companion module of a package
+           val renamedOwnerIndex =
+             owners.indexWhere(s => history.renames.contains(s.companionModule))
+-          if (renamedOwnerIndex < 0 && history.tryShortenName(name)) NoPrefix
++          if (renamedOwnerIndex < 0 && history.tryShortenName(name))
++            WithRenames(NoPrefix)
+           else {
+             val prefix =
+               if (renamedOwnerIndex < 0)
+@@ -424,9 +440,11 @@ class MetalsGlobal(
+                 }
+               else renamedOwnerIndex
+             if (prefix < 0) {
+-              SingleType(
+-                NoPrefix,
+-                sym.newErrorSymbol(TypeName(history.fullname(sym)))
++              WithRenames(
++                SingleType(
++                  NoPrefix,
++                  sym.newErrorSymbol(TypeName(history.fullname(sym)))
++                )
+               )
+             } else {
+               val names = owners
+@@ -443,9 +461,11 @@ class MetalsGlobal(
+               val ref = names.tail.foldLeft(names.head: m.Term.Ref) {
+                 case (qual, name) => m.Term.Select(qual, name)
+               }
+-              SingleType(
+-                NoPrefix,
+-                sym.newErrorSymbol(TypeName(ref.syntax))
++              WithRenames(
++                SingleType(
++                  NoPrefix,
++                  sym.newErrorSymbol(TypeName(ref.syntax))
++                )
+               )
+             }
+           }
+@@ -453,57 +473,90 @@ class MetalsGlobal(
+             if sym.hasFlag(gf.JAVA_ENUM) =>
+           loop(SingleType(sym.owner.thisPrefix, sym), None)
+         case ConstantType(Constant(tpe: Type)) =>
+-          ConstantType(Constant(loop(tpe, None)))
++          loop(tpe, None).map(t => ConstantType(Constant(t)))
+         case SuperType(thistpe, supertpe) =>
+-          SuperType(loop(thistpe, None), loop(supertpe, None))
++          for {
++            thistpeShort <- loop(thistpe, None)
++            supertpeShort <- loop(supertpe, None)
++          } yield SuperType(thistpeShort, supertpeShort)
+         case RefinedType(parents, decls) =>
+-          RefinedType(parents.map(parent => loop(parent, None)), decls)
++          for {
++            parentsShort <- WithRenames.sequence(
++              parents.map(parent => loop(parent, None))
++            )
++          } yield RefinedType(parentsShort, decls)
+         case AnnotatedType(annotations, underlying) =>
+-          AnnotatedType(annotations, loop(underlying, None))
++          loop(underlying, None).map(AnnotatedType(annotations, _))
+         case ExistentialType(quantified, underlying) =>
+-          ExistentialType(
+-            quantified.map(sym => sym.setInfo(loop(sym.info, None))),
+-            loop(underlying, None)
+-          )
++          for {
++            quantifiedShort <-
++              WithRenames.sequence(
++                quantified.map(sym => loop(sym.info, None).map(sym.setInfo))
++              )
++            underlyingShort <- loop(underlying, None)
++          } yield ExistentialType(quantifiedShort, underlyingShort)
+         case PolyType(typeParams, resultType) =>
+-          resultType.map(t => loop(t, None)) match {
++          val renamesMap = mutable.Map[String, String]()
++          val resultTypeShort = resultType.map { t =>
++            val WithRenames(tpeShort, currRenames) = loop(t, None)
++            renamesMap ++= currRenames
++            tpeShort
++          }
++          val renames = renamesMap.toMap
++          resultTypeShort match {
+             // [x] => F[x] is not printable in the code, we need to use just `F`
+             case TypeRef(_, sym, args)
+                 if typeParams == args.map(_.typeSymbol) =>
+-              TypeRef(
+-                NoPrefix,
+-                sym.newErrorSymbol(sym.name),
+-                Nil
++              WithRenames(
++                TypeRef(
++                  NoPrefix,
++                  sym.newErrorSymbol(sym.name),
++                  Nil
++                ),
++                renames
+               )
+             case otherType =>
+-              PolyType(typeParams, otherType)
++              WithRenames(PolyType(typeParams, otherType), renames)
+           }
+         case NullaryMethodType(resultType) =>
+           loop(resultType, None)
+         case TypeBounds(lo, hi) =>
+-          TypeBounds(loop(lo, None), loop(hi, None))
++          for {
++            loShort <- loop(lo, None)
++            hiShort <- loop(hi, None)
++          } yield TypeBounds(loShort, hiShort)
+         case MethodType(params, resultType) =>
+-          MethodType(params, loop(resultType, None))
++          loop(resultType, None).map(MethodType(params, _))
+         case ErrorType =>
+-          definitions.AnyTpe
+-        case t => t
++          WithRenames(definitions.AnyTpe)
++        case t => WithRenames(t)
+       }
+       cached.putIfAbsent(key, result)
+       result
+     }
+ 
+     longType match {
+-      case ThisType(_) => longType
++      case ThisType(_) => WithRenames(longType)
+       case _ => loop(longType, None)
+     }
+   }
+ 
++  def shortType(
++      longType: Type,
++      history: ShortenedNames
++  ): Type = shortTypeWithRenames(longType, history).tpe
++
+   /**
+    * Custom `Type.toLongString` that shortens fully qualified package prefixes.
+    */
+-  def metalsToLongString(tpe: Type, history: ShortenedNames): String = {
+-    shortType(tpe, history).toLongString
+-  }
++  def metalsToLongString(tpe: Type, history: ShortenedNames): String =
++    metalsToLongStringWithRenames(tpe, history).tpe
++
++  def metalsToLongStringWithRenames(
++      tpe: Type,
++      history: ShortenedNames
++  ): WithRenames[String] =
++    shortTypeWithRenames(tpe, history).map(_.toLongString)
+ 
+   /**
+    * Converts a SemanticDB symbol into a compiler symbol.
+diff --git a/mtags/src/main/scala-2/scala/meta/internal/pc/SignatureHelpProvider.scala b/mtags/src/main/scala-2/scala/meta/internal/pc/SignatureHelpProvider.scala
+index 1f4e75a45651..40cd1529f5f0 100644
+--- a/mtags/src/main/scala-2/scala/meta/internal/pc/SignatureHelpProvider.scala
++++ b/mtags/src/main/scala-2/scala/meta/internal/pc/SignatureHelpProvider.scala
+@@ -595,7 +595,7 @@ class SignatureHelpProvider(val compiler: MetalsGlobal) {
+              * and not parameters.
+              */
+             if (param.isParameter)
+-              printer.paramLabel(param, paramIndex)
++              printer.paramLabel(param, paramIndex).tpe
+             else
+               printer.printType(param.tpe)
+           val docstring = printer.paramDocstring(param, paramIndex)
+@@ -630,13 +630,15 @@ class SignatureHelpProvider(val compiler: MetalsGlobal) {
+       else labels :: Nil
+     }
+     val signatureInformation = new SignatureInformation(
+-      printer.methodSignature(
+-        paramLabels.iterator.map(_.iterator.collect {
+-          case i if i.getLabel() != null && i.getLabel().isLeft() =>
+-            i.getLabel().getLeft()
+-        }),
+-        printUnapply = !t.call.isUnapplyMethod
+-      )
++      printer
++        .methodSignature(
++          paramLabels.iterator.map(_.iterator.collect {
++            case i if i.getLabel() != null && i.getLabel().isLeft() =>
++              i.getLabel().getLeft()
++          }),
++          printUnapply = !t.call.isUnapplyMethod
++        )
++        .tpe
+     )
+     if (metalsConfig.isSignatureHelpDocumentationEnabled) {
+       signatureInformation.setDocumentation(
+diff --git a/mtags/src/main/scala-2/scala/meta/internal/pc/Signatures.scala b/mtags/src/main/scala-2/scala/meta/internal/pc/Signatures.scala
+index 02c64b054c30..4a15a2b1aa09 100644
+--- a/mtags/src/main/scala-2/scala/meta/internal/pc/Signatures.scala
++++ b/mtags/src/main/scala-2/scala/meta/internal/pc/Signatures.scala
+@@ -5,6 +5,7 @@ import scala.collection.mutable
+ import scala.collection.mutable.ListBuffer
+ 
+ import scala.meta.internal.jdk.CollectionConverters._
++import scala.meta.internal.mtags.WithRenames
+ import scala.meta.pc
+ import scala.meta.pc.SymbolDocumentation
+ 
+@@ -287,7 +288,9 @@ trait Signatures { compiler: MetalsGlobal =>
+     private val infoParams =
+       infoParamsA.lift
+     private val returnType =
+-      printType(shortType(gtpe.finalResultType, shortenedNames))
++      shortTypeWithRenames(gtpe.finalResultType, shortenedNames).map(
++        printType(_)
++      )
+ 
+     def printType(tpe: Type): String = {
+       val tpeToPrint = tpe match {
+@@ -332,13 +335,19 @@ trait Signatures { compiler: MetalsGlobal =>
+         case Nil => gtpe.paramss
+         case tparams => tparams :: gtpe.paramss
+       }
+-    def defaultMethodSignature(name: String = ""): String = {
++
++    def defaultMethodSignature(name: String = ""): String =
++      defaultMethodSignatureWithRenames(name).tpe
++
++    def defaultMethodSignatureWithRenames(
++        name: String = ""
++    ): WithRenames[String] = {
+       var i = 0
+       val paramss = gtpe.typeParams match {
+         case Nil => gtpe.paramss
+         case tparams => tparams :: gtpe.paramss
+       }
+-      val params = paramss.iterator.flatMap { params =>
++      val paramsWithRenames = paramss.flatMap { params =>
+         val labels = params.flatMap { param =>
+           if (implicitEvidenceTermParams.contains(param)) {
+             Nil
+@@ -349,16 +358,19 @@ trait Signatures { compiler: MetalsGlobal =>
+           }
+         }
+         if (labels.isEmpty && params.nonEmpty) Nil
+-        else labels.iterator :: Nil
++        else WithRenames.sequence(labels).map(_.iterator) :: Nil
+       }
+-      methodSignature(params, name)
++      for {
++        params <- WithRenames.sequence(paramsWithRenames).map(_.iterator)
++        result <- methodSignature(params, name)
++      } yield result
+     }
+ 
+     def methodSignature(
+         paramLabels: Iterator[Iterator[String]],
+         name: String = gsym.nameString,
+         printUnapply: Boolean = true
+-    ): String = {
++    ): WithRenames[String] = {
+       val params = paramLabels
+         .zip(mparamss.iterator)
+         .map { case (params, syms) =>
+@@ -374,9 +386,9 @@ trait Signatures { compiler: MetalsGlobal =>
+         }
+ 
+       if (printUnapply)
+-        params.mkString(name, "", s": ${returnType}")
++        returnType.map(t => params.mkString(name, "", s": $t"))
+       else
+-        params.mkString
++        WithRenames(params.mkString)
+     }
+     def paramsKind(syms: List[Symbol]): Params.Kind = {
+       syms match {
+@@ -394,9 +406,13 @@ trait Signatures { compiler: MetalsGlobal =>
+       if (isDocs) infoParams(indexInSignature).fold("")(_.docstring())
+       else ""
+     }
+-    def paramLabel(param: Symbol, paramIndex: Option[Int]): String = {
++    def paramLabel(
++        param: Symbol,
++        paramIndex: Option[Int]
++    ): WithRenames[String] = {
+       val indexInSignature = paramIndex.getOrElse(indexOfParam(param))
+-      val paramTypeString = printType(shortType(param.info, shortenedNames))
++      val paramTypeString =
++        shortTypeWithRenames(param.info, shortenedNames).map(printType(_))
+       val name = infoParams(indexInSignature) match {
+         case Some(value) if param.name.startsWith("x$") =>
+           value.displayName()
+@@ -409,7 +425,7 @@ trait Signatures { compiler: MetalsGlobal =>
+             case head :: Nil => s":$head"
+             case many => many.mkString(": ", ": ", "")
+           }
+-        s"$name$paramTypeString$contextBounds"
++        paramTypeString.map(t => s"$name$t$contextBounds")
+       } else {
+         val default =
+           if (includeDefaultParam && param.isParamWithDefault) {
+@@ -422,7 +438,7 @@ trait Signatures { compiler: MetalsGlobal =>
+           } else {
+             ""
+           }
+-        s"$name: ${paramTypeString}$default"
++        paramTypeString.map(t => s"$name: $t$default")
+       }
+     }
+   }
+diff --git a/mtags/src/main/scala-3/scala/meta/internal/pc/HoverProvider.scala b/mtags/src/main/scala-3/scala/meta/internal/pc/HoverProvider.scala
+index 29349df2dcaa..537203c35123 100644
+--- a/mtags/src/main/scala-3/scala/meta/internal/pc/HoverProvider.scala
++++ b/mtags/src/main/scala-3/scala/meta/internal/pc/HoverProvider.scala
+@@ -5,6 +5,7 @@ import java.{util as ju}
+ import scala.meta.internal.metals.Report
+ import scala.meta.internal.metals.ReportContext
+ import scala.meta.internal.mtags.MtagsEnrichments.*
++import scala.meta.internal.mtags.WithRenames
+ import scala.meta.internal.pc.printer.MetalsPrinter
+ import scala.meta.pc.HoverSignature
+ import scala.meta.pc.OffsetParams
+@@ -95,7 +96,9 @@ object HoverProvider:
+           case Some(unit) =>
+             val newctx =
+               ctx.fresh.setCompilationUnit(unit)
+-            MetalsInteractive.contextOfPath(enclosing)(using newctx)
++            val tpdPath =
++              Interactive.pathTo(unit.tpdTree, pos.span)(using newctx)
++            MetalsInteractive.contextOfPath(tpdPath)(using newctx)
+           case None => ctx
+       val printer = MetalsPrinter.standard(
+         IndexedContext(printerContext),
+@@ -115,7 +118,7 @@ object HoverProvider:
+           fallbackToDynamics(path, printer)
+         case symbolTpes @ ((symbol, tpe) :: _) =>
+           val exprTpw = tpe.widenTermRefExpr.metalsDealias
+-          val hoverString =
++          val WithRenames(hoverString, renames) =
+             tpw match
+               // https://github.com/lampepfl/dotty/issues/8891
+               case tpw: ImportType =>
+@@ -131,7 +134,7 @@ object HoverProvider:
+ 
+                 printer.hoverSymbol(sym, finalTpe)
+             end match
+-          end hoverString
++          end val
+ 
+           val docString = symbolTpes
+             .flatMap(symTpe => search.symbolDocumentation(symTpe._1))
+@@ -152,6 +155,9 @@ object HoverProvider:
+                   symbolSignature = Some(hoverString),
+                   docstring = Some(docString),
+                   forceExpressionType = forceExpressionType,
++                  contextInfo = renames.map { case to -> from =>
++                    s"type $to = $from"
++                  }.toList,
+                 )
+               )
+             case _ =>
+@@ -172,9 +178,10 @@ object HoverProvider:
+       def findRefinement(tp: Type): Option[HoverSignature] =
+         tp match
+           case RefinedType(_, refName, tpe) if name == refName.toString() =>
+-            val tpeString =
+-              if n == nme.selectDynamic then s": ${printer.tpe(tpe.resultType)}"
+-              else printer.tpe(tpe)
++            val WithRenames(tpeString, renames) =
++              if n == nme.selectDynamic then
++                printer.tpeWithRenames(tpe.resultType).map(t => s": $t")
++              else printer.tpeWithRenames(tpe)
+ 
+             val valOrDef =
+               if n == nme.selectDynamic && !tpe.isInstanceOf[ExprType]
+@@ -185,6 +192,9 @@ object HoverProvider:
+               new ScalaHover(
+                 expressionType = Some(tpeString),
+                 symbolSignature = Some(s"$valOrDef $name$tpeString"),
++                contextInfo = renames.map { case (to, from) =>
++                  s"type $to = $from"
++                }.toList,
+               )
+             )
+           case RefinedType(parent, _, _) =>
+diff --git a/mtags/src/main/scala-3/scala/meta/internal/pc/printer/DotcPrinter.scala b/mtags/src/main/scala-3/scala/meta/internal/pc/printer/DotcPrinter.scala
+index 58d331a4f757..565bf6521f21 100644
+--- a/mtags/src/main/scala-3/scala/meta/internal/pc/printer/DotcPrinter.scala
++++ b/mtags/src/main/scala-3/scala/meta/internal/pc/printer/DotcPrinter.scala
+@@ -91,9 +91,15 @@ object DotcPrinter:
+         case tp: AppliedType =>
+           tp.tycon match
+             case p: PrettyType =>
+-              Str(p.toString) ~ "[" ~ toText(tp.args, ", ") ~ "]"
++              val args: List[Text] =
++                tp.args.map {
++                  case _: TypeBounds => "?"
++                  case arg => toText(arg)
++                }
++              Str(p.toString) ~ "[" ~ Text(args, ", ") ~ "]"
+             case other => super.toText(tp)
+         case other => super.toText(tp)
++
+   end Std
+ 
+   /**
+diff --git a/mtags/src/main/scala-3/scala/meta/internal/pc/printer/MetalsPrinter.scala b/mtags/src/main/scala-3/scala/meta/internal/pc/printer/MetalsPrinter.scala
+index 6e713b466d98..70537641c570 100644
+--- a/mtags/src/main/scala-3/scala/meta/internal/pc/printer/MetalsPrinter.scala
++++ b/mtags/src/main/scala-3/scala/meta/internal/pc/printer/MetalsPrinter.scala
+@@ -9,6 +9,7 @@ import scala.meta.internal.jdk.CollectionConverters.*
+ import scala.meta.internal.metals.Report
+ import scala.meta.internal.metals.ReportContext
+ import scala.meta.internal.mtags.MtagsEnrichments.*
++import scala.meta.internal.mtags.WithRenames
+ import scala.meta.internal.pc.Compat.EvidenceParamName
+ import scala.meta.internal.pc.IndexedContext
+ import scala.meta.internal.pc.Params
+@@ -69,8 +70,10 @@ class MetalsPrinter(
+         Some(tpe(tpw))
+       case _ => None
+ 
+-  def tpe(tpe: Type): String =
+-    val short = Try(names.shortType(tpe)) match
++  def tpe(tpe: Type): String = tpeWithRenames(tpe).tpe
++
++  def tpeWithRenames(tpe: Type): WithRenames[String] =
++    val short: WithRenames[Type] = Try(names.shortType(tpe)) match
+       case Success(short) => short
+       case Failure(e) =>
+         val reportContext = summon[ReportContext]
+@@ -84,14 +87,14 @@ class MetalsPrinter(
+           error = Some(e),
+         )
+         reportContext.unsanitized.create(report, ifVerbose = false)
+-        tpe
+-    dotcPrinter.tpe(short)
+-  end tpe
++        WithRenames(tpe)
++    short.map(dotcPrinter.tpe)
++  end tpeWithRenames
+ 
+-  def hoverSymbol(sym: Symbol, info: Type)(using Context): String =
++  def hoverSymbol(sym: Symbol, info: Type)(using Context): WithRenames[String] =
+     val typeSymbol = info.typeSymbol
+ 
+-    def shortTypeString: String = tpe(info)
++    def shortTypeString: WithRenames[String] = tpeWithRenames(info)
+ 
+     def ownerTypeString: String =
+       typeSymbol.owner.fullNameBackticked
+@@ -100,27 +103,29 @@ class MetalsPrinter(
+ 
+     sym match
+       case p if p.is(Flags.Package) =>
+-        s"package ${p.fullNameBackticked}"
++        WithRenames(s"package ${p.fullNameBackticked}")
+       case c if c.is(Flags.EnumVal) =>
+-        s"case $name: $shortTypeString"
++        shortTypeString.map(t => s"case $name: $t")
+       // enum
+       case e if e.is(Flags.Enum) || sym.companionClass.is(Flags.Enum) =>
+-        s"enum $name: $ownerTypeString"
++        WithRenames(s"enum $name: $ownerTypeString")
+       /* Type cannot be shown on the right since it is already a type
+        * let's instead use that space to show the full path.
+        */
+       case o if typeSymbol.is(Flags.Module) => // enum
+-        s"${dotcPrinter.keywords(o)} $name: $ownerTypeString"
++        WithRenames(s"${dotcPrinter.keywords(o)} $name: $ownerTypeString")
+       case m if m.is(Flags.Method) =>
+-        defaultMethodSignature(m, info)
++        defaultMethodSignatureWithRenames(m, info)
+       case _ =>
+         val implicitKeyword =
+           if sym.is(Flags.Implicit) then List("implicit") else Nil
+         val finalKeyword = if sym.is(Flags.Final) then List("final") else Nil
+         val keyOrEmpty = dotcPrinter.keywords(sym)
+         val keyword = if keyOrEmpty.nonEmpty then List(keyOrEmpty) else Nil
+-        (implicitKeyword ::: finalKeyword ::: keyword ::: (s"$name:" :: shortTypeString :: Nil))
+-          .mkString(" ")
++        shortTypeString.map(t =>
++          (implicitKeyword ::: finalKeyword ::: keyword ::: (s"$name:" :: t :: Nil))
++            .mkString(" ")
++        )
+     end match
+   end hoverSymbol
+ 
+@@ -157,7 +162,19 @@ class MetalsPrinter(
+       gtpe: Type,
+       onlyMethodParams: Boolean = false,
+       additionalMods: List[String] = Nil,
+-  ): String =
++  ): String = defaultMethodSignatureWithRenames(
++    gsym,
++    gtpe,
++    onlyMethodParams,
++    additionalMods,
++  ).tpe
++
++  def defaultMethodSignatureWithRenames(
++      gsym: Symbol,
++      gtpe: Type,
++      onlyMethodParams: Boolean = false,
++      additionalMods: List[String] = Nil,
++  ): WithRenames[String] =
+     val namess = gtpe.paramNamess
+     val infoss = gtpe.paramInfoss
+     val nameToInfo: Map[Name, Type] = (for
+@@ -187,9 +204,9 @@ class MetalsPrinter(
+         case _ =>
+           Seq.empty
+ 
+-    def label(paramss: List[List[Symbol]]) = {
++    def label(paramss: List[List[Symbol]]) =
+       var index = 0
+-      paramss.flatMap { params =>
++      val res = paramss.flatMap { params =>
+         val labels = params.flatMap { param =>
+           // Don't show implicit evidence params
+           // e.g.
+@@ -211,20 +228,24 @@ class MetalsPrinter(
+         }
+         // Remove empty params
+         if labels.isEmpty then Nil
+-        else labels.iterator :: Nil
++        else WithRenames.sequence(labels).map(_.iterator) :: Nil
+       }
+-    }.iterator
++      WithRenames.sequence(res).map(_.iterator)
++    end label
+     val paramLabelss = label(methodParams)
+     val extLabelss = label(extParams)
+ 
+-    val returnType = tpe(gtpe.finalResultType)
++    val returnType = tpeWithRenames(gtpe.finalResultType)
+     def extensionSignatureString =
+-      val extensionSignature = paramssString(extLabelss, extParams)
++      val extensionSignature = extLabelss.map(paramssString(_, extParams))
+       if extParams.nonEmpty then
+-        extensionSignature.mkString("extension ", "", " ")
+-      else ""
+-    val paramssSignature = paramssString(paramLabelss, methodParams)
+-      .mkString("", "", s": ${returnType}")
++        extensionSignature.map(_.mkString("extension ", "", " "))
++      else WithRenames("")
++    val paramssSignature =
++      for
++        retStr <- returnType
++        parStr <- paramLabelss.map(paramssString(_, methodParams))
++      yield parStr.mkString("", "", s": $retStr")
+ 
+     val flags = (gsym.flags & methodFlags)
+     val flagsSeq =
+@@ -242,10 +263,11 @@ class MetalsPrinter(
+     else
+       // For Scala2 compatibility, show "this" instead of <init> for constructor
+       val name = if gsym.isConstructor then StdNames.nme.this_ else gsym.name
+-      extensionSignatureString +
+-        s"${mods}def $name" +
+-        paramssSignature
+-  end defaultMethodSignature
++      for
++        parStr <- paramssSignature
++        extStr <- extensionSignatureString
++      yield extStr + s"${mods}def $name" + parStr
++  end defaultMethodSignatureWithRenames
+ 
+   def defaultValueSignature(
+       gsym: Symbol,
+@@ -350,7 +372,7 @@ class MetalsPrinter(
+       index: Int,
+       defaultValues: => Seq[SymbolDocumentation],
+       nameToInfo: Map[Name, Type],
+-  ): String =
++  ): WithRenames[String] =
+     val docInfo = defaultValues.lift(index)
+     val rawKeywordName = dotcPrinter.name(param)
+     val keywordName = docInfo match
+@@ -370,7 +392,7 @@ class MetalsPrinter(
+     // use `nameToInfo.get(param.name)` instead of `param.info` because
+     // param.info loses `asSeenFrom` information:
+     // parameter `f` of `foreach[U](f: A => U)` in `new scala.Traversable[Int]` should be `foreach[U](f: Int => U)`
+-    val paramTypeString = tpe(info)
++    val paramTypeString = tpeWithRenames(info)
+     if param.isTypeParam then
+       // pretty context bounds
+       // e.g. f[A](a: A, b: A)(implicit evidence$1: Ordering[A])
+@@ -379,7 +401,7 @@ class MetalsPrinter(
+         case Nil => ""
+         case head :: Nil => s": $head"
+         case many => many.mkString(": ", ": ", "")
+-      s"$keywordName$paramTypeString$bounds"
++      paramTypeString.map(t => s"$keywordName$t$bounds")
+     else if param.is(Flags.Given) && param.name.toString.contains('$') then
+       // For Anonymous Context Parameters
+       // print only type string
+@@ -399,7 +421,7 @@ class MetalsPrinter(
+         else if includeDefaultParam == MetalsPrinter.IncludeDefaultParam.ResolveLater && isDefaultParam
+         then " = ..."
+         else "" // includeDefaultParam == Never or !isDefaultParam
+-      s"$keywordName: ${paramTypeString}$default"
++      paramTypeString.map(t => s"$keywordName: $t$default")
+     end if
+   end paramLabel
+ 
+diff --git a/mtags/src/main/scala-3/scala/meta/internal/pc/printer/ShortenedNames.scala b/mtags/src/main/scala-3/scala/meta/internal/pc/printer/ShortenedNames.scala
+index e7cfc77a95fe..f557915dd0f1 100644
+--- a/mtags/src/main/scala-3/scala/meta/internal/pc/printer/ShortenedNames.scala
++++ b/mtags/src/main/scala-3/scala/meta/internal/pc/printer/ShortenedNames.scala
+@@ -5,6 +5,7 @@ import java.{util as ju}
+ import scala.annotation.tailrec
+ 
+ import scala.meta.internal.mtags.MtagsEnrichments.*
++import scala.meta.internal.mtags.WithRenames
+ import scala.meta.internal.pc.AutoImports
+ import scala.meta.internal.pc.AutoImports.AutoImportsGenerator
+ import scala.meta.internal.pc.IndexedContext
+@@ -90,27 +91,33 @@ class ShortenedNames(
+    *
+    * @see Scala 3/Internals/Type System https://dotty.epfl.ch/docs/internals/type-system.html
+    */
+-  def shortType(longType: Type)(using ctx: Context): Type =
++  def shortType(longType: Type)(using ctx: Context): WithRenames[Type] =
+     val isVisited = collection.mutable.Set.empty[(Type, Option[ShortName])]
+-    val cached = new ju.HashMap[(Type, Option[ShortName]), Type]()
+-    def loopForTypeBounds(tpe: TypeBounds): TypeBounds =
++    val cached = new ju.HashMap[(Type, Option[ShortName]), WithRenames[Type]]()
++    def loopForTypeBounds(tpe: TypeBounds): WithRenames[TypeBounds] =
+       tpe match
+-        case TypeAlias(a) => TypeAlias(loop(a, None))
+-        case MatchAlias(a) => MatchAlias(loop(a, None))
+-        case TypeBounds(lo, hi) => TypeBounds(loop(lo, None), loop(hi, None))
++        case TypeAlias(a) => loop(a, None).map(TypeAlias(_))
++        case MatchAlias(a) => loop(a, None).map(MatchAlias(_))
++        case TypeBounds(lo, hi) =>
++          for
++            t1 <- loop(lo, None)
++            t2 <- loop(hi, None)
++          yield TypeBounds(t1, t2)
+ 
+-    def loop(tpe: Type, name: Option[ShortName]): Type =
++    def loop(tpe: Type, name: Option[ShortName]): WithRenames[Type] =
+       val key = tpe -> name
+       // NOTE: Prevent infinite recursion, see https://github.com/scalameta/metals/issues/749
+-      if isVisited(key) then return cached.getOrDefault(key, tpe)
++      if isVisited(key) then return cached.getOrDefault(key, WithRenames(tpe))
+       isVisited += key
+-      val result = tpe match
++      val result: WithRenames[Type] = tpe match
+         // special case for types which are not designated by a Symbol
+         // example: path-dependent types
+         case tr: CachedTypeRef
+             if !tr.designator
+               .isInstanceOf[Symbol] && tr.typeSymbol == NoSymbol =>
+-          new CachedTypeRef(loop(tr.prefix, None), tr.designator, tr.hash)
++          loop(tr.prefix, None).map(
++            new CachedTypeRef(_, tr.designator, tr.hash)
++          )
+ 
+         case TypeRef(prefix, designator) =>
+           // designator is not necessarily an instance of `Symbol` and it's an instance of `Name`
+@@ -125,20 +132,24 @@ class ShortenedNames(
+               sym: Symbol,
+               prev: List[Symbol],
+               ownersLeft: List[Symbol],
+-          ): Type =
++          ): WithRenames[Type] =
+             ownersLeft match
+               case Nil =>
+                 val short = ShortName(sym)
+-                if tryShortenName(short) then TypeRef(NoPrefix, sym)
+-                else TypeRef(loop(prefix, Some(short)), sym)
++                if tryShortenName(short) then
++                  WithRenames(TypeRef(NoPrefix, sym))
++                else loop(prefix, Some(short)).map(TypeRef(_, sym))
+               case h :: tl =>
+                 indexedContext.rename(h) match
+                   // case where the completing symbol is renamed in the context
+                   // for example, we have `import java.lang.{Boolean => JBoolean}` and
+                   // complete `java.lang.Boolean`. See `CompletionOverrideSuite`'s `rename'.
+                   case Some(rename) =>
+-                    PrettyType(
+-                      (rename :: prev.map(_.name)).mkString(".")
++                    WithRenames(
++                      PrettyType(
++                        (rename :: prev.map(_.name)).mkString(".")
++                      ),
++                      Map(rename -> h.showName),
+                     )
+                   case None =>
+                     processOwners(sym, h :: prev, tl)
+@@ -149,7 +160,10 @@ class ShortenedNames(
+             case Some(rename) =>
+               val short = ShortName(Names.termName(rename), sym.owner)
+               if tryShortenName(short) then
+-                PrettyType(s"$rename.${sym.name.show}")
++                WithRenames(
++                  PrettyType(s"$rename.${sym.name.show}"),
++                  Map(rename -> sym.owner.showName),
++                )
+               else shortened
+             case _ => shortened
+ 
+@@ -159,57 +173,82 @@ class ShortenedNames(
+               designator.asInstanceOf[Symbol]
+             else tpe.termSymbol
+           val short = ShortName(sym)
+-          if tryShortenName(short) then TermRef(NoPrefix, sym)
+-          else TermRef(loop(prefix, None), sym)
++          if tryShortenName(short) then WithRenames(TermRef(NoPrefix, sym))
++          else loop(prefix, None).map(TermRef(_, sym))
+ 
+         case t @ ThisType(tyref) =>
+-          if tryShortenName(name) then NoPrefix
+-          else ThisType.raw(loop(tyref, None).asInstanceOf[TypeRef])
++          if tryShortenName(name) then WithRenames(NoPrefix)
++          else
++            loop(tyref, None).map(short =>
++              ThisType.raw(short.asInstanceOf[TypeRef])
++            )
+ 
+         case mt @ MethodTpe(pnames, ptypes, restpe) if mt.isImplicitMethod =>
+-          ImplicitMethodType(
+-            pnames,
+-            ptypes.map(loop(_, None)),
+-            loop(restpe, None),
+-          )
+-        case mt @ MethodTpe(pnames, ptypes, restpe) =>
+-          MethodType(pnames, ptypes.map(loop(_, None)), loop(restpe, None))
++          for
++            ptypesR <- WithRenames.sequence(ptypes.map(loop(_, None)))
++            t <- loop(restpe, None)
++          yield ImplicitMethodType(pnames, ptypesR, t)
+ 
++        case mt @ MethodTpe(pnames, ptypes, restpe) =>
++          for
++            ptypesR <- WithRenames.sequence(ptypes.map(loop(_, None)))
++            t <- loop(restpe, None)
++          yield MethodType(pnames, ptypesR, t)
+         case pl @ PolyType(_, restpe) =>
+-          PolyType(
+-            pl.paramNames,
+-            pl.paramInfos.map(bound =>
+-              TypeBounds(loop(bound.lo, None), loop(bound.hi, None))
+-            ),
+-            loop(restpe, None),
+-          )
++          for
++            bounds <- WithRenames.sequence(
++              pl.paramInfos.map(bound =>
++                for
++                  t1 <- loop(bound.lo, None)
++                  t2 <- loop(bound.hi, None)
++                yield TypeBounds(t1, t2)
++              )
++            )
++            t <- loop(restpe, None)
++          yield PolyType(pl.paramNames, bounds, t)
+         case SuperType(thistpe, supertpe) =>
+-          SuperType(loop(thistpe, None), loop(supertpe, None))
++          for
++            t1 <- loop(thistpe, None)
++            t2 <- loop(supertpe, None)
++          yield SuperType(t1, t2)
+         case AppliedType(tycon, args) =>
+-          AppliedType(loop(tycon, None), args.map(a => loop(a, None)))
++          for
++            t <- loop(tycon, None)
++            argsT <- WithRenames.sequence(args.map(a => loop(a, None)))
++          yield AppliedType(t, argsT)
+         case t: TypeBounds => loopForTypeBounds(t)
+         case RefinedType(parent, names, infos) =>
+-          RefinedType(loop(parent, None), names, loop(infos, None))
++          for
++            t1 <- loop(parent, None)
++            t2 <- loop(infos, None)
++          yield RefinedType(t1, names, t2)
+         case ExprType(res) =>
+-          ExprType(loop(res, None))
++          loop(res, None).map(ExprType(_))
+         case AnnotatedType(parent, annot) =>
+-          AnnotatedType(loop(parent, None), annot)
++          loop(parent, None).map(AnnotatedType(_, annot))
+         case AndType(tp1, tp2) =>
+-          AndType(loop(tp1, None), loop(tp2, None))
++          for
++            t1 <- loop(tp1, None)
++            t2 <- loop(tp2, None)
++          yield AndType(t1, t2)
+         case or @ OrType(tp1, tp2) =>
+-          OrType(loop(tp1, None), loop(tp2, None), or.isSoft)
++          for
++            t1 <- loop(tp1, None)
++            t2 <- loop(tp2, None)
++          yield OrType(t1, t2, or.isSoft)
+         case h @ HKTypeLambda(params, result) =>
+-          h.newLikeThis(
+-            params.map(_.paramName),
+-            params.map(p => loopForTypeBounds(p.paramInfo)),
+-            loop(result, None),
+-          )
++          for
++            bounds <- WithRenames.sequence(
++              params.map(p => loopForTypeBounds(p.paramInfo))
++            )
++            t <- loop(result, None)
++          yield h.newLikeThis(params.map(_.paramName), bounds, t)
+         // Replace error type into Any
+         // Otherwise, DotcPrinter (more specifically, RefinedPrinter in Dotty) print the error type as
+         // <error ....>, that is hard to read for users.
+         // It'd be ideal to replace error types with type parameter (see: CompletionOverrideSuite#error) though
+-        case t if t.isError => ctx.definitions.AnyType
+-        case t => t
++        case t if t.isError => WithRenames(ctx.definitions.AnyType)
++        case t => WithRenames(t)
+ 
+       cached.putIfAbsent(key, result)
+       result
+diff --git a/mtags/src/main/scala/scala/meta/internal/mtags/WithRenames.scala b/mtags/src/main/scala/scala/meta/internal/mtags/WithRenames.scala
+new file mode 100644
+index 000000000000..4e75364ce97d
+--- /dev/null
++++ b/mtags/src/main/scala/scala/meta/internal/mtags/WithRenames.scala
+@@ -0,0 +1,16 @@
++package scala.meta.internal.mtags
++
++case class WithRenames[+T](tpe: T, renames: Map[String, String] = Map.empty) {
++  def map[R](f: T => R): WithRenames[R] = WithRenames(f(tpe), renames)
++  def flatMap[R](f: T => WithRenames[R]): WithRenames[R] = {
++    val WithRenames(tpeRes, renames2) = f(tpe)
++    WithRenames(tpeRes, renames ++ renames2)
++  }
++}
++
++object WithRenames {
++  def sequence[A](in: List[WithRenames[A]]): WithRenames[List[A]] =
++    in.iterator.foldRight(WithRenames(List.empty[A])) { case (curr, acc) =>
++      WithRenames(curr.tpe :: acc.tpe, curr.renames ++ acc.renames)
++    }
++}
+diff --git a/tests/cross/src/test/scala/tests/hover/HoverTermSuite.scala b/tests/cross/src/test/scala/tests/hover/HoverTermSuite.scala
+index 93280c6a070a..d57df25ac2a9 100644
+--- a/tests/cross/src/test/scala/tests/hover/HoverTermSuite.scala
++++ b/tests/cross/src/test/scala/tests/hover/HoverTermSuite.scala
+@@ -621,4 +621,63 @@ class HoverTermSuite extends BaseHoverSuite {
+        |""".stripMargin
+   )
+ 
++  check(
++    "import-rename".tag(IgnoreForScala3CompilerPC),
++    """|import scala.collection.{AbstractMap => AB}
++       |import scala.collection.{Set => S}
++       |
++       |object Main {
++       |  def test(): AB[Int, String] = ???
++       |  <<val t@@t = test()>>
++       |}
++       |""".stripMargin,
++    """|```scala
++       |type AB = AbstractMap
++       |```
++       |
++       |```scala
++       |val tt: AB[Int, String]
++       |```""".stripMargin,
++    compat = Map(
++      "2" ->
++        """|```scala
++           |type AB = AbstractMap
++           |```
++           |
++           |```scala
++           |val tt: AB[Int,String]
++           |```
++           |""".stripMargin
++    )
++  )
++
++  check(
++    "import-rename2".tag(IgnoreForScala3CompilerPC),
++    """|import scala.collection.{AbstractMap => AB}
++       |import scala.collection.{Set => S}
++       |
++       |object Main {
++       |  <<def te@@st(d: S[Int], f: S[Char]): AB[Int, String] = ???>>
++       |}
++       |""".stripMargin,
++    """|```scala
++       |type AB = AbstractMap
++       |type S = Set
++       |```
++       |
++       |```scala
++       |def test(d: S[Int], f: S[Char]): AB[Int, String]
++       |```""".stripMargin,
++    compat = Map(
++      "2" -> """|```scala
++                |type AB = AbstractMap
++                |type S = Set
++                |```
++                |
++                |```scala
++                |def test(d: S[Int], f: S[Char]): AB[Int,String]
++                |```""".stripMargin
++    )
++  )
++
+ }
+diff --git a/tests/cross/src/test/scala/tests/pc/InsertInferredTypeSuite.scala b/tests/cross/src/test/scala/tests/pc/InsertInferredTypeSuite.scala
+index cc6b615de815..d01e7566454a 100644
+--- a/tests/cross/src/test/scala/tests/pc/InsertInferredTypeSuite.scala
++++ b/tests/cross/src/test/scala/tests/pc/InsertInferredTypeSuite.scala
+@@ -908,6 +908,36 @@ class InsertInferredTypeSuite extends BaseCodeActionSuite {
+        |""".stripMargin
+   )
+ 
++  checkEdit(
++    "rename-import",
++    """|package a
++       |import scala.collection.{AbstractMap => AB}
++       |
++       |object Main {
++       |  def test(): AB[Int, String] = ???
++       |  val <<x>> = test()
++       |}
++       |""".stripMargin,
++    """|package a
++       |import scala.collection.{AbstractMap => AB}
++       |
++       |object Main {
++       |  def test(): AB[Int, String] = ???
++       |  val x: AB[Int,String] = test()
++       |}
++       |""".stripMargin,
++    compat = Map(
++      "3" -> """|package a
++                |import scala.collection.{AbstractMap => AB}
++                |
++                |object Main {
++                |  def test(): AB[Int, String] = ???
++                |  val x: AB[Int, String] = test()
++                |}
++                |""".stripMargin
++    )
++  )
++
+   def checkEdit(
+       name: TestOptions,
+       original: String,

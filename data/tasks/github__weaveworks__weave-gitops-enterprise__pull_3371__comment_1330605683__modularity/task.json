@@ -1,0 +1,14 @@
+{
+  "id": "github__weaveworks__weave-gitops-enterprise__pull_3371__comment_1330605683__modularity",
+  "repo": "weaveworks/weave-gitops-enterprise",
+  "start_sha": "560e3cf8d99dcb26d4cca9e8af9ffec7267a6d7a",
+  "locality": {
+    "diff_hunk": "@@ -0,0 +1,87 @@\n+package bootstrap\n+\n+import (\n+\t\"fmt\"\n+\n+\t\"github.com/spf13/cobra\"\n+\t\"github.com/weaveworks/weave-gitops-enterprise/cmd/gitops/app/bootstrap/commands\"\n+\t\"github.com/weaveworks/weave-gitops/cmd/gitops/config\"\n+)\n+\n+const (\n+\tcmdName             = \"bootstrap\"\n+\tcmdShortDescription = \"Bootstraps Weave gitops enterprise\"\n+\tcmdLongDescription  = `\n+# Bootstrap Weave-gitops-enterprise\n+\n+gitops bootstrap\n+\n+This will help getting started with Weave GitOps Enterprise through simple steps in bootstrap by performing the following tasks:\n+- Verify the entitlement file exist on the cluster and valid.\n+- Verify Flux installation is valid.\n+- Allow option to bootstrap Flux in the generic git server way if not installed.\n+- Allow selecting the version of WGE to be installed from the latest 3 versions.\n+- Set the admin password for WGE Dashboard.\n+- Easy steps to make OIDC flow\n+`\n+)\n+\n+func Command(opts *config.Options) *cobra.Command {\n+\tcmd := &cobra.Command{\n+\t\tUse:     cmdName,\n+\t\tShort:   cmdShortDescription,\n+\t\tExample: cmdLongDescription,\n+\t\tRunE:    getBootstrapCmdRunE(opts),\n+\t}\n+\treturn cmd\n+}\n+\n+func getBootstrapCmdRunE(opts *config.Options) func(*cobra.Command, []string) error {\n+\treturn func(cmd *cobra.Command, args []string) error {\n+\t\tif err := bootstrap(opts); err != nil {\n+\t\t\treturn fmt.Errorf(\"\\x1b[31;1m%s\\x1b[0m\", err.Error())\n+\t\t}\n+\t\treturn nil\n+\t}\n+}\n+\n+// Bootstrap initiated by the command runs the WGE bootstrap steps\n+func bootstrap(opts *config.Options) error {\n+\tif err := commands.CheckEntitlementFile(*opts); err != nil {",
+    "line": 50,
+    "path": "cmd/gitops/app/bootstrap/cmd.go",
+    "start_line": 50
+  },
+  "category": "modularity",
+  "task_instruction": "it sounds that a better place for structuring the the command business logic is to: - `cmd/gitops/bootstrap` for the experience relate the to the cli (as you have it) - `pkg/bootstrap/` for the business logic related to the bootstrapping workflow https://github.com/weaveworks/weave-gitops-enterprise/tree/main/pkg you could see how other command in this repo follows that (for example https://github.com/weaveworks/weave-gitops-enterprise/tree/main/pkg/cluster/connector) but also other ones like flux https://github.com/fluxcd/flux2/tree/main/pkg/bootstrap this has the benefit to reuse the busines logic for any experience that we build on top - for example, we could think on bootstrapping wge from clusters-service https://github.com/weaveworks/weave-gitops-enterprise/tree/main/cmd/clusters-service",
+  "inferred_language": "Go"
+}

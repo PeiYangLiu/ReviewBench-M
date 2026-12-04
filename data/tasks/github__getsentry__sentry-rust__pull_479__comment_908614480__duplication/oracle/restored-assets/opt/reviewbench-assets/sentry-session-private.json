@@ -1,0 +1,33 @@
+{
+  "command": [
+    "test",
+    "--locked",
+    "-p",
+    "sentry-oracle-session",
+    "--",
+    "--nocapture"
+  ],
+  "expected_tests": [
+    "tests::distributed_trace_header_survives_a_child_span"
+  ],
+  "schema_version": "reviewbench-original-cargo-session-overlay-private/v1",
+  "session_files": [
+    {
+      "path": "tests/oracle-session/Cargo.golden.lock",
+      "sha256": "005bb7dc23ba518d514d9662d6a619c9e7ae252f890e7b74011291a2891c1344"
+    },
+    {
+      "path": "tests/oracle-session/Cargo.lock",
+      "sha256": "c9f135dc3e868f103d335aec83a46565701d4ef4aaa568bc7ace7df32fb6d0e8"
+    },
+    {
+      "path": "tests/oracle-session/Cargo.toml",
+      "sha256": "4a5f8fe1a3adf7ea9cf70940835d7e41fe1839e46d44a472d3a4cfbd8946e90c"
+    },
+    {
+      "path": "tests/oracle-session/src/lib.rs",
+      "sha256": "617453c734b4574ef84e32b4604fa0fdf92842edfb6043296047f50bb18db956"
+    }
+  ],
+  "task_id": "github__getsentry__sentry-rust__pull_479__comment_908614480__duplication"
+}

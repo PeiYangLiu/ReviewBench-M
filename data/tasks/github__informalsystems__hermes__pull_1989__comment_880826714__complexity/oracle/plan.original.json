@@ -1,0 +1,17 @@
+{
+  "environment_file_replacements": [
+    {
+      "path": "Cargo.lock",
+      "source": "session/050/Cargo.start.lock",
+      "start_source": "session/050/Cargo.start.lock",
+      "reason": "Pin the exact commit-era dependency graph for each variant."
+    }
+  ],
+  "session_files": [
+    {
+      "path": "modules/tests/oracle_denom.rs",
+      "source": "session/050/oracle_denom.rs",
+      "purpose": "Parse and round-trip a real prefixed denomination through shared public production APIs."
+    }
+  ]
+}

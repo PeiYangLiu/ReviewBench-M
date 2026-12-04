@@ -1,0 +1,1267 @@
+diff --git a/protocols/gossipsub/src/behaviour.rs b/protocols/gossipsub/src/behaviour.rs
+index 4ad0784f8072..a30c9909d7fc 100644
+--- a/protocols/gossipsub/src/behaviour.rs
++++ b/protocols/gossipsub/src/behaviour.rs
+@@ -61,7 +61,7 @@ use crate::types::{
+     ControlAction, Message, MessageAcceptance, MessageId, PeerInfo, RawMessage, Subscription,
+     SubscriptionAction,
+ };
+-use crate::types::{PeerConnections, PeerKind, Rpc};
++use crate::types::{PeerConnections, PeerKind, RpcOut};
+ use crate::{rpc_proto::proto, TopicScoreParams};
+ use crate::{PublishError, SubscriptionError, ValidationError};
+ use instant::SystemTime;
+@@ -536,15 +536,10 @@ where
+         // send subscription request to all peers
+         let peer_list = self.peer_topics.keys().cloned().collect::<Vec<_>>();
+         if !peer_list.is_empty() {
+-            let event = Rpc {
+-                messages: Vec::new(),
+-                subscriptions: vec![Subscription {
+-                    topic_hash: topic_hash.clone(),
+-                    action: SubscriptionAction::Subscribe,
+-                }],
+-                control_msgs: Vec::new(),
+-            }
+-            .into_protobuf();
++            let event = RpcOut::Subscriptions(vec![Subscription {
++                topic_hash: topic_hash.clone(),
++                action: SubscriptionAction::Subscribe,
++            }]);
+ 
+             for peer in peer_list {
+                 tracing::debug!(%peer, "Sending SUBSCRIBE to peer");
+@@ -576,15 +571,10 @@ where
+         // announce to all peers
+         let peer_list = self.peer_topics.keys().cloned().collect::<Vec<_>>();
+         if !peer_list.is_empty() {
+-            let event = Rpc {
+-                messages: Vec::new(),
+-                subscriptions: vec![Subscription {
+-                    topic_hash: topic_hash.clone(),
+-                    action: SubscriptionAction::Unsubscribe,
+-                }],
+-                control_msgs: Vec::new(),
+-            }
+-            .into_protobuf();
++            let event = RpcOut::Subscriptions(vec![Subscription {
++                topic_hash: topic_hash.clone(),
++                action: SubscriptionAction::Unsubscribe,
++            }]);
+ 
+             for peer in peer_list {
+                 tracing::debug!(%peer, "Sending UNSUBSCRIBE to peer");
+@@ -624,18 +614,13 @@ where
+             topic: raw_message.topic.clone(),
+         });
+ 
+-        let event = Rpc {
+-            subscriptions: Vec::new(),
+-            messages: vec![raw_message.clone()],
+-            control_msgs: Vec::new(),
+-        }
+-        .into_protobuf();
+-
+         // check that the size doesn't exceed the max transmission size
+-        if event.get_size() > self.config.max_transmit_size() {
++        if raw_message.raw_protobuf_len() > self.config.max_transmit_size() {
+             return Err(PublishError::MessageTooLarge);
+         }
+ 
++        let event = RpcOut::Publish(raw_message.clone());
++
+         // Check the if the message has been published before
+         if self.duplicate_cache.contains(&msg_id) {
+             // This message has already been seen. We don't re-publish messages that have already
+@@ -651,10 +636,6 @@ where
+ 
+         let topic_hash = raw_message.topic.clone();
+ 
+-        // If we are not flood publishing forward the message to mesh peers.
+-        let mesh_peers_sent = !self.config.flood_publish()
+-            && self.forward_msg(&msg_id, raw_message.clone(), None, HashSet::new())?;
+-
+         let mut recipient_peers = HashSet::new();
+         if let Some(set) = self.topic_peers.get(&topic_hash) {
+             if self.config.flood_publish() {
+@@ -668,6 +649,13 @@ where
+                         .cloned(),
+                 );
+             } else {
++                // Mesh peers
++                if let Some(mesh_peers) = self.mesh.get(&raw_message.topic) {
++                    for peer_id in mesh_peers {
++                        recipient_peers.insert(*peer_id);
++                    }
++                }
++
+                 // Explicit peers
+                 for peer in &self.explicit_peers {
+                     if set.contains(peer) {
+@@ -725,13 +713,14 @@ where
+             }
+         }
+ 
+-        if recipient_peers.is_empty() && !mesh_peers_sent {
++        if recipient_peers.is_empty() {
+             return Err(PublishError::InsufficientPeers);
+         }
+ 
+         // If the message isn't a duplicate and we have sent it to some peers add it to the
+         // duplicate cache and memcache.
+         self.duplicate_cache.insert(msg_id.clone());
++        let msg_bytes = raw_message.raw_protobuf_len();
+         self.mcache.put(&msg_id, raw_message);
+ 
+         // If the message is anonymous or has a random author add it to the published message ids
+@@ -743,7 +732,6 @@ where
+         }
+ 
+         // Send to peers we know are subscribed to the topic.
+-        let msg_bytes = event.get_size();
+         for peer_id in recipient_peers.iter() {
+             tracing::trace!(peer=%peer_id, "Sending message to peer");
+             self.send_message(*peer_id, event.clone())?;
+@@ -1360,14 +1348,11 @@ where
+                 .map(|message| message.topic.clone())
+                 .collect::<HashSet<TopicHash>>();
+ 
+-            let message = Rpc {
+-                subscriptions: Vec::new(),
+-                messages: message_list,
+-                control_msgs: Vec::new(),
+-            }
+-            .into_protobuf();
++            let msg_bytes = message_list
++                .iter()
++                .fold(0, |acc, m| acc + m.raw_protobuf_len());
+ 
+-            let msg_bytes = message.get_size();
++            let message = RpcOut::Forward(message_list);
+ 
+             if self.send_message(*peer_id, message).is_err() {
+                 tracing::error!("Failed to send cached messages. Messages too large");
+@@ -1537,15 +1522,7 @@ where
+                 "GRAFT: Not subscribed to topics -  Sending PRUNE to peer"
+             );
+ 
+-            if let Err(e) = self.send_message(
+-                *peer_id,
+-                Rpc {
+-                    subscriptions: Vec::new(),
+-                    messages: Vec::new(),
+-                    control_msgs: prune_messages,
+-                }
+-                .into_protobuf(),
+-            ) {
++            if let Err(e) = self.send_message(*peer_id, RpcOut::Control(prune_messages)) {
+                 tracing::error!("Failed to send PRUNE: {:?}", e);
+             }
+         }
+@@ -2043,15 +2020,12 @@ where
+             && self
+                 .send_message(
+                     *propagation_source,
+-                    Rpc {
+-                        subscriptions: Vec::new(),
+-                        messages: Vec::new(),
+-                        control_msgs: topics_to_graft
++                    RpcOut::Control(
++                        topics_to_graft
+                             .into_iter()
+                             .map(|topic_hash| ControlAction::Graft { topic_hash })
+                             .collect(),
+-                    }
+-                    .into_protobuf(),
++                    ),
+                 )
+                 .is_err()
+         {
+@@ -2612,15 +2586,7 @@ where
+ 
+             // send the control messages
+             if self
+-                .send_message(
+-                    peer,
+-                    Rpc {
+-                        subscriptions: Vec::new(),
+-                        messages: Vec::new(),
+-                        control_msgs,
+-                    }
+-                    .into_protobuf(),
+-                )
++                .send_message(peer, RpcOut::Control(control_msgs))
+                 .is_err()
+             {
+                 tracing::error!("Failed to send control messages. Message too large");
+@@ -2652,15 +2618,7 @@ where
+             }
+ 
+             if self
+-                .send_message(
+-                    *peer,
+-                    Rpc {
+-                        subscriptions: Vec::new(),
+-                        messages: Vec::new(),
+-                        control_msgs: remaining_prunes,
+-                    }
+-                    .into_protobuf(),
+-                )
++                .send_message(*peer, RpcOut::Control(remaining_prunes))
+                 .is_err()
+             {
+                 tracing::error!("Failed to send prune messages. Message too large");
+@@ -2721,14 +2679,9 @@ where
+ 
+         // forward the message to peers
+         if !recipient_peers.is_empty() {
+-            let event = Rpc {
+-                subscriptions: Vec::new(),
+-                messages: vec![message.clone()],
+-                control_msgs: Vec::new(),
+-            }
+-            .into_protobuf();
++            let msg_bytes = message.raw_protobuf_len();
++            let event = RpcOut::Forward(vec![message.clone()]);
+ 
+-            let msg_bytes = event.get_size();
+             for peer in recipient_peers.iter() {
+                 tracing::debug!(%peer, message=%msg_id, "Sending message to peer");
+                 self.send_message(*peer, event.clone())?;
+@@ -2847,18 +2800,7 @@ where
+     /// Takes each control action mapping and turns it into a message
+     fn flush_control_pool(&mut self) {
+         for (peer, controls) in self.control_pool.drain().collect::<Vec<_>>() {
+-            if self
+-                .send_message(
+-                    peer,
+-                    Rpc {
+-                        subscriptions: Vec::new(),
+-                        messages: Vec::new(),
+-                        control_msgs: controls,
+-                    }
+-                    .into_protobuf(),
+-                )
+-                .is_err()
+-            {
++            if self.send_message(peer, RpcOut::Control(controls)).is_err() {
+                 tracing::error!("Failed to flush control pool. Message too large");
+             }
+         }
+@@ -2867,146 +2809,21 @@ where
+         self.pending_iwant_msgs.clear();
+     }
+ 
+-    /// Send a [`Rpc`] message to a peer. This will wrap the message in an arc if it
++    /// Send a [`RpcOut`] message to a peer. This will wrap the message in an arc if it
+     /// is not already an arc.
+-    fn send_message(&mut self, peer_id: PeerId, message: proto::RPC) -> Result<(), PublishError> {
++    fn send_message(&mut self, peer_id: PeerId, message: RpcOut) -> Result<(), PublishError> {
+         // If the message is oversized, try and fragment it. If it cannot be fragmented, log an
+         // error and drop the message (all individual messages should be small enough to fit in the
+         // max_transmit_size)
+ 
+-        let messages = self.fragment_message(message)?;
+-
+-        for message in messages {
+-            self.events.push_back(ToSwarm::NotifyHandler {
+-                peer_id,
+-                event: HandlerIn::Message(message),
+-                handler: NotifyHandler::Any,
+-            })
+-        }
++        self.events.push_back(ToSwarm::NotifyHandler {
++            peer_id,
++            event: HandlerIn::Message(message),
++            handler: NotifyHandler::Any,
++        });
+         Ok(())
+     }
+ 
+-    // If a message is too large to be sent as-is, this attempts to fragment it into smaller RPC
+-    // messages to be sent.
+-    fn fragment_message(&self, rpc: proto::RPC) -> Result<Vec<proto::RPC>, PublishError> {
+-        if rpc.get_size() < self.config.max_transmit_size() {
+-            return Ok(vec![rpc]);
+-        }
+-
+-        let new_rpc = proto::RPC {
+-            subscriptions: Vec::new(),
+-            publish: Vec::new(),
+-            control: None,
+-        };
+-
+-        let mut rpc_list = vec![new_rpc.clone()];
+-
+-        // Gets an RPC if the object size will fit, otherwise create a new RPC. The last element
+-        // will be the RPC to add an object.
+-        macro_rules! create_or_add_rpc {
+-            ($object_size: ident ) => {
+-                let list_index = rpc_list.len() - 1; // the list is never empty
+-
+-                // create a new RPC if the new object plus 5% of its size (for length prefix
+-                // buffers) exceeds the max transmit size.
+-                if rpc_list[list_index].get_size() + (($object_size as f64) * 1.05) as usize
+-                    > self.config.max_transmit_size()
+-                    && rpc_list[list_index] != new_rpc
+-                {
+-                    // create a new rpc and use this as the current
+-                    rpc_list.push(new_rpc.clone());
+-                }
+-            };
+-        }
+-
+-        macro_rules! add_item {
+-            ($object: ident, $type: ident ) => {
+-                let object_size = $object.get_size();
+-
+-                if object_size + 2 > self.config.max_transmit_size() {
+-                    // This should not be possible. All received and published messages have already
+-                    // been vetted to fit within the size.
+-                    tracing::error!("Individual message too large to fragment");
+-                    return Err(PublishError::MessageTooLarge);
+-                }
+-
+-                create_or_add_rpc!(object_size);
+-                rpc_list
+-                    .last_mut()
+-                    .expect("Must have at least one element")
+-                    .$type
+-                    .push($object.clone());
+-            };
+-        }
+-
+-        // Add messages until the limit
+-        for message in &rpc.publish {
+-            add_item!(message, publish);
+-        }
+-        for subscription in &rpc.subscriptions {
+-            add_item!(subscription, subscriptions);
+-        }
+-
+-        // handle the control messages. If all are within the max_transmit_size, send them without
+-        // fragmenting, otherwise, fragment the control messages
+-        let empty_control = proto::ControlMessage::default();
+-        if let Some(control) = rpc.control.as_ref() {
+-            if control.get_size() + 2 > self.config.max_transmit_size() {
+-                // fragment the RPC
+-                for ihave in &control.ihave {
+-                    let len = ihave.get_size();
+-                    create_or_add_rpc!(len);
+-                    rpc_list
+-                        .last_mut()
+-                        .expect("Always an element")
+-                        .control
+-                        .get_or_insert_with(|| empty_control.clone())
+-                        .ihave
+-                        .push(ihave.clone());
+-                }
+-                for iwant in &control.iwant {
+-                    let len = iwant.get_size();
+-                    create_or_add_rpc!(len);
+-                    rpc_list
+-                        .last_mut()
+-                        .expect("Always an element")
+-                        .control
+-                        .get_or_insert_with(|| empty_control.clone())
+-                        .iwant
+-                        .push(iwant.clone());
+-                }
+-                for graft in &control.graft {
+-                    let len = graft.get_size();
+-                    create_or_add_rpc!(len);
+-                    rpc_list
+-                        .last_mut()
+-                        .expect("Always an element")
+-                        .control
+-                        .get_or_insert_with(|| empty_control.clone())
+-                        .graft
+-                        .push(graft.clone());
+-                }
+-                for prune in &control.prune {
+-                    let len = prune.get_size();
+-                    create_or_add_rpc!(len);
+-                    rpc_list
+-                        .last_mut()
+-                        .expect("Always an element")
+-                        .control
+-                        .get_or_insert_with(|| empty_control.clone())
+-                        .prune
+-                        .push(prune.clone());
+-                }
+-            } else {
+-                let len = control.get_size();
+-                create_or_add_rpc!(len);
+-                rpc_list.last_mut().expect("Always an element").control = Some(control.clone());
+-            }
+-        }
+-
+-        Ok(rpc_list)
+-    }
+-
+     fn on_connection_established(
+         &mut self,
+         ConnectionEstablished {
+@@ -3071,15 +2888,7 @@ where
+                 if !subscriptions.is_empty() {
+                     // send our subscriptions to the peer
+                     if self
+-                        .send_message(
+-                            peer_id,
+-                            Rpc {
+-                                messages: Vec::new(),
+-                                subscriptions,
+-                                control_msgs: Vec::new(),
+-                            }
+-                            .into_protobuf(),
+-                        )
++                        .send_message(peer_id, RpcOut::Subscriptions(subscriptions))
+                         .is_err()
+                     {
+                         tracing::error!("Failed to send subscriptions, message too large");
+@@ -3380,9 +3189,7 @@ where
+                 // Handle messages
+                 for (count, raw_message) in rpc.messages.into_iter().enumerate() {
+                     // Only process the amount of messages the configuration allows.
+-                    if self.config.max_messages_per_rpc().is_some()
+-                        && Some(count) >= self.config.max_messages_per_rpc()
+-                    {
++                    if Some(count) >= self.config.max_messages_per_rpc() {
+                         tracing::warn!("Received more messages than permitted. Ignoring further messages. Processed: {}", count);
+                         break;
+                     }
+@@ -3665,17 +3472,8 @@ impl fmt::Debug for PublishConfig {
+ mod local_test {
+     use super::*;
+     use crate::IdentTopic;
+-    use asynchronous_codec::Encoder;
+     use quickcheck::*;
+ 
+-    fn empty_rpc() -> Rpc {
+-        Rpc {
+-            subscriptions: Vec::new(),
+-            messages: Vec::new(),
+-            control_msgs: Vec::new(),
+-        }
+-    }
+-
+     fn test_message() -> RawMessage {
+         RawMessage {
+             source: Some(PeerId::random()),
+@@ -3702,119 +3500,33 @@ mod local_test {
+         }
+     }
+ 
+-    impl Arbitrary for Rpc {
++    impl Arbitrary for RpcOut {
+         fn arbitrary(g: &mut Gen) -> Self {
+-            let mut rpc = empty_rpc();
+-
+-            for _ in 0..g.gen_range(0..10u8) {
+-                rpc.subscriptions.push(test_subscription());
+-            }
+-            for _ in 0..g.gen_range(0..10u8) {
+-                rpc.messages.push(test_message());
+-            }
+-            for _ in 0..g.gen_range(0..10u8) {
+-                rpc.control_msgs.push(test_control());
+-            }
+-            rpc
+-        }
+-    }
+-
+-    #[test]
+-    /// Tests RPC message fragmentation
+-    fn test_message_fragmentation_deterministic() {
+-        let max_transmit_size = 500;
+-        let config = crate::config::ConfigBuilder::default()
+-            .max_transmit_size(max_transmit_size)
+-            .validation_mode(ValidationMode::Permissive)
+-            .build()
+-            .unwrap();
+-        let gs: Behaviour = Behaviour::new(MessageAuthenticity::RandomAuthor, config).unwrap();
+-
+-        // Message under the limit should be fine.
+-        let mut rpc = empty_rpc();
+-        rpc.messages.push(test_message());
+-
+-        let mut rpc_proto = rpc.clone().into_protobuf();
+-        let fragmented_messages = gs.fragment_message(rpc_proto.clone()).unwrap();
+-        assert_eq!(
+-            fragmented_messages,
+-            vec![rpc_proto.clone()],
+-            "Messages under the limit shouldn't be fragmented"
+-        );
+-
+-        // Messages over the limit should be split
+-
+-        while rpc_proto.get_size() < max_transmit_size {
+-            rpc.messages.push(test_message());
+-            rpc_proto = rpc.clone().into_protobuf();
+-        }
+-
+-        let fragmented_messages = gs
+-            .fragment_message(rpc_proto)
+-            .expect("Should be able to fragment the messages");
+-
+-        assert!(
+-            fragmented_messages.len() > 1,
+-            "the message should be fragmented"
+-        );
+-
+-        // all fragmented messages should be under the limit
+-        for message in fragmented_messages {
+-            assert!(
+-                message.get_size() < max_transmit_size,
+-                "all messages should be less than the transmission size"
+-            );
+-        }
+-    }
+-
+-    #[test]
+-    fn test_message_fragmentation() {
+-        fn prop(rpc: Rpc) {
+-            let max_transmit_size = 500;
+-            let config = crate::config::ConfigBuilder::default()
+-                .max_transmit_size(max_transmit_size)
+-                .validation_mode(ValidationMode::Permissive)
+-                .build()
+-                .unwrap();
+-            let gs: Behaviour = Behaviour::new(MessageAuthenticity::RandomAuthor, config).unwrap();
+-
+-            let mut length_codec = unsigned_varint::codec::UviBytes::default();
+-            length_codec.set_max_len(max_transmit_size);
+-            let mut codec =
+-                crate::protocol::GossipsubCodec::new(length_codec, ValidationMode::Permissive);
+-
+-            let rpc_proto = rpc.into_protobuf();
+-            let fragmented_messages = gs
+-                .fragment_message(rpc_proto.clone())
+-                .expect("Messages must be valid");
+-
+-            if rpc_proto.get_size() < max_transmit_size {
+-                assert_eq!(
+-                    fragmented_messages.len(),
+-                    1,
+-                    "the message should not be fragmented"
+-                );
+-            } else {
+-                assert!(
+-                    fragmented_messages.len() > 1,
+-                    "the message should be fragmented"
+-                );
+-            }
+-
+-            // all fragmented messages should be under the limit
+-            for message in fragmented_messages {
+-                assert!(
+-                    message.get_size() < max_transmit_size,
+-                    "all messages should be less than the transmission size: list size {} max size{}", message.get_size(), max_transmit_size
+-                );
+-
+-                // ensure they can all be encoded
+-                let mut buf = bytes::BytesMut::with_capacity(message.get_size());
+-                codec.encode(message, &mut buf).unwrap()
++            match u8::arbitrary(g) % 4 {
++                0 => {
++                    let mut subscriptions = Vec::new();
++                    for _ in 0..g.gen_range(0..10u8) {
++                        subscriptions.push(test_subscription());
++                    }
++                    RpcOut::Subscriptions(subscriptions)
++                }
++                1 => RpcOut::Publish(test_message()),
++                2 => {
++                    let mut messages = Vec::new();
++                    for _ in 0..g.gen_range(0..10u8) {
++                        messages.push(test_message());
++                    }
++                    RpcOut::Forward(messages)
++                }
++                3 => {
++                    let mut control = Vec::new();
++                    for _ in 0..g.gen_range(0..10u8) {
++                        control.push(test_control());
++                    }
++                    RpcOut::Control(control)
++                }
++                _ => panic!("outside range"),
+             }
+         }
+-        QuickCheck::new()
+-            .max_tests(100)
+-            .quickcheck(prop as fn(_) -> _)
+     }
+ }
+diff --git a/protocols/gossipsub/src/behaviour/tests.rs b/protocols/gossipsub/src/behaviour/tests.rs
+index cf24ed8d8dca..8ffab1da231e 100644
+--- a/protocols/gossipsub/src/behaviour/tests.rs
++++ b/protocols/gossipsub/src/behaviour/tests.rs
+@@ -23,8 +23,8 @@
+ use super::*;
+ use crate::subscription_filter::WhitelistSubscriptionFilter;
+ use crate::transform::{DataTransform, IdentityTransform};
+-use crate::ValidationError;
+ use crate::{config::Config, config::ConfigBuilder, IdentTopic as Topic, TopicScoreParams};
++use crate::{Rpc, ValidationError};
+ use async_std::net::Ipv4Addr;
+ use byteorder::{BigEndian, ByteOrder};
+ use libp2p_core::{ConnectedPoint, Endpoint};
+@@ -404,11 +404,11 @@ fn test_subscribe() {
+         .iter()
+         .fold(vec![], |mut collected_subscriptions, e| match e {
+             ToSwarm::NotifyHandler {
+-                event: HandlerIn::Message(ref message),
++                event: HandlerIn::Message(RpcOut::Subscriptions(subscriptions)),
+                 ..
+             } => {
+-                for s in &message.subscriptions {
+-                    if let Some(true) = s.subscribe {
++                for s in subscriptions {
++                    if let SubscriptionAction::Subscribe = s.action {
+                         collected_subscriptions.push(s.clone())
+                     };
+                 }
+@@ -472,11 +472,11 @@ fn test_unsubscribe() {
+         .iter()
+         .fold(vec![], |mut collected_subscriptions, e| match e {
+             ToSwarm::NotifyHandler {
+-                event: HandlerIn::Message(ref message),
++                event: HandlerIn::Message(RpcOut::Subscriptions(subscriptions)),
+                 ..
+             } => {
+-                for s in &message.subscriptions {
+-                    if let Some(true) = s.subscribe {
++                for s in subscriptions {
++                    if let SubscriptionAction::Subscribe = s.action {
+                         collected_subscriptions.push(s.clone())
+                     };
+                 }
+@@ -657,16 +657,13 @@ fn test_publish_without_flood_publishing() {
+     // Collect all publish messages
+     let publishes = gs
+         .events
+-        .iter()
++        .into_iter()
+         .fold(vec![], |mut collected_publish, e| match e {
+             ToSwarm::NotifyHandler {
+-                event: HandlerIn::Message(ref message),
++                event: HandlerIn::Message(RpcOut::Publish(message)),
+                 ..
+             } => {
+-                let event = proto_to_message(message);
+-                for s in &event.messages {
+-                    collected_publish.push(s.clone());
+-                }
++                collected_publish.push(message);
+                 collected_publish
+             }
+             _ => collected_publish,
+@@ -747,16 +744,13 @@ fn test_fanout() {
+     // Collect all publish messages
+     let publishes = gs
+         .events
+-        .iter()
++        .into_iter()
+         .fold(vec![], |mut collected_publish, e| match e {
+             ToSwarm::NotifyHandler {
+-                event: HandlerIn::Message(ref message),
++                event: HandlerIn::Message(RpcOut::Publish(message)),
+                 ..
+             } => {
+-                let event = proto_to_message(message);
+-                for s in &event.messages {
+-                    collected_publish.push(s.clone());
+-                }
++                collected_publish.push(message);
+                 collected_publish
+             }
+             _ => collected_publish,
+@@ -803,9 +797,9 @@ fn test_inject_connected() {
+         .iter()
+         .filter(|e| match e {
+             ToSwarm::NotifyHandler {
+-                event: HandlerIn::Message(ref m),
++                event: HandlerIn::Message(RpcOut::Subscriptions(subscriptions)),
+                 ..
+-            } => !m.subscriptions.is_empty(),
++            } => !subscriptions.is_empty(),
+             _ => false,
+         })
+         .collect();
+@@ -813,12 +807,12 @@ fn test_inject_connected() {
+     // check that there are two subscriptions sent to each peer
+     for sevent in send_events.clone() {
+         if let ToSwarm::NotifyHandler {
+-            event: HandlerIn::Message(ref m),
++            event: HandlerIn::Message(RpcOut::Subscriptions(subscriptions)),
+             ..
+         } = sevent
+         {
+             assert!(
+-                m.subscriptions.len() == 2,
++                subscriptions.len() == 2,
+                 "There should be two subscriptions sent to each peer (1 for each topic)."
+             );
+         };
+@@ -1041,21 +1035,18 @@ fn test_handle_iwant_msg_cached() {
+     gs.handle_iwant(&peers[7], vec![msg_id.clone()]);
+ 
+     // the messages we are sending
+-    let sent_messages = gs
+-        .events
+-        .iter()
+-        .fold(vec![], |mut collected_messages, e| match e {
++    let sent_messages = gs.events.into_iter().fold(
++        Vec::<RawMessage>::new(),
++        |mut collected_messages, e| match e {
+             ToSwarm::NotifyHandler { event, .. } => {
+-                if let HandlerIn::Message(ref m) = event {
+-                    let event = proto_to_message(m);
+-                    for c in &event.messages {
+-                        collected_messages.push(c.clone())
+-                    }
++                if let HandlerIn::Message(RpcOut::Forward(mut messages)) = event {
++                    collected_messages.append(&mut messages);
+                 }
+                 collected_messages
+             }
+             _ => collected_messages,
+-        });
++        },
++    );
+ 
+     assert!(
+         sent_messages
+@@ -1104,16 +1095,12 @@ fn test_handle_iwant_msg_cached_shifted() {
+         // is the message is being sent?
+         let message_exists = gs.events.iter().any(|e| match e {
+             ToSwarm::NotifyHandler {
+-                event: HandlerIn::Message(ref m),
++                event: HandlerIn::Message(RpcOut::Forward(messages)),
+                 ..
+-            } => {
+-                let event = proto_to_message(m);
+-                event
+-                    .messages
+-                    .iter()
+-                    .map(|msg| gs.data_transform.inbound_transform(msg.clone()).unwrap())
+-                    .any(|msg| gs.config.message_id(&msg) == msg_id)
+-            }
++            } => messages
++                .iter()
++                .map(|msg| gs.data_transform.inbound_transform(msg.clone()).unwrap())
++                .any(|msg| gs.config.message_id(&msg) == msg_id),
+             _ => false,
+         });
+         // default history_length is 5, expect no messages after shift > 5
+@@ -1346,16 +1333,9 @@ fn count_control_msgs<D: DataTransform, F: TopicSubscriptionFilter>(
+             .map(|e| match e {
+                 ToSwarm::NotifyHandler {
+                     peer_id,
+-                    event: HandlerIn::Message(ref m),
++                    event: HandlerIn::Message(RpcOut::Control(actions)),
+                     ..
+-                } => {
+-                    let event = proto_to_message(m);
+-                    event
+-                        .control_msgs
+-                        .iter()
+-                        .filter(|m| filter(peer_id, m))
+-                        .count()
+-                }
++                } => actions.iter().filter(|m| filter(peer_id, m)).count(),
+                 _ => 0,
+             })
+             .sum::<usize>()
+@@ -1567,17 +1547,11 @@ fn do_forward_messages_to_explicit_peers() {
+             .filter(|e| match e {
+                 ToSwarm::NotifyHandler {
+                     peer_id,
+-                    event: HandlerIn::Message(ref m),
++                    event: HandlerIn::Message(RpcOut::Forward(messages)),
+                     ..
+                 } => {
+-                    let event = proto_to_message(m);
+                     peer_id == &peers[0]
+-                        && event
+-                            .messages
+-                            .iter()
+-                            .filter(|m| m.data == message.data)
+-                            .count()
+-                            > 0
++                        && messages.iter().filter(|m| m.data == message.data).count() > 0
+                 }
+                 _ => false,
+             })
+@@ -2111,14 +2085,11 @@ fn test_flood_publish() {
+     // Collect all publish messages
+     let publishes = gs
+         .events
+-        .iter()
++        .into_iter()
+         .fold(vec![], |mut collected_publish, e| match e {
+             ToSwarm::NotifyHandler { event, .. } => {
+-                if let HandlerIn::Message(ref m) = event {
+-                    let event = proto_to_message(m);
+-                    for s in &event.messages {
+-                        collected_publish.push(s.clone());
+-                    }
++                if let HandlerIn::Message(RpcOut::Publish(message)) = event {
++                    collected_publish.push(message);
+                 }
+                 collected_publish
+             }
+@@ -2672,14 +2643,12 @@ fn test_iwant_msg_from_peer_below_gossip_threshold_gets_ignored() {
+     // the messages we are sending
+     let sent_messages = gs
+         .events
+-        .iter()
++        .into_iter()
+         .fold(vec![], |mut collected_messages, e| match e {
+             ToSwarm::NotifyHandler { event, peer_id, .. } => {
+-                if let HandlerIn::Message(ref m) = event {
+-                    let event = proto_to_message(m);
+-                    for c in &event.messages {
+-                        collected_messages.push((*peer_id, c.clone()))
+-                    }
++                if let HandlerIn::Message(RpcOut::Forward(messages)) = event {
++                    let mut cm = messages.into_iter().map(|m| (peer_id, m)).collect();
++                    collected_messages.append(&mut cm);
+                 }
+                 collected_messages
+             }
+@@ -2820,14 +2789,11 @@ fn test_do_not_publish_to_peer_below_publish_threshold() {
+     // Collect all publish messages
+     let publishes = gs
+         .events
+-        .iter()
++        .into_iter()
+         .fold(vec![], |mut collected_publish, e| match e {
+             ToSwarm::NotifyHandler { event, peer_id, .. } => {
+-                if let HandlerIn::Message(ref m) = event {
+-                    let event = proto_to_message(m);
+-                    for s in &event.messages {
+-                        collected_publish.push((*peer_id, s.clone()));
+-                    }
++                if let HandlerIn::Message(RpcOut::Publish(message)) = event {
++                    collected_publish.push((peer_id, message));
+                 }
+                 collected_publish
+             }
+@@ -2877,14 +2843,11 @@ fn test_do_not_flood_publish_to_peer_below_publish_threshold() {
+     // Collect all publish messages
+     let publishes = gs
+         .events
+-        .iter()
++        .into_iter()
+         .fold(vec![], |mut collected_publish, e| match e {
+             ToSwarm::NotifyHandler { event, peer_id, .. } => {
+-                if let HandlerIn::Message(ref m) = event {
+-                    let event = proto_to_message(m);
+-                    for s in &event.messages {
+-                        collected_publish.push((*peer_id, s.clone()));
+-                    }
++                if let HandlerIn::Message(RpcOut::Publish(message)) = event {
++                    collected_publish.push((peer_id, message));
+                 }
+                 collected_publish
+             }
+@@ -4405,11 +4368,10 @@ fn test_ignore_too_many_iwants_from_same_peer_for_same_message() {
+             .iter()
+             .map(|e| match e {
+                 ToSwarm::NotifyHandler {
+-                    event: HandlerIn::Message(ref m),
++                    event: HandlerIn::Message(RpcOut::Forward(messages)),
+                     ..
+                 } => {
+-                    let event = proto_to_message(m);
+-                    event.messages.len()
++                    messages.len()
+                 }
+                 _ => 0,
+             })
+@@ -4815,11 +4777,8 @@ fn test_publish_to_floodsub_peers_without_flood_publish() {
+         .fold(vec![], |mut collected_publish, e| match e {
+             ToSwarm::NotifyHandler { peer_id, event, .. } => {
+                 if peer_id == &p1 || peer_id == &p2 {
+-                    if let HandlerIn::Message(ref m) = event {
+-                        let event = proto_to_message(m);
+-                        for s in &event.messages {
+-                            collected_publish.push(s.clone());
+-                        }
++                    if let HandlerIn::Message(RpcOut::Publish(message)) = event {
++                        collected_publish.push(message);
+                     }
+                 }
+                 collected_publish
+@@ -4872,11 +4831,8 @@ fn test_do_not_use_floodsub_in_fanout() {
+         .fold(vec![], |mut collected_publish, e| match e {
+             ToSwarm::NotifyHandler { peer_id, event, .. } => {
+                 if peer_id == &p1 || peer_id == &p2 {
+-                    if let HandlerIn::Message(ref m) = event {
+-                        let event = proto_to_message(m);
+-                        for s in &event.messages {
+-                            collected_publish.push(s.clone());
+-                        }
++                    if let HandlerIn::Message(RpcOut::Publish(message)) = event {
++                        collected_publish.push(message);
+                     }
+                 }
+                 collected_publish
+@@ -5122,7 +5078,7 @@ fn test_subscribe_and_graft_with_negative_score() {
+                 p2,
+                 connection_id,
+                 HandlerEvent::Message {
+-                    rpc: proto_to_message(&message),
++                    rpc: proto_to_message(&message.into_protobuf()),
+                     invalid_messages: vec![],
+                 },
+             );
+diff --git a/protocols/gossipsub/src/handler.rs b/protocols/gossipsub/src/handler.rs
+index 63ef96781d9d..e52583595895 100644
+--- a/protocols/gossipsub/src/handler.rs
++++ b/protocols/gossipsub/src/handler.rs
+@@ -20,7 +20,7 @@
+ 
+ use crate::protocol::{GossipsubCodec, ProtocolConfig};
+ use crate::rpc_proto::proto;
+-use crate::types::{PeerKind, RawMessage, Rpc};
++use crate::types::{PeerKind, RawMessage, Rpc, RpcOut};
+ use crate::ValidationError;
+ use asynchronous_codec::Framed;
+ use futures::future::Either;
+@@ -58,10 +58,11 @@ pub enum HandlerEvent {
+ }
+ 
+ /// A message sent from the behaviour to the handler.
++#[allow(clippy::large_enum_variant)]
+ #[derive(Debug)]
+ pub enum HandlerIn {
+     /// A gossipsub message to send.
+-    Message(proto::RPC),
++    Message(RpcOut),
+     /// The peer has joined the mesh.
+     JoinedMesh,
+     /// The peer has left the mesh.
+@@ -408,7 +409,7 @@ impl ConnectionHandler for Handler {
+     fn on_behaviour_event(&mut self, message: HandlerIn) {
+         match self {
+             Handler::Enabled(handler) => match message {
+-                HandlerIn::Message(m) => handler.send_queue.push(m),
++                HandlerIn::Message(m) => handler.send_queue.push(m.into_protobuf()),
+                 HandlerIn::JoinedMesh => {
+                     handler.in_mesh = true;
+                 }
+diff --git a/protocols/gossipsub/src/protocol.rs b/protocols/gossipsub/src/protocol.rs
+index dcd509f6aa9f..16416fa66ef7 100644
+--- a/protocols/gossipsub/src/protocol.rs
++++ b/protocols/gossipsub/src/protocol.rs
+@@ -518,7 +518,7 @@ impl Decoder for GossipsubCodec {
+ mod tests {
+     use super::*;
+     use crate::config::Config;
+-    use crate::{Behaviour, ConfigBuilder};
++    use crate::{types::RpcOut, Behaviour, ConfigBuilder};
+     use crate::{IdentTopic as Topic, Version};
+     use libp2p_identity::Keypair;
+     use quickcheck::*;
+@@ -592,12 +592,7 @@ mod tests {
+         fn prop(message: Message) {
+             let message = message.0;
+ 
+-            let rpc = Rpc {
+-                messages: vec![message],
+-                subscriptions: vec![],
+-                control_msgs: vec![],
+-            };
+-
++            let rpc = RpcOut::Publish(message.clone());
+             let mut codec = GossipsubCodec::new(codec::UviBytes::default(), ValidationMode::Strict);
+             let mut buf = BytesMut::new();
+             codec.encode(rpc.into_protobuf(), &mut buf).unwrap();
+@@ -607,7 +602,7 @@ mod tests {
+                 HandlerEvent::Message { mut rpc, .. } => {
+                     rpc.messages[0].validated = true;
+ 
+-                    assert_eq!(rpc, rpc);
++                    assert_eq!(vec![message], rpc.messages);
+                 }
+                 _ => panic!("Must decode a message"),
+             }
+diff --git a/protocols/gossipsub/src/types.rs b/protocols/gossipsub/src/types.rs
+index 196468b8d328..6ac7ff47a404 100644
+--- a/protocols/gossipsub/src/types.rs
++++ b/protocols/gossipsub/src/types.rs
+@@ -132,6 +132,19 @@ impl RawMessage {
+     }
+ }
+ 
++impl From<RawMessage> for proto::Message {
++    fn from(raw: RawMessage) -> Self {
++        proto::Message {
++            from: raw.source.map(|m| m.to_bytes()),
++            data: Some(raw.data),
++            seqno: raw.sequence_number.map(|s| s.to_be_bytes().to_vec()),
++            topic: TopicHash::into_string(raw.topic),
++            signature: raw.signature,
++            key: raw.key,
++        }
++    }
++}
++
+ /// The message sent to the user after a [`RawMessage`] has been transformed by a
+ /// [`crate::DataTransform`].
+ #[derive(Clone, PartialEq, Eq, Hash)]
+@@ -231,7 +244,36 @@ pub struct Rpc {
+     pub control_msgs: Vec<ControlAction>,
+ }
+ 
+-impl Rpc {
++impl fmt::Debug for Rpc {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        let mut b = f.debug_struct("GossipsubRpc");
++        if !self.messages.is_empty() {
++            b.field("messages", &self.messages);
++        }
++        if !self.subscriptions.is_empty() {
++            b.field("subscriptions", &self.subscriptions);
++        }
++        if !self.control_msgs.is_empty() {
++            b.field("control_msgs", &self.control_msgs);
++        }
++        b.finish()
++    }
++}
++
++/// A Gossipsub RPC message sent.
++#[derive(Debug, Clone, PartialEq, Eq, Hash)]
++pub enum RpcOut {
++    /// Publish a Gossipsub message on network.
++    Publish(RawMessage),
++    /// Forward a Gossipsub message to the network.
++    Forward(Vec<RawMessage>),
++    /// List of subscriptions.
++    Subscriptions(Vec<Subscription>),
++    /// List of Gossipsub control messages.
++    Control(Vec<ControlAction>),
++}
++
++impl RpcOut {
+     /// Converts the GossipsubRPC into its protobuf format.
+     // A convenience function to avoid explicitly specifying types.
+     pub fn into_protobuf(self) -> proto::RPC {
+@@ -239,117 +281,110 @@ impl Rpc {
+     }
+ }
+ 
+-impl From<Rpc> for proto::RPC {
++impl From<RpcOut> for proto::RPC {
+     /// Converts the RPC into protobuf format.
+-    fn from(rpc: Rpc) -> Self {
+-        // Messages
+-        let mut publish = Vec::new();
+-
+-        for message in rpc.messages.into_iter() {
+-            let message = proto::Message {
+-                from: message.source.map(|m| m.to_bytes()),
+-                data: Some(message.data),
+-                seqno: message.sequence_number.map(|s| s.to_be_bytes().to_vec()),
+-                topic: TopicHash::into_string(message.topic),
+-                signature: message.signature,
+-                key: message.key,
+-            };
+-
+-            publish.push(message);
+-        }
+-
+-        // subscriptions
+-        let subscriptions = rpc
+-            .subscriptions
+-            .into_iter()
+-            .map(|sub| proto::SubOpts {
+-                subscribe: Some(sub.action == SubscriptionAction::Subscribe),
+-                topic_id: Some(sub.topic_hash.into_string()),
+-            })
+-            .collect::<Vec<_>>();
+-
+-        // control messages
+-        let mut control = proto::ControlMessage {
+-            ihave: Vec::new(),
+-            iwant: Vec::new(),
+-            graft: Vec::new(),
+-            prune: Vec::new(),
+-        };
+-
+-        let empty_control_msg = rpc.control_msgs.is_empty();
+-
+-        for action in rpc.control_msgs {
+-            match action {
+-                // collect all ihave messages
+-                ControlAction::IHave {
+-                    topic_hash,
+-                    message_ids,
+-                } => {
+-                    let rpc_ihave = proto::ControlIHave {
+-                        topic_id: Some(topic_hash.into_string()),
+-                        message_ids: message_ids.into_iter().map(|msg_id| msg_id.0).collect(),
+-                    };
+-                    control.ihave.push(rpc_ihave);
++    fn from(rpc: RpcOut) -> Self {
++        match rpc {
++            RpcOut::Publish(message) => proto::RPC {
++                subscriptions: Vec::new(),
++                publish: vec![message.into()],
++                control: None,
++            },
++            RpcOut::Forward(messages) => proto::RPC {
++                publish: messages.into_iter().map(Into::into).collect(),
++                subscriptions: Vec::new(),
++                control: None,
++            },
++            RpcOut::Subscriptions(subscriptions) => {
++                let subscriptions = subscriptions
++                    .into_iter()
++                    .map(|sub| proto::SubOpts {
++                        subscribe: Some(sub.action == SubscriptionAction::Subscribe),
++                        topic_id: Some(sub.topic_hash.into_string()),
++                    })
++                    .collect::<Vec<_>>();
++                proto::RPC {
++                    publish: Vec::new(),
++                    subscriptions,
++                    control: None,
+                 }
+-                ControlAction::IWant { message_ids } => {
+-                    let rpc_iwant = proto::ControlIWant {
+-                        message_ids: message_ids.into_iter().map(|msg_id| msg_id.0).collect(),
++            }
++            RpcOut::Control(actions) => {
++                if actions.is_empty() {
++                    return proto::RPC {
++                        publish: Vec::new(),
++                        subscriptions: Vec::new(),
++                        control: None,
+                     };
+-                    control.iwant.push(rpc_iwant);
+                 }
+-                ControlAction::Graft { topic_hash } => {
+-                    let rpc_graft = proto::ControlGraft {
+-                        topic_id: Some(topic_hash.into_string()),
+-                    };
+-                    control.graft.push(rpc_graft);
++
++                let mut control = proto::ControlMessage {
++                    ihave: Vec::new(),
++                    iwant: Vec::new(),
++                    graft: Vec::new(),
++                    prune: Vec::new(),
++                };
++
++                for action in actions {
++                    match action {
++                        // collect all ihave messages
++                        ControlAction::IHave {
++                            topic_hash,
++                            message_ids,
++                        } => {
++                            let rpc_ihave = proto::ControlIHave {
++                                topic_id: Some(topic_hash.into_string()),
++                                message_ids: message_ids
++                                    .into_iter()
++                                    .map(|msg_id| msg_id.0)
++                                    .collect(),
++                            };
++                            control.ihave.push(rpc_ihave);
++                        }
++                        ControlAction::IWant { message_ids } => {
++                            let rpc_iwant = proto::ControlIWant {
++                                message_ids: message_ids
++                                    .into_iter()
++                                    .map(|msg_id| msg_id.0)
++                                    .collect(),
++                            };
++                            control.iwant.push(rpc_iwant);
++                        }
++                        ControlAction::Graft { topic_hash } => {
++                            let rpc_graft = proto::ControlGraft {
++                                topic_id: Some(topic_hash.into_string()),
++                            };
++                            control.graft.push(rpc_graft);
++                        }
++                        ControlAction::Prune {
++                            topic_hash,
++                            peers,
++                            backoff,
++                        } => {
++                            let rpc_prune = proto::ControlPrune {
++                                topic_id: Some(topic_hash.into_string()),
++                                peers: peers
++                                    .into_iter()
++                                    .map(|info| proto::PeerInfo {
++                                        peer_id: info.peer_id.map(|id| id.to_bytes()),
++                                        // TODO, see https://github.com/libp2p/specs/pull/217
++                                        signed_peer_record: None,
++                                    })
++                                    .collect(),
++                                backoff,
++                            };
++                            control.prune.push(rpc_prune);
++                        }
++                    }
+                 }
+-                ControlAction::Prune {
+-                    topic_hash,
+-                    peers,
+-                    backoff,
+-                } => {
+-                    let rpc_prune = proto::ControlPrune {
+-                        topic_id: Some(topic_hash.into_string()),
+-                        peers: peers
+-                            .into_iter()
+-                            .map(|info| proto::PeerInfo {
+-                                peer_id: info.peer_id.map(|id| id.to_bytes()),
+-                                // TODO, see https://github.com/libp2p/specs/pull/217
+-                                signed_peer_record: None,
+-                            })
+-                            .collect(),
+-                        backoff,
+-                    };
+-                    control.prune.push(rpc_prune);
++
++                proto::RPC {
++                    publish: Vec::new(),
++                    subscriptions: Vec::new(),
++                    control: Some(control),
+                 }
+             }
+         }
+-
+-        proto::RPC {
+-            subscriptions,
+-            publish,
+-            control: if empty_control_msg {
+-                None
+-            } else {
+-                Some(control)
+-            },
+-        }
+-    }
+-}
+-
+-impl fmt::Debug for Rpc {
+-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        let mut b = f.debug_struct("GossipsubRpc");
+-        if !self.messages.is_empty() {
+-            b.field("messages", &self.messages);
+-        }
+-        if !self.subscriptions.is_empty() {
+-            b.field("subscriptions", &self.subscriptions);
+-        }
+-        if !self.control_msgs.is_empty() {
+-            b.field("control_msgs", &self.control_msgs);
+-        }
+-        b.finish()
+     }
+ }
+ 

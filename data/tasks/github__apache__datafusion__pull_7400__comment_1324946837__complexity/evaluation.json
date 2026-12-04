@@ -1,0 +1,31 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "datafusion/core/Cargo.toml",
+    "datafusion/core/build.rs",
+    "datafusion/core/src/**",
+    "datafusion/execution/Cargo.toml",
+    "datafusion/execution/build.rs",
+    "datafusion/execution/src/**",
+    "datafusion/physical-expr/Cargo.toml",
+    "datafusion/physical-expr/build.rs",
+    "datafusion/physical-expr/src/**"
+  ],
+  "test_files": [
+    "**/fixtures/**",
+    "**/test/**",
+    "**/tests/**",
+    "fixtures/**",
+    "test/**",
+    "tests/**",
+    "tests/oracle-datafusion/Cargo.lock",
+    "tests/oracle-datafusion/Cargo.toml",
+    "tests/oracle-datafusion/tests/oracle_spill.rs"
+  ],
+  "test_command": "bash /opt/oracle/run-restored.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Original task toolchains/dependencies restored into this self-contained image; original complete oracle inputs are grader-only.",
+  "apply_oracle_repairs": true
+}

@@ -1,0 +1,302 @@
+diff --git a/src/Core/Content/DependencyInjection/mail_template.xml b/src/Core/Content/DependencyInjection/mail_template.xml
+index 1660cdcb763..0d4d42436db 100644
+--- a/src/Core/Content/DependencyInjection/mail_template.xml
++++ b/src/Core/Content/DependencyInjection/mail_template.xml
+@@ -38,6 +38,8 @@
+         <service id="Shopware\Core\Content\MailTemplate\Api\MailActionController" public="true">
+             <argument type="service" id="Shopware\Core\Content\Mail\Service\MailService"/>
+             <argument type="service" id="Shopware\Core\Framework\Adapter\Twig\StringTemplateRenderer"/>
++            <argument type="service" id="mail_template.repository"/>
++            <argument type="service" id="Shopware\Core\Content\Mail\Service\MailDataProvider"/>
+             <call method="setContainer">
+                 <argument type="service" id="service_container"/>
+             </call>
+@@ -126,5 +128,17 @@
+ 
+             <tag name="kernel.event_subscriber"/>
+         </service>
++
++        <service id="Shopware\Core\Content\Mail\DataProvider\OrderProvider">
++            <argument type="service" id="order.repository"/>
++
++            <tag name="shopware.mail.data_provider"/>
++        </service>
++
++        <service id="Shopware\Core\Content\Mail\Service\MailDataProvider">
++            <argument type="tagged" tag="shopware.mail.data_provider"/>
++            <argument type="service" id="Shopware\Core\Framework\Api\Serializer\JsonEntityEncoder"/>
++            <argument type="service" id="Shopware\Core\Framework\DataAbstractionLayer\DefinitionInstanceRegistry"/>
++        </service>
+     </services>
+ </container>
+diff --git a/src/Core/Content/Mail/DataProvider/DataProvider.php b/src/Core/Content/Mail/DataProvider/DataProvider.php
+new file mode 100644
+index 00000000000..74ffb654b7e
+--- /dev/null
++++ b/src/Core/Content/Mail/DataProvider/DataProvider.php
+@@ -0,0 +1,18 @@
++<?php declare(strict_types=1);
++
++namespace Shopware\Core\Content\Mail\DataProvider;
++
++use Shopware\Core\Framework\Context;
++use Shopware\Core\Framework\DataAbstractionLayer\Entity;
++use Shopware\Core\Framework\Log\Package;
++
++/**
++ * @internal
++ */
++#[Package('after-sales')]
++interface DataProvider
++{
++    public function supports(string $entityName): bool;
++
++    public function getData(string $entityId, Context $context): Entity;
++}
+diff --git a/src/Core/Content/Mail/DataProvider/OrderProvider.php b/src/Core/Content/Mail/DataProvider/OrderProvider.php
+new file mode 100644
+index 00000000000..a4721202916
+--- /dev/null
++++ b/src/Core/Content/Mail/DataProvider/OrderProvider.php
+@@ -0,0 +1,59 @@
++<?php declare(strict_types=1);
++
++namespace Shopware\Core\Content\Mail\DataProvider;
++
++use Shopware\Core\Checkout\Order\OrderDefinition;
++use Shopware\Core\Framework\Context;
++use Shopware\Core\Framework\DataAbstractionLayer\Entity;
++use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
++use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
++use Shopware\Core\Framework\DataAbstractionLayer\Search\Sorting\FieldSorting;
++use Shopware\Core\Framework\Log\Package;
++
++/**
++ * @internal
++ */
++#[Package('after-sales')]
++class OrderProvider implements DataProvider
++{
++    public function __construct(
++        private readonly EntityRepository $orderRepository,
++    ){
++    }
++
++    public function supports(string $entityName): bool
++    {
++        return $entityName === OrderDefinition::ENTITY_NAME;
++    }
++
++    public function getData(string $entityId, Context $context): Entity
++    {
++        // TODO: Same as OrderStorer, we should move it to a common place
++        $criteria = new Criteria([$entityId]);
++
++        $criteria->addAssociations([
++            'primaryOrderDelivery',
++            'primaryOrderTransaction',
++            'orderCustomer',
++            'orderCustomer.salutation',
++            'lineItems.downloads.media',
++            'lineItems.cover',
++            'deliveries.shippingMethod',
++            'deliveries.shippingOrderAddress.country',
++            'deliveries.shippingOrderAddress.countryState',
++            'stateMachineState',
++            'transactions.stateMachineState',
++            'transactions.paymentMethod',
++            'deliveries.stateMachineState',
++            'currency',
++            'addresses.country',
++            'addresses.countryState',
++            'tags',
++            'documents',
++        ]);
++
++        $criteria->getAssociation('transactions')->addSorting(new FieldSorting('createdAt'));
++
++        return $this->orderRepository->search($criteria, $context)->getEntities()->get($entityId);
++    }
++}
+diff --git a/src/Core/Content/Mail/Service/MailDataProvider.php b/src/Core/Content/Mail/Service/MailDataProvider.php
+new file mode 100644
+index 00000000000..ac338b7e224
+--- /dev/null
++++ b/src/Core/Content/Mail/Service/MailDataProvider.php
+@@ -0,0 +1,71 @@
++<?php declare(strict_types=1);
++
++namespace Shopware\Core\Content\Mail\Service;
++
++use Shopware\Core\Content\Mail\DataProvider\DataProvider;
++use Shopware\Core\Content\MailTemplate\MailTemplateEntity;
++use Shopware\Core\Framework\Api\Serializer\JsonEntityEncoder;
++use Shopware\Core\Framework\Context;
++use Shopware\Core\Framework\DataAbstractionLayer\DefinitionInstanceRegistry;
++use Shopware\Core\Framework\DataAbstractionLayer\Entity;
++use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
++use Shopware\Core\Framework\Log\Package;
++
++/**
++ * @internal
++ */
++#[Package('after-sales')]
++class MailDataProvider
++{
++    /**
++     * @param DataProvider[] $dataProviders
++     */
++    public function __construct(
++        private readonly iterable $dataProviders,
++        private readonly JsonEntityEncoder $jsonEntityEncoder,
++        private readonly DefinitionInstanceRegistry $definitionInstanceRegistry,
++    ) {
++    }
++
++    /**
++     * @param array<string, string> $entities
++     *
++     * @return array<string, mixed>
++     */
++    public function getTemplateData(MailTemplateEntity $mailTemplate, array $entities, Context $context): array
++    {
++        // TODO validate $entities keys against available entities in mail template type?
++
++        $templateData = [];
++
++        foreach ($this->dataProviders as $dataProvider) {
++            foreach ($entities as $entityName => $entityId) {
++                if ($dataProvider->supports($entityName)) {
++                    $templateData = array_merge(
++                        $templateData,
++                        [$entityName => $dataProvider->getData($entityId, $context)]
++                    );
++                }
++            }
++        }
++
++        foreach ($templateData as $key => $value) {
++            if (!$value instanceof Entity || empty($value->getInternalEntityName())) {
++                continue;
++            }
++
++            $definition = $this->definitionInstanceRegistry->getByEntityName(
++                $value->getInternalEntityName()
++            );
++
++            $templateData[$key] = $this->jsonEntityEncoder->encode(
++                new Criteria(),
++                $definition,
++                $value,
++                '/api'
++            );
++        }
++
++        return $templateData;
++    }
++}
+diff --git a/src/Core/Content/MailTemplate/Api/MailActionController.php b/src/Core/Content/MailTemplate/Api/MailActionController.php
+index e29468a7c54..3d645758a0f 100644
+--- a/src/Core/Content/MailTemplate/Api/MailActionController.php
++++ b/src/Core/Content/MailTemplate/Api/MailActionController.php
+@@ -4,11 +4,14 @@
+ 
+ use Shopware\Core\Content\Mail\Service\AbstractMailService;
+ use Shopware\Core\Content\Mail\Service\MailAttachmentsConfig;
++use Shopware\Core\Content\Mail\Service\MailDataProvider;
+ use Shopware\Core\Content\MailTemplate\MailTemplateEntity;
+ use Shopware\Core\Content\MailTemplate\MailTemplateException;
+ use Shopware\Core\Content\MailTemplate\Subscriber\MailSendSubscriberConfig;
+ use Shopware\Core\Framework\Adapter\Twig\StringTemplateRenderer;
+ use Shopware\Core\Framework\Context;
++use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
++use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
+ use Shopware\Core\Framework\Log\Package;
+ use Shopware\Core\Framework\Routing\ApiRouteScope;
+ use Shopware\Core\Framework\Validation\DataBag\RequestDataBag;
+@@ -27,7 +30,9 @@ class MailActionController extends AbstractController
+      */
+     public function __construct(
+         private readonly AbstractMailService $mailService,
+-        private readonly StringTemplateRenderer $templateRenderer
++        private readonly StringTemplateRenderer $templateRenderer,
++        private readonly EntityRepository $mailTemplateRepository,
++        private readonly MailDataProvider $mailDataProvider,
+     ) {
+     }
+ 
+@@ -89,4 +94,74 @@ public function build(RequestDataBag $post, Context $context): JsonResponse
+ 
+         return new JsonResponse($renderedTemplate);
+     }
++
++    #[Route(path: '/api/_action/mail-template/build2', name: 'api.action.mail_template.build2', methods: ['POST'])]
++    public function build2(RequestDataBag $post, Context $context): JsonResponse
++    {
++        $templateId = $post->get('mailTemplateId');
++        $entities = $post->get('entities', [])->all();
++
++        $criteria = new Criteria([$templateId]);
++        $criteria->addAssociation('mailTemplateType');
++        /** @var MailTemplateEntity $mailTemplate */
++        $mailTemplate = $this->mailTemplateRepository->search($criteria, $context)->first();
++
++        $template = $mailTemplate->getContentHtml();
++        if (!\is_string($template)) {
++            throw MailTemplateException::invalidMailTemplateContent();
++        }
++
++        $templateData = $this->mailDataProvider->getTemplateData($mailTemplate, $entities, $context);
++
++        $this->templateRenderer->enableTestMode();
++        $renderedTemplate = $this->templateRenderer->render($template, $templateData, $context);
++        $this->templateRenderer->disableTestMode();
++
++        return new JsonResponse($renderedTemplate);
++    }
++
++    #[Route(
++        path: '/api/_action/mail-template/send2',
++        name: 'api.action.mail_template.send2',
++        methods: ['POST'],
++        defaults: ['_acl' => ['api_send_email']]
++    )]
++    public function send2(RequestDataBag $post, Context $context): JsonResponse
++    {
++        /** @var array{id: string} $data */
++        $data = $post->all();
++
++        $templateId = $post->get('mailTemplateId');
++        $entities = $post->get('entities', [])->all();
++
++        $criteria = new Criteria([$templateId]);
++        $criteria->addAssociation('mailTemplateType');
++        /** @var MailTemplateEntity $mailTemplate */
++        $mailTemplate = $this->mailTemplateRepository->search($criteria, $context)->first();
++
++        $data['contentHtml'] = $mailTemplate->getContentHtml();
++        $data['contentPlain'] = $mailTemplate->getContentPlain();
++        $data['subject'] = $mailTemplate->getSubject();
++        $data['senderName'] = $mailTemplate->getSenderName();
++
++        $templateData = $this->mailDataProvider->getTemplateData($mailTemplate, $entities, $context);
++
++        $extension = new MailSendSubscriberConfig(
++            false,
++            $data['documentIds'] ?? [],
++            $data['mediaIds'] ?? [],
++        );
++
++        $data['attachmentsConfig'] = new MailAttachmentsConfig(
++            $context,
++            new MailTemplateEntity(),
++            $extension,
++            [],
++            $mailTemplateData['order']['id'] ?? null,
++        );
++
++        $message = $this->mailService->send($data, $context, $templateData);
++
++        return new JsonResponse(['size' => mb_strlen($message ? $message->toString() : '')]);
++    }
+ }

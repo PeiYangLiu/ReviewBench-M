@@ -1,0 +1,32 @@
+{
+  "schema": "reviewbench-m-evaluation/v1",
+  "allowed_files": [
+    "contracts/interchain-token-service/Cargo.toml",
+    "contracts/interchain-token-service/build.rs",
+    "contracts/interchain-token-service/src/**",
+    "packages/router-api/Cargo.toml",
+    "packages/router-api/build.rs",
+    "packages/router-api/src/**"
+  ],
+  "test_files": [
+    "**/fixtures/**",
+    "**/test/**",
+    "**/tests/**",
+    "contracts/interchain-token-service/tests/execute.rs",
+    "contracts/interchain-token-service/tests/oracle_state.rs",
+    "contracts/interchain-token-service/tests/query.rs",
+    "contracts/interchain-token-service/tests/testdata/execute_hub_message_succeeds.golden",
+    "contracts/interchain-token-service/tests/utils/execute.rs",
+    "contracts/interchain-token-service/tests/utils/messages.rs",
+    "contracts/interchain-token-service/tests/utils/query.rs",
+    "fixtures/**",
+    "test/**",
+    "tests/**"
+  ],
+  "test_command": "bash /opt/oracle/run.sh",
+  "test_timeout_seconds": 1800,
+  "minimum_quality_score": 4,
+  "agent_wall_seconds": 7200,
+  "environment_hint": "Exact upstream start_sha at /workspace, Debian Bookworm official Rust bootstrap with pinned oracle toolchain 1.78.0. CARGO_BUILD_JOBS=2, Cargo target /opt/cargo-target. Runtime network=none; dependencies must be fetched fresh at image build. Private original fixtures are copied into /opt/oracle only in graders. Full oracle command: cargo +1.78.0 test --locked -p interchain-token-service --test oracle_state instantiate_persists_and_queries_its_contracts -- --nocapture. Workdir: .. Context preparation status is recorded in data/preparation-rust.json; unbuilt contexts are not validated.",
+  "apply_oracle_repairs": true
+}

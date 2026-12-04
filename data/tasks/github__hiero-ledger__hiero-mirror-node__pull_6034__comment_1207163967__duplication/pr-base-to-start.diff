@@ -1,0 +1,1158 @@
+diff --git a/hedera-mirror-rest/__tests__/controllers/contractController.test.js b/hedera-mirror-rest/__tests__/controllers/contractController.test.js
+index 21fd99ff63b..ddc382a2c12 100644
+--- a/hedera-mirror-rest/__tests__/controllers/contractController.test.js
++++ b/hedera-mirror-rest/__tests__/controllers/contractController.test.js
+@@ -123,94 +123,6 @@ describe('extractSqlFromContractFilters', () => {
+   });
+ });
+ 
+-describe('extractTimestampConditionsFromContractFilters', () => {
+-  const timestampKey = constants.filterKeys.TIMESTAMP;
+-  const timestampColumn = Entity.getFullName(Entity.TIMESTAMP_RANGE);
+-  const specs = [
+-    {
+-      name: emptyFilterString,
+-      input: [],
+-      expected: {
+-        conditions: [],
+-        params: [],
+-      },
+-    },
+-    {
+-      name: 'no timestamp filters',
+-      input: [
+-        {
+-          key: constants.filterKeys.ORDER,
+-          operator: utils.opsMap.eq,
+-          value: constants.orderFilterValues.ASC,
+-        },
+-      ],
+-      expected: {
+-        conditions: [],
+-        params: [],
+-      },
+-    },
+-    {
+-      name: 'timestamp filters',
+-      input: [
+-        {
+-          key: timestampKey,
+-          operator: utils.opsMap.eq, // will be converted to lte
+-          value: '200',
+-        },
+-        {
+-          key: timestampKey,
+-          operator: utils.opsMap.gt,
+-          value: '201',
+-        },
+-        {
+-          key: timestampKey,
+-          operator: utils.opsMap.gte,
+-          value: '202',
+-        },
+-        {
+-          key: timestampKey,
+-          operator: utils.opsMap.lt,
+-          value: '203',
+-        },
+-        {
+-          key: timestampKey,
+-          operator: utils.opsMap.lte,
+-          value: '204',
+-        },
+-        {
+-          key: timestampKey,
+-          operator: utils.opsMap.ne,
+-          value: '205',
+-        },
+-      ],
+-      expected: {
+-        conditions: [
+-          `${timestampColumn} && $1`,
+-          `${timestampColumn} && $2`,
+-          `${timestampColumn} && $3`,
+-          `${timestampColumn} && $4`,
+-          `${timestampColumn} && $5`,
+-          `not ${timestampColumn} @> $6`,
+-        ],
+-        params: [
+-          Range(null, '200', '(]'),
+-          Range('201', null, '()'),
+-          Range('202', null, '[)'),
+-          Range(null, '203', '()'),
+-          Range(null, '204', '(]'),
+-          Range('205', '205', '[]'),
+-        ],
+-      },
+-    },
+-  ];
+-
+-  specs.forEach((spec) => {
+-    test(`${spec.name}`, () => {
+-      expect(contracts.extractTimestampConditionsFromContractFilters(spec.input)).toEqual(spec.expected);
+-    });
+-  });
+-});
+-
+ describe('formatContractRow', () => {
+   const input = {
+     auto_renew_account_id: 1005,
+diff --git a/hedera-mirror-rest/__tests__/specs/accounts/{id}/timestamp-lte.json b/hedera-mirror-rest/__tests__/specs/accounts/{id}/timestamp-lte.json
+new file mode 100644
+index 00000000000..6218228eb14
+--- /dev/null
++++ b/hedera-mirror-rest/__tests__/specs/accounts/{id}/timestamp-lte.json
+@@ -0,0 +1,290 @@
++{
++  "description": "Account api calls for specific account using path and transaction timestamp filter",
++  "setup": {
++    "accounts": [
++      {
++        "num": 3
++      },
++      {
++        "num": 7
++      },
++      {
++        "balance": 80,
++        "num": 8,
++        "alias": "KGNABD5L3ZGSRVUCSPDR7TONZSRY3D5OMEBKQMVTD2AC6JL72HMQ",
++        "public_key": "519a008fabde4d28d68293c71fcdcdcca38d8fae6102a832b31e802f257fd1d9",
++        "timestamp_range": "[1234567890000000007,)",
++        "staked_node_id": 1,
++        "staked_account_id": 1
++      },
++      {
++        "balance": 30,
++        "num": 8,
++        "alias": "KGNABD5L3ZGSRVUCSPDR7TONZSRY3D5OMEBKQMVTD2AC6JL72HMQ",
++        "public_key": "519a008fabde4d28d68293c71fcdcdcca38d8fae6102a832b31e802f257fd1d9",
++        "timestamp_range": "[1234567880000000007, 1234567890000000007)",
++        "staked_node_id": 2,
++        "staked_account_id": 2
++      },
++      {
++        "num": 9
++      },
++      {
++        "num": 98
++      }
++    ],
++    "balances": [
++      {
++        "timestamp": "1234567890000000004",
++        "id": 8,
++        "balance": 555
++      },
++
++      {
++        "timestamp": "1234567880000000004",
++        "id": 8,
++        "balance": 444
++      }
++    ],
++    "recordFiles": [
++      {
++        "consensus_start": 2000,
++        "consensus_end": 2345
++      }
++    ],
++    "tokenaccounts": [
++      {
++        "token_id": "0.0.99998",
++        "account_id": "0.0.7",
++        "balance": 7,
++        "created_timestamp": "1234567890000000006"
++      },
++      {
++        "token_id": "0.0.99999",
++        "account_id": "0.0.7",
++        "balance": 77,
++        "created_timestamp": "2200"
++      },
++      {
++        "token_id": "0.0.99998",
++        "account_id": "0.0.8",
++        "balance": 8,
++        "created_timestamp": "1234567890000000007"
++      },
++      {
++        "token_id": "0.0.99999",
++        "account_id": "0.0.8",
++        "balance": 88,
++        "created_timestamp": "1234567890000000006"
++      }
++    ],
++    "transactions": [
++      {
++        "payerAccountId": "0.0.9",
++        "nodeAccountId": "0.0.3",
++        "consensus_timestamp": "1565779555711927001",
++        "name": "TOKENCREATION",
++        "type": "29",
++        "entity_id": "0.0.90000"
++      },
++      {
++        "payerAccountId": "0.0.9",
++        "nodeAccountId": "0.0.3",
++        "consensus_timestamp": "1234567890000000005",
++        "name": "CRYPTODELETE",
++        "type": "12",
++        "entity_id": "0.0.7"
++      },
++      {
++        "charged_tx_fee": 0,
++        "payerAccountId": "0.0.9",
++        "nodeAccountId": "0.0.3",
++        "consensus_timestamp": "1234567890000000015",
++        "name": "CRYPTOUPDATEACCOUNT",
++        "type": "15",
++        "entity_id": "0.0.8"
++      }
++    ],
++    "cryptotransfers": [
++      {
++        "consensus_timestamp": "1234567880000000006",
++        "payerAccountId": "0.0.8",
++        "nodeAccountId": "0.0.3",
++        "treasuryAccountId": "0.0.98",
++        "token_transfer_list": [
++          {
++            "token_id": "0.0.90000",
++            "account": "0.0.8",
++            "amount": -1200,
++            "is_approval": true
++          },
++          {
++            "token_id": "0.0.90000",
++            "account": "0.0.9",
++            "amount": 1200,
++            "is_approval": true
++          }
++        ]
++      },
++      {
++        "consensus_timestamp": "1234567870000000006",
++        "payerAccountId": "0.0.8",
++        "nodeAccountId": "0.0.3",
++        "treasuryAccountId": "0.0.98",
++        "token_transfer_list": [
++          {
++            "token_id": "0.0.90000",
++            "account": "0.0.8",
++            "amount": -200,
++            "is_approval": true
++          },
++          {
++            "token_id": "0.0.90000",
++            "account": "0.0.1679",
++            "amount": 200,
++            "is_approval": true
++          }
++        ]
++      }
++    ]
++  },
++  "urls": [
++    "/api/v1/accounts/0.0.8?timestamp=lte:1234567890.000000006",
++    "/api/v1/accounts/0.0.KGNABD5L3ZGSRVUCSPDR7TONZSRY3D5OMEBKQMVTD2AC6JL72HMQ?timestamp=lte:1234567890.000000006"
++  ],
++  "responseStatus": 200,
++  "responseJson": {
++    "transactions": [
++      {
++        "bytes": "Ynl0ZXM=",
++        "charged_tx_fee": 7,
++        "consensus_timestamp": "1234567880.000000006",
++        "entity_id": null,
++        "max_fee": "33",
++        "memo_base64": null,
++        "name": "CRYPTOTRANSFER",
++        "node": "0.0.3",
++        "nonce": 0,
++        "parent_consensus_timestamp": null,
++        "result": "SUCCESS",
++        "scheduled": false,
++        "staking_reward_transfers": [],
++        "transaction_hash": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w",
++        "transaction_id": "0.0.8-1234567880-000000005",
++        "transfers": [
++          {
++            "account": "0.0.3",
++            "amount": 2,
++            "is_approval": false
++          },
++          {
++            "account": "0.0.8",
++            "amount": -3,
++            "is_approval": false
++          },
++          {
++            "account": "0.0.98",
++            "amount": 1,
++            "is_approval": false
++          }
++        ],
++        "token_transfers": [
++          {
++            "account": "0.0.8",
++            "amount": -1200,
++            "token_id": "0.0.90000",
++            "is_approval": true
++          },
++          {
++            "account": "0.0.9",
++            "amount": 1200,
++            "token_id": "0.0.90000",
++            "is_approval": true
++          }
++        ],
++        "valid_duration_seconds": "11",
++        "valid_start_timestamp": "1234567880.000000005"
++      },
++      {
++        "bytes": "Ynl0ZXM=",
++        "charged_tx_fee": 7,
++        "consensus_timestamp": "1234567870.000000006",
++        "entity_id": null,
++        "max_fee": "33",
++        "memo_base64": null,
++        "name": "CRYPTOTRANSFER",
++        "node": "0.0.3",
++        "nonce": 0,
++        "parent_consensus_timestamp": null,
++        "result": "SUCCESS",
++        "scheduled": false,
++        "staking_reward_transfers": [],
++        "token_transfers": [
++          {
++            "account": "0.0.8",
++            "amount": -200,
++            "token_id": "0.0.90000",
++            "is_approval": true
++          },
++          {
++            "account": "0.0.1679",
++            "amount": 200,
++            "token_id": "0.0.90000",
++            "is_approval": true
++          }
++        ],
++        "transaction_hash": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w",
++        "transaction_id": "0.0.8-1234567870-000000005",
++        "transfers": [
++          {
++            "account": "0.0.3",
++            "amount": 2,
++            "is_approval": false
++          },
++          {
++            "account": "0.0.8",
++            "amount": -3,
++            "is_approval": false
++          },
++          {
++            "account": "0.0.98",
++            "amount": 1,
++            "is_approval": false
++          }
++        ],
++        "valid_duration_seconds": "11",
++        "valid_start_timestamp": "1234567870.000000005"
++      }
++    ],
++    "balance": {
++      "timestamp": "1234567890.000000004",
++      "balance": 555,
++      "tokens": [
++        {
++          "token_id": "0.0.99999",
++          "balance": 88
++        }
++      ]
++    },
++    "account": "0.0.8",
++    "alias": "KGNABD5L3ZGSRVUCSPDR7TONZSRY3D5OMEBKQMVTD2AC6JL72HMQ",
++    "created_timestamp": null,
++    "decline_reward": false,
++    "deleted": false,
++    "ethereum_nonce": null,
++    "evm_address": "0x0000000000000000000000000000000000000008",
++    "expiry_timestamp": null,
++    "auto_renew_period": null,
++    "key": null,
++    "max_automatic_token_associations": 0,
++    "memo": "entity memo",
++    "pending_reward": 0,
++    "receiver_sig_required": false,
++    "staked_account_id": "0.0.2",
++    "staked_node_id": 2,
++    "stake_period_start": null,
++    "links": {
++      "next": null
++    }
++  }
++}
+diff --git a/hedera-mirror-rest/__tests__/specs/accounts/{id}/timestamp.json b/hedera-mirror-rest/__tests__/specs/accounts/{id}/timestamp.json
+index 6a90b211131..0ea9a64b5c5 100644
+--- a/hedera-mirror-rest/__tests__/specs/accounts/{id}/timestamp.json
++++ b/hedera-mirror-rest/__tests__/specs/accounts/{id}/timestamp.json
+@@ -12,7 +12,19 @@
+         "balance": 80,
+         "num": 8,
+         "alias": "KGNABD5L3ZGSRVUCSPDR7TONZSRY3D5OMEBKQMVTD2AC6JL72HMQ",
+-        "public_key": "519a008fabde4d28d68293c71fcdcdcca38d8fae6102a832b31e802f257fd1d9"
++        "public_key": "519a008fabde4d28d68293c71fcdcdcca38d8fae6102a832b31e802f257fd1d9",
++        "timestamp_range": "[1234567890000000007,)",
++        "staked_node_id": 1,
++        "staked_account_id": 1
++      },
++      {
++        "balance": 30,
++        "num": 8,
++        "alias": "KGNABD5L3ZGSRVUCSPDR7TONZSRY3D5OMEBKQMVTD2AC6JL72HMQ",
++        "public_key": "519a008fabde4d28d68293c71fcdcdcca38d8fae6102a832b31e802f257fd1d9",
++        "timestamp_range": "[1234567880000000007, 1234567890000000007)",
++        "staked_node_id": 2,
++        "staked_account_id": 2
+       },
+       {
+         "num": 9
+@@ -32,7 +44,7 @@
+         "token_id": "0.0.99998",
+         "account_id": "0.0.7",
+         "balance": 7,
+-        "created_timestamp": "2200"
++        "created_timestamp": "1234567890000000007"
+       },
+       {
+         "token_id": "0.0.99999",
+@@ -44,13 +56,13 @@
+         "token_id": "0.0.99998",
+         "account_id": "0.0.8",
+         "balance": 8,
+-        "created_timestamp": "2200"
++        "created_timestamp": "1234567890000000007"
+       },
+       {
+         "token_id": "0.0.99999",
+         "account_id": "0.0.8",
+         "balance": 88,
+-        "created_timestamp": "2200"
++        "created_timestamp": "1234567890000000006"
+       }
+     ],
+     "transactions": [
+@@ -238,10 +250,6 @@
+         {
+           "token_id": "0.0.99998",
+           "balance": 8
+-        },
+-        {
+-          "token_id": "0.0.99999",
+-          "balance": 88
+         }
+       ]
+     },
+@@ -259,8 +267,8 @@
+     "memo": "entity memo",
+     "pending_reward": 0,
+     "receiver_sig_required": false,
+-    "staked_account_id": null,
+-    "staked_node_id": null,
++    "staked_account_id": "0.0.1",
++    "staked_node_id": 1,
+     "stake_period_start": null,
+     "links": {
+       "next": null
+diff --git a/hedera-mirror-rest/__tests__/utils.test.js b/hedera-mirror-rest/__tests__/utils.test.js
+index ddd5e2b28f2..ab908ee95c5 100644
+--- a/hedera-mirror-rest/__tests__/utils.test.js
++++ b/hedera-mirror-rest/__tests__/utils.test.js
+@@ -20,6 +20,8 @@ import * as utils from '../utils';
+ import config from '../config';
+ import * as constants from '../constants';
+ import {InvalidArgumentError, InvalidClauseError} from '../errors';
++import {Entity} from '../model/index.js';
++import {Range} from 'pg-range';
+ 
+ const ecdsaKey = '02b5ffadf88d625cd9074fa01e5280b773a60ed2de55b0d6f94460c0b5a001a258';
+ const ecdsaProtoKey = {ECDSASecp256k1: Buffer.from(ecdsaKey, 'hex')};
+@@ -1863,3 +1865,91 @@ describe('Utils formatSlot tests', () => {
+     expect(utils.formatSlot(slot)).toEqual(Buffer.from(formatedSlot, 'hex'));
+   });
+ });
++
++describe('extractTimestampRangeConditionFilters', () => {
++  const timestampKey = constants.filterKeys.TIMESTAMP;
++  const timestampColumn = Entity.getFullName(Entity.TIMESTAMP_RANGE);
++  const specs = [
++    {
++      name: 'empty filters',
++      input: [],
++      expected: {
++        conditions: [],
++        params: [],
++      },
++    },
++    {
++      name: 'no timestamp filters',
++      input: [
++        {
++          key: constants.filterKeys.ORDER,
++          operator: utils.opsMap.eq,
++          value: constants.orderFilterValues.ASC,
++        },
++      ],
++      expected: {
++        conditions: [],
++        params: [],
++      },
++    },
++    {
++      name: 'timestamp filters',
++      input: [
++        {
++          key: timestampKey,
++          operator: utils.opsMap.eq, // will be converted to lte
++          value: '200',
++        },
++        {
++          key: timestampKey,
++          operator: utils.opsMap.gt,
++          value: '201',
++        },
++        {
++          key: timestampKey,
++          operator: utils.opsMap.gte,
++          value: '202',
++        },
++        {
++          key: timestampKey,
++          operator: utils.opsMap.lt,
++          value: '203',
++        },
++        {
++          key: timestampKey,
++          operator: utils.opsMap.lte,
++          value: '204',
++        },
++        {
++          key: timestampKey,
++          operator: utils.opsMap.ne,
++          value: '205',
++        },
++      ],
++      expected: {
++        conditions: [
++          `${timestampColumn} && $1`,
++          `${timestampColumn} && $2`,
++          `${timestampColumn} && $3`,
++          `${timestampColumn} && $4`,
++          `${timestampColumn} && $5`,
++          `not ${timestampColumn} @> $6`,
++        ],
++        params: [
++          Range(null, '200', '(]'),
++          Range('201', null, '()'),
++          Range('202', null, '[)'),
++          Range(null, '203', '()'),
++          Range(null, '204', '(]'),
++          Range('205', '205', '[]'),
++        ],
++      },
++    },
++  ];
++
++  specs.forEach((spec) => {
++    test(`${spec.name}`, () => {
++      expect(utils.extractTimestampRangeConditionFilters(spec.input)).toEqual(spec.expected);
++    });
++  });
++});
+diff --git a/hedera-mirror-rest/accounts.js b/hedera-mirror-rest/accounts.js
+index 8703f444a31..4e53d697544 100644
+--- a/hedera-mirror-rest/accounts.js
++++ b/hedera-mirror-rest/accounts.js
+@@ -22,6 +22,9 @@ import * as utils from './utils';
+ import {EntityService} from './service';
+ import transactions from './transactions';
+ import {NotFoundError} from './errors';
++import Entity from './model/entity.js';
++import balances from './balances';
++import {opsMap} from './utils';
+ 
+ const {tokenBalance: tokenBalanceResponseLimit} = getResponseLimit();
+ 
+@@ -97,6 +100,7 @@ const entityFields = [
+   'e.staked_node_id',
+   'e.stake_period_start',
+   'e.type',
++  'e.timestamp_range',
+   `(case when es.pending_reward is null then 0
+          when e.decline_reward is true or coalesce(e.staked_node_id, -1) = -1 then 0
+          when e.stake_period_start >= es.end_stake_period then 0
+@@ -107,24 +111,26 @@ const entityFields = [
+ /**
+  * Gets the query for entity fields with hbar and token balance info
+  *
+- * @param balanceQuery
++ * @param entityBalanceQuery
+  * @param entityAccountQuery
+  * @param limitAndOrderQuery
+  * @param pubKeyQuery
+  * @param tokenBalanceQuery
++ * @param accountBalanceQuery
+  * @return {{query: string, params: *[]}}
+  */
+ const getEntityBalanceQuery = (
+-  balanceQuery,
++  entityBalanceQuery,
+   entityAccountQuery,
+   limitAndOrderQuery,
+   pubKeyQuery,
+-  tokenBalanceQuery
++  tokenBalanceQuery,
++  accountBalanceQuery
+ ) => {
+   const {query: limitQuery, params: limitParams, order} = limitAndOrderQuery;
+   const whereCondition = [
+     `e.type in ('ACCOUNT', 'CONTRACT')`,
+-    balanceQuery.query,
++    entityBalanceQuery.query,
+     entityAccountQuery.query,
+     pubKeyQuery.query,
+   ]
+@@ -133,35 +139,81 @@ const getEntityBalanceQuery = (
+   const params = utils.mergeParams(
+     [],
+     tokenBalanceQuery.params,
+-    balanceQuery.params,
++    accountBalanceQuery.params,
++    entityBalanceQuery.params,
+     entityAccountQuery.params,
+-    pubKeyQuery.params,
+-    limitParams
++    pubKeyQuery.params
+   );
+-  const query = `
+-    with latest_token_balance as (
+-      select account_id, balance, token_id
+-      from token_account
+-      where associated is true
+-    )
+-    select
+-      ${entityFields},
+-      (select max(consensus_end) from record_file) as consensus_timestamp,
+-      balance,
+-      (
+-        select json_agg(json_build_object('token_id', token_id, 'balance', balance))
+-        from (
+-          select token_id, balance
+-          from latest_token_balance
+-          where ${tokenBalanceQuery.query}
+-        order by token_id ${order}
+-        limit ${tokenBalanceQuery.limit}) as account_token_balance
+-      ) as token_balances
+-    from entity e
+-    left join entity_stake es on es.id = e.id
+-    where ${whereCondition}
+-    order by e.id ${order}
+-    ${limitQuery}`;
++
++  const getEntitySql = (
++    tableName,
++    balanceSelect = 'balance',
++    consensusTimestampSelect = '(select max(consensus_end) from record_file)  as consensus_timestamp',
++    orderBy = `order by e.id ${order}`,
++    additionalJoin = ''
++  ) => {
++    return `
++      (with latest_token_balance as (select account_id, balance, token_id, created_timestamp
++                                    from token_account
++                                    where associated is true)
++       select ${entityFields},
++                       ${consensusTimestampSelect},
++                       ${balanceSelect},
++                       (select json_agg(jsonb_build_object('token_id', token_id, 'balance', balance)) ::jsonb
++                        from (select token_id, balance
++                              from latest_token_balance
++                              where ${tokenBalanceQuery.query}
++                              order by token_id ${order}
++        limit ${tokenBalanceQuery.limit}) as account_token_balance) as token_balances
++                from ${tableName} e
++                         left join entity_stake es on es.id = e.id
++                         ${additionalJoin}
++                where ${whereCondition} ${orderBy})`;
++  };
++  const queries = [];
++
++  if (accountBalanceQuery.query) {
++    const consensusTimestampSelect =
++      'COALESCE(ab.consensus_timestamp, (select max(consensus_end) from record_file)) as consensus_timestamp';
++    const consensusTimestampSelectUnion =
++      'COALESCE(ab.consensus_timestamp, upper(e.timestamp_range)) as consensus_timestamp';
++    const balanceSelect = 'COALESCE(ab.balance, e.balance) as balance';
++    const additionalJoin = `left join (select account_id, balance, consensus_timestamp
++                    from account_balance
++                    where ${accountBalanceQuery.query}
++                    order by consensus_timestamp desc
++                    limit 1) ab on ab.account_id = e.id`;
++    const orderBy = `order by ${Entity.TIMESTAMP_RANGE} desc limit 1`;
++
++    queries.push(
++      `
++          ${getEntitySql(Entity.tableName, balanceSelect, consensusTimestampSelect, orderBy, additionalJoin)}
++          UNION ALL
++          ${getEntitySql(
++            Entity.historyTableName,
++            balanceSelect,
++            consensusTimestampSelectUnion,
++            orderBy,
++            additionalJoin
++          )} 
++          order by ${Entity.TIMESTAMP_RANGE} desc limit 1 `
++    );
++
++    utils.mergeParams(
++      params,
++      tokenBalanceQuery.params,
++      accountBalanceQuery.params,
++      entityBalanceQuery.params,
++      entityAccountQuery.params,
++      pubKeyQuery.params
++    );
++  } else {
++    queries.push(getEntitySql(Entity.tableName));
++    queries.push(limitQuery);
++    utils.mergeParams(params, limitParams);
++  }
++  const query = queries.join('\n');
++
+   return {query, params};
+ };
+ 
+@@ -169,9 +221,9 @@ const getEntityBalanceQuery = (
+  * Creates account query and params from filters with limit and order
+  *
+  * @param entityAccountQuery entity id query
+- * @param tokenBalanceLimit The max number of token balances for an account
+  * @param tokenBalanceQuery token balance query
+- * @param balanceQuery optional account balance query
++ * @param accountBalanceQuery optional query for relevant balance file
++ * @param entityBalanceQuery optional account balance query
+  * @param limitAndOrderQuery optional limit and order query
+  * @param pubKeyQuery optional entity public key query
+  * @param includeBalance include balance info or not
+@@ -180,7 +232,8 @@ const getEntityBalanceQuery = (
+ const getAccountQuery = (
+   entityAccountQuery,
+   tokenBalanceQuery = {query: 'account_id = e.id', params: [], limit: tokenBalanceResponseLimit.multipleAccounts},
+-  balanceQuery = {query: '', params: []},
++  accountBalanceQuery = {query: '', params: []},
++  entityBalanceQuery = {query: '', params: []},
+   limitAndOrderQuery = {query: '', params: [], order: constants.orderFilterValues.ASC},
+   pubKeyQuery = {query: '', params: []},
+   includeBalance = true
+@@ -191,18 +244,25 @@ const getAccountQuery = (
+       .join(' and ');
+ 
+     const entityOnlyQuery = `
+-      select ${entityFields}
+-      from entity e left join entity_stake es on es.id = e.id
+-      where ${entityCondition}
+-      order by id ${limitAndOrderQuery.order}
+-      ${limitAndOrderQuery.query}`;
++            select ${entityFields}
++            from entity e
++                     left join entity_stake es on es.id = e.id
++            where ${entityCondition}
++            order by id ${limitAndOrderQuery.order} ${limitAndOrderQuery.query}`;
+     return {
+       query: entityOnlyQuery,
+       params: utils.mergeParams(entityAccountQuery.params, pubKeyQuery.params, limitAndOrderQuery.params),
+     };
+   }
+ 
+-  return getEntityBalanceQuery(balanceQuery, entityAccountQuery, limitAndOrderQuery, pubKeyQuery, tokenBalanceQuery);
++  return getEntityBalanceQuery(
++    entityBalanceQuery,
++    entityAccountQuery,
++    limitAndOrderQuery,
++    pubKeyQuery,
++    tokenBalanceQuery,
++    accountBalanceQuery
++  );
+ };
+ 
+ const toQueryObject = (queryAndParams) => {
+@@ -244,6 +304,7 @@ const getAccounts = async (req, res) => {
+   const {query, params} = getAccountQuery(
+     entityAccountQuery,
+     undefined,
++    undefined,
+     balanceQuery,
+     limitAndOrderQuery,
+     pubKeyQuery,
+@@ -297,23 +358,53 @@ const getAccounts = async (req, res) => {
+  * @return {Promise}
+  */
+ const getOneAccount = async (req, res) => {
+-  // Validate query parameters first
+-  utils.validateReq(req, acceptedSingleAccountParameters);
+-
++  const filters = utils.buildAndValidateFilters(req.query, acceptedSingleAccountParameters);
+   const encodedId = await EntityService.getEncodedId(req.params[constants.filterKeys.ID_OR_ALIAS_OR_EVM_ADDRESS]);
+ 
+   // Parse the filter parameters for account-numbers, balance, and pagination
+   const parsedQueryParams = req.query;
+-  const [tsQuery, tsParams] = utils.parseTimestampQueryParam(parsedQueryParams, 't.consensus_timestamp');
++  const [transactionTsQuery, transactionTsParams] = utils.parseTimestampQueryParam(
++    parsedQueryParams,
++    't.consensus_timestamp'
++  );
++
++  // Override any equals operators with lte to find the closest balance file
++  const balanceFileTsQuery = transactionTsQuery.replace('t.', '').replace(opsMap.eq, opsMap.lte);
++  const balanceFileTsParams = transactionTsParams;
++  const {conditions: entityTsQuery, params: entityTsParams} = utils.extractTimestampRangeConditionFilters(
++    filters,
++    false
++  );
+   const resultTypeQuery = utils.parseResultParams(req);
+   const {query, params, order, limit} = utils.parseLimitAndOrderParams(req);
+-
+   const accountIdParams = [encodedId, encodedId];
+   const tokenBalanceParams = [encodedId];
++  const entityAccountQuery = {query: 'e.id = ? and (es.id = ? OR es.id IS NULL)', params: accountIdParams};
++  const tokenBalanceQuery = {
++    query: 'account_id = ?',
++    params: tokenBalanceParams,
++    limit: tokenBalanceResponseLimit.singleAccount,
++  };
++  const accountBalanceQuery = {query: '', params: []};
++
++  if (transactionTsQuery) {
++    tokenBalanceQuery.query += ` and ${transactionTsQuery.replace('t.consensus_timestamp', 'created_timestamp')} `;
++    tokenBalanceQuery.params = tokenBalanceParams.concat(transactionTsParams);
++
++    entityAccountQuery.query += ` and ${entityTsQuery.join(' and ')}`;
++    entityAccountQuery.params = entityAccountQuery.params.concat(entityTsParams);
++
++    const accountBalanceTs = await balances.getAccountBalanceTimestamp(balanceFileTsQuery, balanceFileTsParams);
++    accountBalanceQuery.query = 'account_id = ? and consensus_timestamp = ?';
++    accountBalanceQuery.params = [encodedId, accountBalanceTs ?? null];
++  }
++
+   const {query: entityQuery, params: entityParams} = getAccountQuery(
+-    {query: 'e.id = ? and (es.id = ? OR es.id IS NULL)', params: accountIdParams},
+-    {query: 'account_id = ?', params: tokenBalanceParams, limit: tokenBalanceResponseLimit.singleAccount}
++    entityAccountQuery,
++    tokenBalanceQuery,
++    accountBalanceQuery
+   );
++
+   const pgEntityQuery = utils.convertMySqlStyleQueryToPostgres(entityQuery);
+ 
+   if (logger.isTraceEnabled()) {
+@@ -330,7 +421,7 @@ const getOneAccount = async (req, res) => {
+ 
+   const innerQuery = transactions.getTransactionsInnerQuery(
+     accountQuery,
+-    tsQuery,
++    transactionTsQuery,
+     resultTypeQuery,
+     query,
+     creditDebitQuery,
+@@ -338,7 +429,7 @@ const getOneAccount = async (req, res) => {
+     order
+   );
+ 
+-  const innerParams = utils.mergeParams(accountParams, tsParams, params);
++  const innerParams = utils.mergeParams(accountParams, transactionTsParams, params);
+   const transactionsQuery = transactions.getTransactionsOuterQuery(innerQuery, order);
+   const pgTransactionsQuery = utils.convertMySqlStyleQueryToPostgres(transactionsQuery);
+ 
+diff --git a/hedera-mirror-rest/api/v1/openapi.yml b/hedera-mirror-rest/api/v1/openapi.yml
+index 8f0700c5569..89369e9d117 100644
+--- a/hedera-mirror-rest/api/v1/openapi.yml
++++ b/hedera-mirror-rest/api/v1/openapi.yml
+@@ -28,6 +28,8 @@ paths:
+       summary: Get account by alias, id, or evm address
+       description: |
+         Return the account transactions and balance information given an account alias, an account id, or an evm address. The information will be limited to at most 1000 token balances for the account as outlined in HIP-367.
++        When the timestamp parameter is supplied, we will return transactions and account state for the relevant timestamp query. Balance information will be accurate to within 15 minutes of the provided timestamp query.
++        Historical stake and reward information is not currently available so these fields contain current data. Historical ethereum nonce information is also currently not available and may not be the exact value at a provided timestamp.
+       operationId: getAccountByIdOrAliasOrEvmAddress
+       parameters:
+         - $ref: "#/components/parameters/accountIdOrAliasOrEvmAddressPathParam"
+diff --git a/hedera-mirror-rest/balances.js b/hedera-mirror-rest/balances.js
+index 3ad8ba2e5bc..730e9c5e86a 100644
+--- a/hedera-mirror-rest/balances.js
++++ b/hedera-mirror-rest/balances.js
+@@ -247,4 +247,5 @@ const acceptedBalancesParameters = new Set([
+ 
+ export default {
+   getBalances,
++  getAccountBalanceTimestamp,
+ };
+diff --git a/hedera-mirror-rest/controllers/contractController.js b/hedera-mirror-rest/controllers/contractController.js
+index 8ac68a8ccaa..d1e1e6f80e6 100644
+--- a/hedera-mirror-rest/controllers/contractController.js
++++ b/hedera-mirror-rest/controllers/contractController.js
+@@ -148,57 +148,6 @@ const extractSqlFromContractFilters = async (filters) => {
+   return filterQuery;
+ };
+ 
+-/**
+- * Extracts the aggregated timestamp range condition from the timestamp filters
+- * @param filters
+- */
+-const extractTimestampConditionsFromContractFilters = (filters) => {
+-  const conditions = [];
+-  const params = [];
+-  const timestampRangeColumn = Entity.getFullName(Entity.TIMESTAMP_RANGE);
+-
+-  filters
+-    .filter((filter) => filter.key === filterKeys.TIMESTAMP)
+-    .forEach((filter) => {
+-      // the first param is the contract id, the param for the current filter will be pushed later, so add 2
+-      const position = `$${params.length + 1}`;
+-      let condition;
+-      let range;
+-
+-      if (filter.operator === utils.opsMap.ne) {
+-        // handle ne filter differently
+-        condition = `not ${timestampRangeColumn} @> ${position}`; // @> is the pg range "contains" operator
+-        range = Range(filter.value, filter.value, '[]');
+-      } else {
+-        condition = `${timestampRangeColumn} && ${position}`; // && is the pg range "overlaps" operator
+-
+-        switch (filter.operator) {
+-          case utils.opsMap.lt:
+-            range = Range(null, filter.value, '()');
+-            break;
+-          case utils.opsMap.eq:
+-          case utils.opsMap.lte:
+-            range = Range(null, filter.value, '(]');
+-            break;
+-          case utils.opsMap.gt:
+-            range = Range(filter.value, null, '()');
+-            break;
+-          case utils.opsMap.gte:
+-            range = Range(filter.value, null, '[)');
+-            break;
+-        }
+-      }
+-
+-      conditions.push(condition);
+-      params.push(range);
+-    });
+-
+-  return {
+-    conditions,
+-    params,
+-  };
+-};
+-
+ /**
+  * Formats a contract row from database to the contract view model
+  * @param row
+@@ -732,7 +681,7 @@ class ContractController extends BaseController {
+     );
+ 
+     const {conditions: timestampConditions, params: timestampParams} =
+-      extractTimestampConditionsFromContractFilters(filters);
++      utils.extractTimestampRangeConditionFilters(filters);
+ 
+     const {query, params} = getContractByIdOrAddressContractEntityQuery({
+       timestampConditions,
+@@ -1351,7 +1300,6 @@ if (utils.isTestEnv()) {
+       contractSelectFields,
+       contractWithBytecodeSelectFields,
+       extractSqlFromContractFilters,
+-      extractTimestampConditionsFromContractFilters,
+       formatContractRow,
+       getContractByIdOrAddressContractEntityQuery,
+       getContractsQuery,
+diff --git a/hedera-mirror-rest/utils.js b/hedera-mirror-rest/utils.js
+index 361d27ae415..45537b04c82 100644
+--- a/hedera-mirror-rest/utils.js
++++ b/hedera-mirror-rest/utils.js
+@@ -21,7 +21,7 @@ import JSONBigFactory from 'json-bigint';
+ import long from 'long';
+ import * as math from 'mathjs';
+ import pg from 'pg';
+-import pgRange from 'pg-range';
++import pgRange, {Range} from 'pg-range';
+ import util from 'util';
+ 
+ import * as constants from './constants';
+@@ -29,7 +29,8 @@ import EntityId from './entityId';
+ import config from './config';
+ import ed25519 from './ed25519';
+ import {DbError, InvalidArgumentError, InvalidClauseError} from './errors';
+-import {FeeSchedule, TransactionResult, TransactionType} from './model';
++import {Entity, FeeSchedule, TransactionResult, TransactionType} from './model';
++import {filterKeys} from './constants';
+ 
+ const JSONBig = JSONBigFactory({useNativeBigInt: true});
+ 
+@@ -679,6 +680,62 @@ const parseTimestampQueryParam = (parsedQueryParams, columnName, opOverride = {}
+   );
+ };
+ 
++/**
++ * Extracts the aggregated timestamp range condition from the timestamp filters
++ * @param filters
++ * @param usePositions
++ * @param timestampRangeColumn
++ */
++const extractTimestampRangeConditionFilters = (
++  filters,
++  usePositions = true,
++  timestampRangeColumn = Entity.getFullName(Entity.TIMESTAMP_RANGE)
++) => {
++  const conditions = [];
++  const params = [];
++
++  filters
++    .filter((filter) => filter.key === filterKeys.TIMESTAMP)
++    .forEach((filter) => {
++      // the first param is the contract id, the param for the current filter will be pushed later, so add 2
++      const position = usePositions ? `$${params.length + 1}` : '?';
++      let condition;
++      let range;
++
++      if (filter.operator === opsMap.ne) {
++        // handle ne filter differently
++        condition = `not ${timestampRangeColumn} @> ${position}`; // @> is the pg range "contains" operator
++        range = Range(filter.value, filter.value, '[]');
++      } else {
++        condition = `${timestampRangeColumn} && ${position}`; // && is the pg range "overlaps" operator
++
++        switch (filter.operator) {
++          case opsMap.lt:
++            range = Range(null, filter.value, '()');
++            break;
++          case opsMap.eq:
++          case opsMap.lte:
++            range = Range(null, filter.value, '(]');
++            break;
++          case opsMap.gt:
++            range = Range(filter.value, null, '()');
++            break;
++          case opsMap.gte:
++            range = Range(filter.value, null, '[)');
++            break;
++        }
++      }
++
++      conditions.push(condition);
++      params.push(range);
++    });
++
++  return {
++    conditions,
++    params,
++  };
++};
++
+ const buildPgSqlObject = (query, params, order, limit) => {
+   return {
+     query,
+@@ -1516,6 +1573,7 @@ export {
+   encodeBinary,
+   encodeKey,
+   encodeUtf8,
++  extractTimestampRangeConditionFilters,
+   filterDependencyCheck,
+   filterValidityChecks,
+   formatComparator,
+diff --git a/hedera-mirror-test/k6/src/rest/libex/parameters.js b/hedera-mirror-test/k6/src/rest/libex/parameters.js
+index 0c2fdc61a4c..607fa6ee7d7 100644
+--- a/hedera-mirror-test/k6/src/rest/libex/parameters.js
++++ b/hedera-mirror-test/k6/src/rest/libex/parameters.js
+@@ -104,12 +104,13 @@ const getPropertiesForEntity = (extractProperties, properties) => {
+ };
+ 
+ const computeAccountParameters = wrapComputeParametersFunc(
+-  ['DEFAULT_ACCOUNT_ID', 'DEFAULT_ACCOUNT_BALANCE', 'DEFAULT_PUBLIC_KEY'],
++  ['DEFAULT_ACCOUNT_ID', 'DEFAULT_ACCOUNT_BALANCE', 'DEFAULT_PUBLIC_KEY', 'DEFAULT_ACCOUNT_ID_TIMESTAMP'],
+   () => {
+     const extractProperties = (account) => {
+       const {
+         balance: {balance},
+         key,
++        created_timestamp: timestamp,
+       } = account;
+       if (key === null) {
+         throw new Error('The account has no key');
+@@ -123,6 +124,7 @@ const computeAccountParameters = wrapComputeParametersFunc(
+         DEFAULT_ACCOUNT_BALANCE: balance,
+         DEFAULT_ACCOUNT_ID: account.account,
+         DEFAULT_PUBLIC_KEY: key.key,
++        DEFAULT_ACCOUNT_ID_TIMESTAMP: timestamp,
+       };
+     };
+     return getPropertiesForEntity(extractProperties, {
+diff --git a/hedera-mirror-test/k6/src/rest/test/accountsIdTimestampLte.js b/hedera-mirror-test/k6/src/rest/test/accountsIdTimestampLte.js
+new file mode 100644
+index 00000000000..3157f3733ef
+--- /dev/null
++++ b/hedera-mirror-test/k6/src/rest/test/accountsIdTimestampLte.js
+@@ -0,0 +1,34 @@
++/*
++ * Copyright (C) 2019-2023 Hedera Hashgraph, LLC
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++import http from 'k6/http';
++
++import {isSuccess, RestTestScenarioBuilder} from '../libex/common.js';
++
++const urlTag = '/accounts/{accountId}?timestamp=lte:{timestamp}';
++
++const {options, run, setup} = new RestTestScenarioBuilder()
++  .name('accountsIdTimestampLte') // use unique scenario name among all tests
++  .tags({url: urlTag})
++  .request((testParameters) => {
++    const url = `${testParameters['BASE_URL_PREFIX']}/accounts/${testParameters['DEFAULT_ACCOUNT_ID']}?timestamp=lte:${testParameters['DEFAULT_ACCOUNT_ID_TIMESTAMP']}`;
++    return http.get(url);
++  })
++  .requiredParameters('DEFAULT_ACCOUNT_ID', 'DEFAULT_ACCOUNT_ID_TIMESTAMP')
++  .check('Accounts Id LTE OK', isSuccess)
++  .build();
++
++export {options, run, setup};
+diff --git a/hedera-mirror-test/k6/src/rest/test/index.js b/hedera-mirror-test/k6/src/rest/test/index.js
+index fb5a8e7bf03..36103dcf3f2 100644
+--- a/hedera-mirror-test/k6/src/rest/test/index.js
++++ b/hedera-mirror-test/k6/src/rest/test/index.js
+@@ -26,6 +26,7 @@ import * as accountsBalanceNe from './accountsBalanceNe.js';
+ import * as accountsCryptoAllowance from './accountsCryptoAllowance.js';
+ import * as accountsCryptoAllowanceSpender from './accountsCryptoAllowanceSpender.js';
+ import * as accountsId from './accountsId.js';
++import * as accountsIdTimestampLte from './accountsIdTimestampLte.js';
+ import * as accountsIdNe from './accountsIdNe.js';
+ import * as accountsNfts from './accountsNfts.js';
+ import * as accountsTokens from './accountsTokens.js';
+@@ -85,6 +86,7 @@ const tests = {
+   accountsCryptoAllowanceSpender,
+   accountsId,
+   accountsIdNe,
++  accountsIdTimestampLte,
+   accountsNfts,
+   accountsTokens,
+   accountsTokenAllowance,

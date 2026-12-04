@@ -1,0 +1,14 @@
+{
+  "id": "github__axelarnetwork__axelar-amplifier__pull_671__comment_1823219669__complexity",
+  "repo": "axelarnetwork/axelar-amplifier",
+  "start_sha": "d5b5cad65e0ebe982e49f51db387d6abc8878cd8",
+  "locality": {
+    "diff_hunk": "@@ -107,6 +140,89 @@ pub fn load_all_its_contracts(\n         .collect::<Result<HashMap<_, _>, _>>()?)\n }\n \n+pub fn save_token_info(\n+    storage: &mut dyn Storage,\n+    chain: ChainNameRaw,\n+    token_id: TokenId,\n+    is_origin_chain: bool,\n+    track_balance: bool,",
+    "line": 148,
+    "path": "contracts/interchain-token-service/src/state.rs",
+    "start_line": 147
+  },
+  "category": "complexity",
+  "task_instruction": "again, this is so hard to follow, try to encode it into the actual types",
+  "inferred_language": "Rust"
+}

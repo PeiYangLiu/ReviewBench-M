@@ -1,0 +1,1932 @@
+diff --git a/include/mqt-core/dd/DDpackageConfig.hpp b/include/mqt-core/dd/DDpackageConfig.hpp
+index 5acc6b49a7f..ee7b7a5dfb9 100644
+--- a/include/mqt-core/dd/DDpackageConfig.hpp
++++ b/include/mqt-core/dd/DDpackageConfig.hpp
+@@ -45,7 +45,7 @@ struct DDPackageConfig {
+ };
+ 
+ struct StochasticNoiseSimulatorDDPackageConfig : public dd::DDPackageConfig {
+-  static constexpr std::size_t STOCHASTIC_CACHE_OPS = qc::OpType::OpCount;
++  static constexpr std::size_t STOCHASTIC_CACHE_OPS = qc::OpType::OpTypeEnd;
+ 
+   static constexpr std::size_t CT_VEC_ADD_MAG_NBUCKET = 1U;
+   static constexpr std::size_t CT_MAT_ADD_MAG_NBUCKET = 1U;
+diff --git a/include/mqt-core/dd/GateMatrixDefinitions.hpp b/include/mqt-core/dd/GateMatrixDefinitions.hpp
+index 685f81d4ec1..781b520b16f 100644
+--- a/include/mqt-core/dd/GateMatrixDefinitions.hpp
++++ b/include/mqt-core/dd/GateMatrixDefinitions.hpp
+@@ -10,31 +10,27 @@
+ #pragma once
+ 
+ #include "dd/DDDefinitions.hpp"
++#include "ir/operations/OpType.hpp"
+ 
+ #include <cmath>
+ #include <complex>
++#include <unordered_map>
++#include <vector>
+ 
+ namespace dd {
+ 
+ // Gate matrices
+-constexpr GateMatrix I_MAT{1, 0, 0, 1};
+-constexpr GateMatrix H_MAT{SQRT2_2, SQRT2_2, SQRT2_2, -SQRT2_2};
+-constexpr GateMatrix X_MAT{0, 1, 1, 0};
+-constexpr GateMatrix Y_MAT{0, {0, -1}, {0, 1}, 0};
+-constexpr GateMatrix Z_MAT{1, 0, 0, -1};
+-constexpr GateMatrix S_MAT{1, 0, 0, {0, 1}};
+-constexpr GateMatrix SDG_MAT{1, 0, 0, {0, -1}};
+-constexpr GateMatrix T_MAT{1, 0, 0, {SQRT2_2, SQRT2_2}};
+-constexpr GateMatrix TDG_MAT{1, 0, 0, {SQRT2_2, -SQRT2_2}};
+-constexpr GateMatrix SX_MAT{
+-    std::complex{0.5, 0.5}, {0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}};
+-constexpr GateMatrix SXDG_MAT{
+-    std::complex{0.5, -0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, -0.5}};
+-constexpr GateMatrix V_MAT{SQRT2_2, {0, -SQRT2_2}, {0, -SQRT2_2}, SQRT2_2};
+-constexpr GateMatrix VDG_MAT{SQRT2_2, {0, SQRT2_2}, {0, SQRT2_2}, SQRT2_2};
+ constexpr GateMatrix MEAS_ZERO_MAT{1, 0, 0, 0};
+ constexpr GateMatrix MEAS_ONE_MAT{0, 0, 0, 1};
+ 
++extern const std::unordered_map<qc::OpType,
++                                GateMatrix (*const)(const std::vector<fp>&)>
++    MATS_GENERATORS;
++
++extern const std::unordered_map<qc::OpType, TwoQubitGateMatrix (*const)(
++                                                const std::vector<fp>&)>
++    TWO_GATE_MATS_GENERATORS;
++
+ inline GateMatrix uMat(const fp lambda, const fp phi, const fp theta) {
+   return GateMatrix{{{std::cos(theta / 2.), 0.},
+                      {-std::cos(lambda) * std::sin(theta / 2.),
+@@ -78,36 +74,6 @@ inline GateMatrix rzMat(const fp lambda) {
+                      {std::cos(lambda / 2.), std::sin(lambda / 2.)}}};
+ }
+ 
+-constexpr TwoQubitGateMatrix CX_MAT{
+-    {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0, 1}, {0, 0, 1, 0}}};
+-
+-constexpr TwoQubitGateMatrix CZ_MAT{
+-    {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, -1}}};
+-
+-constexpr TwoQubitGateMatrix SWAP_MAT{
+-    {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, 1, 0, 0}, {0, 0, 0, 1}}};
+-
+-constexpr TwoQubitGateMatrix ISWAP_MAT{
+-    {{1, 0, 0, 0}, {0, 0, {0, 1}, 0}, {0, {0, 1}, 0, 0}, {0, 0, 0, 1}}};
+-
+-constexpr TwoQubitGateMatrix ISWAPDG_MAT{
+-    {{1, 0, 0, 0}, {0, 0, {0, -1}, 0}, {0, {0, -1}, 0, 0}, {0, 0, 0, 1}}};
+-
+-constexpr TwoQubitGateMatrix ECR_MAT{
+-    {{0, 0, SQRT2_2, {0, SQRT2_2}},
+-     {0, 0, {0, SQRT2_2}, SQRT2_2},
+-     {SQRT2_2, {0, -SQRT2_2}, 0, 0},
+-     {std::complex{0., -SQRT2_2}, SQRT2_2, 0, 0}}};
+-
+-constexpr TwoQubitGateMatrix DCX_MAT{
+-    {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}, {0, 1, 0, 0}}};
+-
+-constexpr TwoQubitGateMatrix PERES_MAT{
+-    {{0, 0, 0, 1}, {0, 0, 1, 0}, {1, 0, 0, 0}, {0, 1, 0, 0}}};
+-
+-constexpr TwoQubitGateMatrix PERESDG_MAT{
+-    {{0, 0, 1, 0}, {0, 0, 0, 1}, {0, 1, 0, 0}, {1, 0, 0, 0}}};
+-
+ inline TwoQubitGateMatrix rxxMat(const fp theta) {
+   const auto cosTheta = std::cos(theta / 2.);
+   const auto sinTheta = std::sin(theta / 2.);
+@@ -174,4 +140,15 @@ inline TwoQubitGateMatrix xxPlusYYMat(const fp theta, const fp beta = 0.) {
+        {0, {-sinBeta * sinTheta, -cosBeta * sinTheta}, cosTheta, 0},
+        {0, 0, 0, 1}}};
+ }
++
++inline GateMatrix opToSingleGateMatrix(qc::OpType t,
++                                       const std::vector<fp>& params = {}) {
++  return MATS_GENERATORS.at(t)(params);
++}
++
++inline TwoQubitGateMatrix
++opToTwoQubitGateMatrix(qc::OpType t, const std::vector<fp>& params = {}) {
++  return TWO_GATE_MATS_GENERATORS.at(t)(params);
++}
++
+ } // namespace dd
+diff --git a/include/mqt-core/dd/Operations.hpp b/include/mqt-core/dd/Operations.hpp
+index 08604b8ca7d..5db86590c44 100644
+--- a/include/mqt-core/dd/Operations.hpp
++++ b/include/mqt-core/dd/Operations.hpp
+@@ -34,83 +34,99 @@
+ #include <vector>
+ 
+ namespace dd {
+-// single-target Operations
+-template <class Config>
+-qc::MatrixDD
+-getStandardOperationDD(const qc::StandardOperation* op, Package<Config>& dd,
+-                       const qc::Controls& controls, const qc::Qubit target,
+-                       const bool inverse) {
+-  GateMatrix gm;
+ 
+-  const auto type = op->getType();
++inline std::pair<qc::OpType, std::vector<fp>>
++getOperationParameters(const qc::StandardOperation* op, qc::Qubit* target0,
++                       qc::Qubit* target1, bool inverse) {
++  auto type = op->getType();
+   const auto& parameter = op->getParameter();
+ 
+   switch (type) {
++  // self-inverse Operations
+   case qc::I:
+-    gm = I_MAT;
+-    break;
+   case qc::H:
+-    gm = H_MAT;
+-    break;
+   case qc::X:
+-    gm = X_MAT;
+-    break;
+   case qc::Y:
+-    gm = Y_MAT;
+-    break;
+   case qc::Z:
+-    gm = Z_MAT;
+-    break;
++  case qc::SWAP:
++  case qc::ECR:
++    return {type, {}};
++  // inverse by using the inverse type
++  case qc::iSWAP:
++  case qc::iSWAPdg:
++  case qc::Peres:
++  case qc::Peresdg:
+   case qc::S:
+-    gm = inverse ? SDG_MAT : S_MAT;
+-    break;
+   case qc::Sdg:
+-    gm = inverse ? S_MAT : SDG_MAT;
+-    break;
+   case qc::T:
+-    gm = inverse ? TDG_MAT : T_MAT;
+-    break;
+   case qc::Tdg:
+-    gm = inverse ? T_MAT : TDG_MAT;
+-    break;
+   case qc::V:
+-    gm = inverse ? VDG_MAT : V_MAT;
+-    break;
+   case qc::Vdg:
+-    gm = inverse ? V_MAT : VDG_MAT;
+-    break;
+-  case qc::U:
+-    gm = inverse ? uMat(-parameter[1U], -parameter[2U], -parameter[0U])
+-                 : uMat(parameter[2U], parameter[1U], parameter[0U]);
+-    break;
+-  case qc::U2:
+-    gm = inverse ? u2Mat(-parameter[0U] + PI, -parameter[1U] - PI)
+-                 : u2Mat(parameter[1U], parameter[0U]);
+-    break;
+-  case qc::P:
+-    gm = inverse ? pMat(-parameter[0U]) : pMat(parameter[0U]);
+-    break;
+   case qc::SX:
+-    gm = inverse ? SXDG_MAT : SX_MAT;
+-    break;
+   case qc::SXdg:
+-    gm = inverse ? SX_MAT : SXDG_MAT;
+-    break;
++    if (inverse) {
++      type = static_cast<qc::OpType>(+type ^ qc::OpTypeInv);
++    }
++    return {type, {}};
++  // inverse by negating the parameter
++  case qc::RXX:
++  case qc::RYY:
++  case qc::RZZ:
++  case qc::RZX:
+   case qc::RX:
+-    gm = inverse ? rxMat(-parameter[0U]) : rxMat(parameter[0U]);
+-    break;
+   case qc::RY:
+-    gm = inverse ? ryMat(-parameter[0U]) : ryMat(parameter[0U]);
+-    break;
+   case qc::RZ:
+-    gm = inverse ? rzMat(-parameter[0U]) : rzMat(parameter[0U]);
+-    break;
++  case qc::P:
++    if (inverse) {
++      return {type, {-parameter[0U]}};
++    }
++    return {type, {parameter[0U]}};
++  // inverse by negating the first of two parameter
++  case qc::XXminusYY:
++  case qc::XXplusYY:
++    if (inverse) {
++      return {type, {-parameter[0U], parameter[1U]}};
++    }
++    return {type, {parameter[0U], parameter[1U]}};
++
++  case qc::DCX:
++    if (inverse) {
++      if (target0 == nullptr || target1 == nullptr) {
++        throw qc::QFRException("Invalid target qubits for DCX");
++      }
++
++      // DCX is not self-inverse, but the inverse is just swapping the targets
++      std::swap(*target0, *target1);
++    }
++    return {type, {}};
++
++  case qc::U:
++    if (inverse) {
++      return {type, {-parameter[1U], -parameter[2U], -parameter[0U]}};
++    }
++
++    return {type, {parameter[2U], parameter[1U], parameter[0U]}};
++  case qc::U2:
++    if (inverse) {
++      return {type, {-parameter[1U] + PI, -parameter[1U] - PI}};
++    }
++    return {type, {parameter[1U], parameter[1U]}};
+   default:
+     std::ostringstream oss{};
+-    oss << "DD for gate" << op->getName() << " not available!";
++    oss << "DD for gate " << op->getName() << " not available!";
+     throw qc::QFRException(oss.str());
+   }
+-  return dd.makeGateDD(gm, controls, target);
++}
++
++// single-target Operations
++template <class Config>
++qc::MatrixDD getStandardOperationDD(const qc::StandardOperation* op,
++                                    Package<Config>& dd,
++                                    const qc::Controls& controls,
++                                    qc::Qubit target, const bool inverse) {
++  auto [type, params] = getOperationParameters(op, &target, nullptr, inverse);
++
++  return dd.makeGateDD(opToSingleGateMatrix(type, params), controls, target);
+ }
+ 
+ // two-target Operations
+@@ -119,64 +135,10 @@ qc::MatrixDD
+ getStandardOperationDD(const qc::StandardOperation* op, Package<Config>& dd,
+                        const qc::Controls& controls, qc::Qubit target0,
+                        qc::Qubit target1, const bool inverse) {
+-  const auto type = op->getType();
+-  const auto& parameter = op->getParameter();
+-
+-  if (type == qc::DCX && inverse) {
+-    // DCX is not self-inverse, but the inverse is just swapping the targets
+-    std::swap(target0, target1);
+-  }
+-
+-  TwoQubitGateMatrix gm;
+-  switch (type) {
+-  case qc::SWAP:
+-    gm = SWAP_MAT;
+-    break;
+-  case qc::iSWAP:
+-    gm = inverse ? ISWAPDG_MAT : ISWAP_MAT;
+-    break;
+-  case qc::iSWAPdg:
+-    gm = inverse ? ISWAP_MAT : ISWAPDG_MAT;
+-    break;
+-  case qc::Peres:
+-    gm = inverse ? PERESDG_MAT : PERES_MAT;
+-    break;
+-  case qc::Peresdg:
+-    gm = inverse ? PERES_MAT : PERESDG_MAT;
+-    break;
+-  case qc::DCX:
+-    gm = DCX_MAT;
+-    break;
+-  case qc::ECR:
+-    gm = ECR_MAT;
+-    break;
+-  case qc::RXX:
+-    gm = inverse ? rxxMat(-parameter[0U]) : rxxMat(parameter[0U]);
+-    break;
+-  case qc::RYY:
+-    gm = inverse ? ryyMat(-parameter[0U]) : ryyMat(parameter[0U]);
+-    break;
+-  case qc::RZZ:
+-    gm = inverse ? rzzMat(-parameter[0U]) : rzzMat(parameter[0U]);
+-    break;
+-  case qc::RZX:
+-    gm = inverse ? rzxMat(-parameter[0U]) : rzxMat(parameter[0U]);
+-    break;
+-  case qc::XXminusYY:
+-    gm = inverse ? xxMinusYYMat(-parameter[0U], parameter[1U])
+-                 : xxMinusYYMat(parameter[0U], parameter[1U]);
+-    break;
+-  case qc::XXplusYY:
+-    gm = inverse ? xxPlusYYMat(-parameter[0U], parameter[1U])
+-                 : xxPlusYYMat(parameter[0U], parameter[1U]);
+-    break;
+-  default:
+-    std::ostringstream oss{};
+-    oss << "DD for gate " << op->getName() << " not available!";
+-    throw qc::QFRException(oss.str());
+-  }
++  auto [type, params] = getOperationParameters(op, &target0, &target1, inverse);
+ 
+-  return dd.makeTwoQubitGateDD(gm, controls, target0, target1);
++  return dd.makeTwoQubitGateDD(opToTwoQubitGateMatrix(type, params), controls,
++                               target0, target1);
+ }
+ 
+ // The methods with a permutation parameter apply these Operations according to
+@@ -392,7 +354,8 @@ void changePermutation(DDType& on, qc::Permutation& from,
+ 
+     // swap i and j
+     auto saved = on;
+-    const auto swapDD = dd.makeTwoQubitGateDD(SWAP_MAT, from.at(i), from.at(j));
++    const auto swapDD = dd.makeTwoQubitGateDD(opToTwoQubitGateMatrix(qc::SWAP),
++                                              from.at(i), from.at(j));
+     if constexpr (std::is_same_v<DDType, qc::VectorDD>) {
+       on = dd.multiply(swapDD, on);
+     } else {
+diff --git a/include/mqt-core/ir/operations/OpType.hpp b/include/mqt-core/ir/operations/OpType.hpp
+index 11ab492f0d8..f02f44d3daf 100644
+--- a/include/mqt-core/ir/operations/OpType.hpp
++++ b/include/mqt-core/ir/operations/OpType.hpp
+@@ -9,7 +9,6 @@
+ 
+ #pragma once
+ 
+-#include <array>
+ #include <cstdint>
+ #include <iostream>
+ #include <stdexcept>
+@@ -17,165 +16,39 @@
+ #include <unordered_map>
+ 
+ namespace qc {
++
++enum OpTypeFlags : uint8_t {
++  OpTypeNone = 0b00,
++  OpTypeInv = 0b01,
++  OpTypeDiag = 0b10,
++};
++
++constexpr static unsigned NUM_OP_TYPE_FLAG_BITS = 2;
++
+ // Natively supported operations of the QFR library
+ enum OpType : std::uint8_t {
+-  None,
+-  // Standard Operations
+-  GPhase,
+-  I,
+-  Barrier,
+-  H,
+-  X,
+-  Y,
+-  Z,
+-  S,
+-  Sdg,
+-  T,
+-  Tdg,
+-  V,
+-  Vdg,
+-  U,
+-  U2,
+-  P,
+-  SX,
+-  SXdg,
+-  RX,
+-  RY,
+-  RZ,
+-  SWAP,
+-  iSWAP,   // NOLINT (readability-identifier-naming)
+-  iSWAPdg, // NOLINT (readability-identifier-naming)
+-  Peres,
+-  Peresdg,
+-  DCX,
+-  ECR,
+-  RXX,
+-  RYY,
+-  RZZ,
+-  RZX,
+-  XXminusYY,
+-  XXplusYY,
+-  // Compound Operation
+-  Compound,
+-  // Non Unitary Operations
+-  Measure,
+-  Reset,
+-  Teleportation,
+-  // Classically-controlled Operation
+-  ClassicControlled,
+-  // Noise operations
+-  ATrue,
+-  AFalse,
+-  MultiATrue,
+-  MultiAFalse,
+-  // Neutral atom shuttling operations
+-  Move,
+-  AodActivate,
+-  AodDeactivate,
+-  AodMove,
+-  // Number of OpTypes (needs to be last in the enum)
+-  OpCount,
++#define HANDLE_OP_TYPE(N, id, flags, repr)                                     \
++  id = ((N) << (NUM_OP_TYPE_FLAG_BITS)) | (flags),
++#define LAST_OP_TYPE(N) OpTypeEnd = (N) << (NUM_OP_TYPE_FLAG_BITS),
++#include "OpType.inc"
++#undef HANDLE_OP_TYPE
++#undef LAST_OP_TYPE
+ };
+ 
+-/// Enumeration of diagonal gates
+-static constexpr std::array<OpType, 10> DIAGONAL_GATES = {
+-    Barrier, I, Z, S, Sdg, T, Tdg, P, RZ, RZZ};
+-
+ inline std::string toString(const OpType& opType) {
+-  switch (opType) {
+-  case None:
+-    return "none";
+-  case GPhase:
+-    return "gphase";
+-  case I:
+-    return "i";
+-  case H:
+-    return "h";
+-  case X:
+-    return "x";
+-  case Y:
+-    return "y";
+-  case Z:
+-    return "z";
+-  case S:
+-    return "s";
+-  case Sdg:
+-    return "sdg";
+-  case T:
+-    return "t";
+-  case Tdg:
+-    return "tdg";
+-  case V:
+-    return "v";
+-  case Vdg:
+-    return "vdg";
+-  case U:
+-    return "u";
+-  case U2:
+-    return "u2";
+-  case P:
+-    return "p";
+-  case SX:
+-    return "sx";
+-  case SXdg:
+-    return "sxdg";
+-  case RX:
+-    return "rx";
+-  case RY:
+-    return "ry";
+-  case RZ:
+-    return "rz";
+-  case SWAP:
+-    return "swap";
+-  case iSWAP:
+-    return "iswap";
+-  case iSWAPdg:
+-    return "iswapdg";
+-  case Peres:
+-    return "peres";
+-  case Peresdg:
+-    return "peresdg";
+-  case DCX:
+-    return "dcx";
+-  case ECR:
+-    return "ecr";
+-  case RXX:
+-    return "rxx";
+-  case RYY:
+-    return "ryy";
+-  case RZZ:
+-    return "rzz";
+-  case RZX:
+-    return "rzx";
+-  case XXminusYY:
+-    return "xx_minus_yy";
+-  case XXplusYY:
+-    return "xx_plus_yy";
+-  case Compound:
+-    return "compound";
+-  case Measure:
+-    return "measure";
+-  case Reset:
+-    return "reset";
+-  case Barrier:
+-    return "barrier";
+-  case Teleportation:
+-    return "teleportation";
+-  case ClassicControlled:
+-    return "classic_controlled";
+-  case Move:
+-    return "move";
+-  case AodActivate:
+-    return "aod_activate";
+-  case AodDeactivate:
+-    return "aod_deactivate";
+-  case AodMove:
+-    return "aod_move";
+-  // GCOV_EXCL_START
+-  default:
++  static const std::unordered_map<OpType, const char*> OP_NAMES{
++#define HANDLE_OP_TYPE(N, id, flags, repr) {id, repr},
++#define LAST_OP_TYPE(N)
++#include "OpType.inc"
++#undef HANDLE_OP_TYPE
++#undef LAST_OP_TYPE
++  };
++
++  if (OP_NAMES.find(opType) == OP_NAMES.end() ||
++      OP_NAMES.at(opType) == nullptr) {
+     throw std::invalid_argument("Invalid OpType!");
+-    // GCOV_EXCL_STOP
+   }
++  return OP_NAMES.at(opType);
+ }
+ 
+ /**
+@@ -216,7 +89,7 @@ inline std::string shortName(const OpType& opType) {
+   }
+ }
+ 
+-[[nodiscard]] inline bool isTwoQubitGate(const OpType& opType) {
++[[nodiscard]] constexpr bool isTwoQubitGate(const OpType& opType) {
+   switch (opType) {
+   case SWAP:
+   case iSWAP:
+@@ -237,7 +110,7 @@ inline std::string shortName(const OpType& opType) {
+   }
+ }
+ 
+-[[nodiscard]] inline auto isSingleQubitGate(const qc::OpType& type) {
++[[nodiscard]] constexpr bool isSingleQubitGate(const qc::OpType& type) {
+   switch (type) {
+   case U:
+   case U2:
+diff --git a/include/mqt-core/ir/operations/OpType.inc b/include/mqt-core/ir/operations/OpType.inc
+new file mode 100644
+index 00000000000..59feeb03f52
+--- /dev/null
++++ b/include/mqt-core/ir/operations/OpType.inc
+@@ -0,0 +1,75 @@
++/*
++ * Copyright (c) 2024 Chair for Design Automation, TUM
++ * All rights reserved.
++ *
++ * SPDX-License-Identifier: MIT
++ *
++ * Licensed under the MIT License
++ */
++
++HANDLE_OP_TYPE(0, None, 0, "none")
++
++// Standard Operations
++HANDLE_OP_TYPE(1, GPhase, 0, "gphase")
++HANDLE_OP_TYPE(2, I, OpTypeDiag, "i")
++HANDLE_OP_TYPE(3, Barrier, OpTypeDiag, "barrier")
++HANDLE_OP_TYPE(4, H, OpTypeNone, "h")
++HANDLE_OP_TYPE(5, X, OpTypeNone, "x")
++HANDLE_OP_TYPE(6, Y, OpTypeNone, "y")
++HANDLE_OP_TYPE(7, Z, OpTypeDiag, "z")
++HANDLE_OP_TYPE(8, S, OpTypeDiag, "s")
++HANDLE_OP_TYPE(8, Sdg, OpTypeDiag | OpTypeInv, "sdg")
++HANDLE_OP_TYPE(9, T, OpTypeDiag, "t")
++HANDLE_OP_TYPE(9, Tdg, OpTypeDiag | OpTypeInv, "tdg")
++HANDLE_OP_TYPE(10, V, OpTypeNone, "v")
++HANDLE_OP_TYPE(10, Vdg, OpTypeInv, "vdg")
++HANDLE_OP_TYPE(11, U, OpTypeNone, "u")
++HANDLE_OP_TYPE(12, U2, OpTypeNone, "u2")
++HANDLE_OP_TYPE(13, P, OpTypeDiag, "p")
++HANDLE_OP_TYPE(14, SX, OpTypeNone, "sx")
++HANDLE_OP_TYPE(14, SXdg, OpTypeInv, "sxdg")
++HANDLE_OP_TYPE(15, RX, OpTypeNone, "rx")
++HANDLE_OP_TYPE(16, RY, OpTypeNone, "ry")
++HANDLE_OP_TYPE(17, RZ, OpTypeDiag, "rz")
++HANDLE_OP_TYPE(18, SWAP, OpTypeNone, "swap")
++HANDLE_OP_TYPE(19, iSWAP, OpTypeNone,   "iswap")
++HANDLE_OP_TYPE(19, iSWAPdg, OpTypeInv, "iswapdg")
++HANDLE_OP_TYPE(20, Peres, OpTypeNone, "peres")
++HANDLE_OP_TYPE(20, Peresdg, OpTypeInv, "peresdg")
++HANDLE_OP_TYPE(21, DCX, OpTypeNone, "dcx")
++HANDLE_OP_TYPE(22, ECR, OpTypeNone, "ecr")
++HANDLE_OP_TYPE(23, RXX, OpTypeNone, "rxx")
++HANDLE_OP_TYPE(24, RYY, OpTypeNone, "ryy")
++HANDLE_OP_TYPE(25, RZZ, OpTypeDiag, "rzz")
++HANDLE_OP_TYPE(26, RZX, OpTypeNone, "rzx")
++HANDLE_OP_TYPE(27, XXminusYY, OpTypeNone, "xx_minus_yy")
++HANDLE_OP_TYPE(28, XXplusYY, OpTypeNone, "xx_plus_yy")
++
++// Compound Operation
++HANDLE_OP_TYPE(29, Compound, OpTypeNone, "compound")
++
++// Non Unitary Operations
++HANDLE_OP_TYPE(30, Measure, OpTypeNone, "measure")
++HANDLE_OP_TYPE(31, Reset, OpTypeNone, "reset")
++HANDLE_OP_TYPE(32, Teleportation, OpTypeNone, "teleportation")
++
++// Classically-controlled Operation
++HANDLE_OP_TYPE(33, ClassicControlled, OpTypeNone, "classic_controlled")
++
++// Noise operations
++HANDLE_OP_TYPE(34, ATrue, 0, nullptr)
++HANDLE_OP_TYPE(35, AFalse, 0, nullptr)
++HANDLE_OP_TYPE(36, MultiATrue, 0, nullptr)
++HANDLE_OP_TYPE(37, MultiAFalse, 0, nullptr)
++
++// Neutral atom shuttling operations
++HANDLE_OP_TYPE(38, Move, 0, "move")
++HANDLE_OP_TYPE(39, AodActivate, 0, "aod_activate")
++HANDLE_OP_TYPE(40, AodDeactivate, 0, "aod_deactivate")
++HANDLE_OP_TYPE(41, AodMove, 0, "aod_move")
++
++LAST_OP_TYPE(42)
++
++
++#undef OpTypeInv
++#undef OpTypeDiag
+diff --git a/include/mqt-core/ir/operations/Operation.hpp b/include/mqt-core/ir/operations/Operation.hpp
+index 99c19c8925f..18336205386 100644
+--- a/include/mqt-core/ir/operations/Operation.hpp
++++ b/include/mqt-core/ir/operations/Operation.hpp
+@@ -14,8 +14,6 @@
+ #include "Definitions.hpp"
+ #include "OpType.hpp"
+ 
+-#include <algorithm>
+-#include <array>
+ #include <cstring>
+ #include <functional>
+ #include <iostream>
+@@ -140,8 +138,8 @@ class Operation {
+   [[nodiscard]] virtual bool isSymbolicOperation() const { return false; }
+ 
+   [[nodiscard]] virtual auto isDiagonalGate() const -> bool {
+-    return std::find(DIAGONAL_GATES.begin(), DIAGONAL_GATES.end(), type) !=
+-           DIAGONAL_GATES.end();
++    // the second bit in the type is a flag that is set for diagonal gates
++    return (+type & OpTypeDiag) != 0;
+   }
+ 
+   [[nodiscard]] virtual auto isSingleQubitGate() const -> bool {
+diff --git a/src/circuit_optimizer/CircuitOptimizer.cpp b/src/circuit_optimizer/CircuitOptimizer.cpp
+index 36c66bac4c2..22a6d170cd5 100644
+--- a/src/circuit_optimizer/CircuitOptimizer.cpp
++++ b/src/circuit_optimizer/CircuitOptimizer.cpp
+@@ -17,7 +17,6 @@
+ #include "ir/operations/StandardOperation.hpp"
+ 
+ #include <algorithm>
+-#include <array>
+ #include <cassert>
+ #include <cstddef>
+ #include <cstdint>
+@@ -367,8 +366,7 @@ void removeDiagonalGatesBeforeMeasureRecursive(
+ bool removeDiagonalGate(DAG& dag, DAGReverseIterators& dagIterators, Qubit idx,
+                         DAGReverseIterator& it, qc::Operation* op) {
+   // not a diagonal gate
+-  if (std::find(DIAGONAL_GATES.begin(), DIAGONAL_GATES.end(), op->getType()) ==
+-      DIAGONAL_GATES.end()) {
++  if (!op->isDiagonalGate()) {
+     it = dag.at(idx).rend();
+     return false;
+   }
+diff --git a/src/dd/GateMatrixDefinitions.cpp b/src/dd/GateMatrixDefinitions.cpp
+new file mode 100644
+index 00000000000..8c277affeff
+--- /dev/null
++++ b/src/dd/GateMatrixDefinitions.cpp
+@@ -0,0 +1,67 @@
++/*
++ * Copyright (c) 2024 Chair for Design Automation, TUM
++ * All rights reserved.
++ *
++ * SPDX-License-Identifier: MIT
++ *
++ * Licensed under the MIT License
++ */
++
++#include "dd/GateMatrixDefinitions.hpp"
++
++#include "dd/DDDefinitions.hpp"
++#include "ir/operations/OpType.hpp"
++
++#include <complex>
++#include <unordered_map>
++#include <vector>
++
++namespace dd {
++
++const std::unordered_map<qc::OpType,
++                         GateMatrix (*const)(const std::vector<fp>&)>
++    MATS_GENERATORS{{
++        // clang-format off
++        {qc::I,   [](const std::vector<fp>&) -> GateMatrix { return {1, 0, 0, 1}; }},
++        {qc::H,   [](const std::vector<fp>&) -> GateMatrix { return {SQRT2_2, SQRT2_2, SQRT2_2, -SQRT2_2}; }},
++        {qc::X,   [](const std::vector<fp>&) -> GateMatrix { return {0, 1, 1, 0}; }},
++        {qc::Y,   [](const std::vector<fp>&) -> GateMatrix { return {0, {0, -1}, {0, 1}, 0}; }},
++        {qc::Z,   [](const std::vector<fp>&) -> GateMatrix { return {1, 0, 0, -1}; }},
++        {qc::S,   [](const std::vector<fp>&) -> GateMatrix { return {1, 0, 0, {0, 1}}; }},
++        {qc::Sdg, [](const std::vector<fp>&) -> GateMatrix { return {1, 0, 0, {0, -1}}; }},
++        {qc::T,   [](const std::vector<fp>&) -> GateMatrix { return {1, 0, 0, {SQRT2_2, SQRT2_2}}; }},
++        {qc::Tdg, [](const std::vector<fp>&) -> GateMatrix { return {1, 0, 0, {SQRT2_2, -SQRT2_2}}; }},
++        {qc::SX,  [](const std::vector<fp>&) -> GateMatrix { return {std::complex{0.5, 0.5}, std::complex{0.5, -0.5}, std::complex{0.5, -0.5}, std::complex{0.5, 0.5}}; }},
++        {qc::SXdg,[](const std::vector<fp>&) -> GateMatrix { return {std::complex{0.5, -0.5}, std::complex{0.5, 0.5}, std::complex{0.5, 0.5}, std::complex{0.5, -0.5}}; }},
++        {qc::V,   [](const std::vector<fp>&) -> GateMatrix { return {SQRT2_2, {0., -SQRT2_2}, {0., -SQRT2_2}, SQRT2_2}; }},
++        {qc::Vdg, [](const std::vector<fp>&) -> GateMatrix { return {SQRT2_2, {0., SQRT2_2}, {0., SQRT2_2}, SQRT2_2}; }},
++        {qc::U,   [](const std::vector<fp>& params){ return uMat(params[0], params[1], params[2]); }},
++        {qc::U2,  [](const std::vector<fp>& params){ return u2Mat(params[0], params[1]); }},
++        {qc::P,   [](const std::vector<fp>& params){ return pMat(params[0]); }},
++        {qc::RX,  [](const std::vector<fp>& params){ return rxMat(params[0]); }},
++        {qc::RY,  [](const std::vector<fp>& params){ return ryMat(params[0]); }},
++        {qc::RZ,  [](const std::vector<fp>& params){ return rzMat(params[0]); }},
++        // clang-format on
++    }};
++
++const std::unordered_map<qc::OpType,
++                         TwoQubitGateMatrix (*const)(const std::vector<fp>&)>
++    TWO_GATE_MATS_GENERATORS{
++        // clang-format off
++        {qc::SWAP,      [](const std::vector<fp>&) -> TwoQubitGateMatrix {return {{ {1, 0, 0, 0}, {0, 0, 1, 0}, {0, 1, 0, 0}, {0, 0, 0, 1}}}; }},
++        {qc::iSWAP,     [](const std::vector<fp>&) -> TwoQubitGateMatrix {return {{ {1, 0, 0, 0}, {0, 0, {0, 1}, 0}, {0, {0, 1}, 0, 0}, {0, 0, 0, 1}}}; }},
++        {qc::iSWAPdg,   [](const std::vector<fp>&) -> TwoQubitGateMatrix {return {{ {1, 0, 0, 0}, {0, 0, {0, -1},0}, {0, {0, -1}, 0, 0}, {0, 0, 0, 1}}}; }},
++        {qc::ECR,       [](const std::vector<fp>&) -> TwoQubitGateMatrix {return {{ {0, 0, SQRT2_2, {0, SQRT2_2}}, {0, 0, {0, SQRT2_2}, SQRT2_2}, {SQRT2_2, {0, -SQRT2_2}, 0, 0}, {std::complex{0., -SQRT2_2}, SQRT2_2, 0, 0}}}; }},
++        {qc::DCX,       [](const std::vector<fp>&) -> TwoQubitGateMatrix {return {{{1, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}, {0, 1, 0, 0}}}; }},
++        {qc::Peres,     [](const std::vector<fp>&) -> TwoQubitGateMatrix {return {{{0, 0, 0, 1}, {0, 0, 1, 0}, {1, 0, 0, 0}, {0, 1, 0, 0}}}; }},
++        {qc::Peresdg,   [](const std::vector<fp>&) -> TwoQubitGateMatrix {return {{ {0, 0, 1, 0}, {0, 0, 0, 1}, {0, 1, 0, 0}, {1, 0, 0, 0}}}; }},
++        {qc::RXX,       [](const std::vector<fp>& params){ return rxxMat(params[0]); }},
++        {qc::RYY,       [](const std::vector<fp>& params){ return ryyMat(params[0]); }},
++        {qc::RZZ,       [](const std::vector<fp>& params){ return rzzMat(params[0]); }},
++        {qc::RZX,       [](const std::vector<fp>& params){ return rzxMat(params[0]); }},
++        {qc::XXminusYY, [](const std::vector<fp>& params){ return xxMinusYYMat(params[0], params[1]); }},
++        {qc::XXplusYY,  [](const std::vector<fp>& params){ return xxPlusYYMat(params[0], params[1]); }},
++        // clang-format on
++    };
++
++} // namespace dd
+diff --git a/src/dd/NoiseFunctionality.cpp b/src/dd/NoiseFunctionality.cpp
+index 2950d82974c..ac00844297e 100644
+--- a/src/dd/NoiseFunctionality.cpp
++++ b/src/dd/NoiseFunctionality.cpp
+@@ -180,16 +180,11 @@ mEdge StochasticNoiseFunctionality::generateNoiseOperation(
+           stackOperation(operation, target, effect, amplitudeDampingMatrix);
+       break;
+     }
+-    case (qc::X): {
+-      operation = stackOperation(operation, target, effect, X_MAT);
+-      break;
+-    }
+-    case (qc::Y): {
+-      operation = stackOperation(operation, target, effect, Y_MAT);
+-      break;
+-    }
++    case (qc::X):
++    case (qc::Y):
+     case (qc::Z): {
+-      operation = stackOperation(operation, target, effect, Z_MAT);
++      operation = stackOperation(operation, target, effect,
++                                 opToSingleGateMatrix(effect));
+       break;
+     }
+     default: {
+diff --git a/src/dd/Simulation.cpp b/src/dd/Simulation.cpp
+index be0b06a089d..cf3c68289e0 100644
+--- a/src/dd/Simulation.cpp
++++ b/src/dd/Simulation.cpp
+@@ -293,7 +293,8 @@ void extractProbabilityVectorRecursive(const QuantumComputation* qc,
+ 
+       if (RealNumber::approximatelyEquals(pone, 1.)) {
+         const qc::MatrixDD xGate =
+-            dd.makeGateDD(X_MAT, static_cast<Qubit>(permutation.at(target)));
++            dd.makeGateDD(opToSingleGateMatrix(qc::X),
++                          static_cast<Qubit>(permutation.at(target)));
+         state = dd.applyOperation(xGate, state);
+         continue;
+       }
+diff --git a/test/dd/test_edge_functionality.cpp b/test/dd/test_edge_functionality.cpp
+index e9b0695723c..b684e81c982 100644
+--- a/test/dd/test_edge_functionality.cpp
++++ b/test/dd/test_edge_functionality.cpp
+@@ -12,6 +12,7 @@
+ #include "dd/Node.hpp"
+ #include "dd/Package.hpp"
+ #include "dd/RealNumber.hpp"
++#include "ir/operations/OpType.hpp"
+ 
+ #include <cmath>
+ #include <cstddef>
+@@ -373,7 +374,7 @@ TEST(DensityMatrixFunctionality, GetValueByIndexProperDensityMatrix) {
+   const auto nqubits = 1U;
+   auto dd = std::make_unique<dd::Package<>>(nqubits);
+   auto zero = dd->makeZeroDensityOperator(nqubits);
+-  const auto op1 = dd->makeGateDD(dd::H_MAT, 0U);
++  const auto op1 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0U);
+   const auto op2 = dd->makeGateDD(dd::rzMat(dd::PI_4), 0U);
+   auto state = dd->applyOperationToDensity(zero, op1);
+   state = dd->applyOperationToDensity(state, op2);
+@@ -407,7 +408,7 @@ TEST(DensityMatrixFunctionality, GetSparseMatrixConsistency) {
+   const auto nqubits = 1U;
+   auto dd = std::make_unique<dd::Package<>>(nqubits);
+   auto zero = dd->makeZeroDensityOperator(nqubits);
+-  const auto op1 = dd->makeGateDD(dd::H_MAT, 0U);
++  const auto op1 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0U);
+   const auto op2 = dd->makeGateDD(dd::rzMat(dd::PI_4), 0U);
+   auto state = dd->applyOperationToDensity(zero, op1);
+   state = dd->applyOperationToDensity(state, op2);
+@@ -437,7 +438,7 @@ TEST(DensityMatrixFunctionality, PrintMatrix) {
+   const auto nqubits = 1U;
+   auto dd = std::make_unique<dd::Package<>>(nqubits);
+   auto zero = dd->makeZeroDensityOperator(nqubits);
+-  const auto op1 = dd->makeGateDD(dd::H_MAT, 0U);
++  const auto op1 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0U);
+   const auto op2 = dd->makeGateDD(dd::rzMat(dd::PI_4), 0U);
+   auto state = dd->applyOperationToDensity(zero, op1);
+   state = dd->applyOperationToDensity(state, op2);
+diff --git a/test/dd/test_package.cpp b/test/dd/test_package.cpp
+index 35be6a87f5c..3c9fd3eff13 100644
+--- a/test/dd/test_package.cpp
++++ b/test/dd/test_package.cpp
+@@ -7,7 +7,6 @@
+  * Licensed under the MIT License
+  */
+ 
+-#include "Definitions.hpp"
+ #include "dd/DDDefinitions.hpp"
+ #include "dd/DDpackageConfig.hpp"
+ #include "dd/Export.hpp"
+@@ -18,6 +17,7 @@
+ #include "dd/RealNumber.hpp"
+ #include "dd/statistics/PackageStatistics.hpp"
+ #include "ir/operations/Control.hpp"
++#include "ir/operations/OpType.hpp"
+ 
+ #include <array>
+ #include <cmath>
+@@ -35,7 +35,6 @@
+ #include <stdexcept>
+ #include <string>
+ #include <type_traits>
+-#include <utility>
+ #include <vector>
+ 
+ using namespace qc::literals;
+@@ -50,8 +49,8 @@ TEST(DDPackageTest, TrivialTest) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+   EXPECT_EQ(dd->qubits(), 2);
+ 
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 0);
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 0);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
+ 
+   ASSERT_EQ(hGate.getValueByPath(1, "0"), dd::SQRT2_2);
+ 
+@@ -69,8 +68,8 @@ TEST(DDPackageTest, TrivialTest) {
+ TEST(DDPackageTest, BellState) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+ 
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 1);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 1_pc, 0);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1_pc, 0);
+   auto zeroState = dd->makeZeroState(2);
+ 
+   auto bellState = dd->multiply(dd->multiply(cxGate, hGate), zeroState);
+@@ -137,13 +136,14 @@ TEST(DDPackageTest, BellState) {
+ TEST(DDPackageTest, QFTState) {
+   auto dd = std::make_unique<dd::Package<>>(3);
+ 
+-  auto h0Gate = dd->makeGateDD(dd::H_MAT, 0);
+-  auto s0Gate = dd->makeGateDD(dd::S_MAT, 1_pc, 0);
+-  auto t0Gate = dd->makeGateDD(dd::T_MAT, 2_pc, 0);
+-  auto h1Gate = dd->makeGateDD(dd::H_MAT, 1);
+-  auto s1Gate = dd->makeGateDD(dd::S_MAT, 2_pc, 1);
+-  auto h2Gate = dd->makeGateDD(dd::H_MAT, 2);
+-  auto swapGate = dd->makeTwoQubitGateDD(dd::SWAP_MAT, qc::Controls{}, 0, 2);
++  auto h0Gate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
++  auto s0Gate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::S), 1_pc, 0);
++  auto t0Gate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::T), 2_pc, 0);
++  auto h1Gate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
++  auto s1Gate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::S), 2_pc, 1);
++  auto h2Gate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 2);
++  auto swapGate = dd->makeTwoQubitGateDD(dd::opToTwoQubitGateMatrix(qc::SWAP),
++                                         qc::Controls{}, 0, 2);
+ 
+   auto qftOp = dd->multiply(s0Gate, h0Gate);
+   qftOp = dd->multiply(t0Gate, qftOp);
+@@ -262,8 +262,8 @@ TEST(DDPackageTest, QFTState) {
+ TEST(DDPackageTest, CorruptedBellState) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+ 
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 1);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 1_pc, 0);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1_pc, 0);
+   auto zeroState = dd->makeZeroState(2);
+ 
+   auto bellState = dd->multiply(dd->multiply(cxGate, hGate), zeroState);
+@@ -283,7 +283,7 @@ TEST(DDPackageTest, CorruptedBellState) {
+ TEST(DDPackageTest, NegativeControl) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+ 
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 1_nc, 0);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1_nc, 0);
+   auto zeroState = dd->makeZeroState(2);
+   auto state01 = dd->multiply(xGate, zeroState);
+   EXPECT_EQ(state01.getValueByIndex(0b01).real(), 1.);
+@@ -298,7 +298,7 @@ TEST(DDPackageTest, IdentityTrace) {
+ 
+ TEST(DDPackageTest, CNotKronTrace) {
+   auto dd = std::make_unique<dd::Package<>>(4);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 1_pc, 0);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1_pc, 0);
+   auto cxGateKron = dd->kronecker(cxGate, cxGate, 2);
+   auto fullTrace = dd->trace(cxGateKron, 4);
+   ASSERT_EQ(fullTrace, 0.25);
+@@ -313,7 +313,8 @@ TEST(DDPackageTest, PartialIdentityTrace) {
+ 
+ TEST(DDPackageTest, PartialSWapMatTrace) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+-  auto swapGate = dd->makeTwoQubitGateDD(dd::SWAP_MAT, 0, 1);
++  auto swapGate =
++      dd->makeTwoQubitGateDD(dd::opToTwoQubitGateMatrix(qc::SWAP), 0, 1);
+   auto ptr = dd->partialTrace(swapGate, {true, false});
+   auto fullTrace = dd->trace(ptr, 1);
+   auto fullTraceOriginal = dd->trace(swapGate, 2);
+@@ -331,7 +332,8 @@ TEST(DDPackageTest, PartialTraceKeepInnerQubits) {
+ 
+   const std::size_t numQubits = 8;
+   auto dd = std::make_unique<dd::Package<>>(numQubits);
+-  const auto swapGate = dd->makeTwoQubitGateDD(dd::SWAP_MAT, 0, 1);
++  const auto swapGate =
++      dd->makeTwoQubitGateDD(dd::opToTwoQubitGateMatrix(qc::SWAP), 0, 1);
+   auto swapKron = swapGate;
+   for (std::size_t i = 0; i < 3; ++i) {
+     swapKron = dd->kronecker(swapKron, swapGate, 2);
+@@ -353,7 +355,7 @@ TEST(DDPackageTest, TraceComplexity) {
+   for (std::size_t numQubits = 1; numQubits <= 10; ++numQubits) {
+     auto dd = std::make_unique<dd::Package<>>(numQubits);
+     auto& computeTable = dd->getTraceComputeTable<dd::mNode>();
+-    const auto hGate = dd->makeGateDD(dd::H_MAT, 0);
++    const auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
+     auto hKron = hGate;
+     for (std::size_t i = 0; i < numQubits - 1; ++i) {
+       hKron = dd->kronecker(hKron, hGate, 1);
+@@ -372,7 +374,7 @@ TEST(DDPackageTest, KeepBottomQubitsPartialTraceComplexity) {
+   const std::size_t numQubits = 8;
+   auto dd = std::make_unique<dd::Package<>>(numQubits);
+   auto& uniqueTable = dd->getUniqueTable<dd::mNode>();
+-  const auto hGate = dd->makeGateDD(dd::H_MAT, 0);
++  const auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
+   auto hKron = hGate;
+   for (std::size_t i = 0; i < numQubits - 1; ++i) {
+     hKron = dd->kronecker(hKron, hGate, 1);
+@@ -401,7 +403,7 @@ TEST(DDPackageTest, PartialTraceComplexity) {
+   const std::size_t numQubits = 9;
+   auto dd = std::make_unique<dd::Package<>>(numQubits);
+   auto& uniqueTable = dd->getUniqueTable<dd::mNode>();
+-  const auto hGate = dd->makeGateDD(dd::H_MAT, 0);
++  const auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
+   auto hKron = hGate;
+   for (std::size_t i = 0; i < numQubits - 2; ++i) {
+     hKron = dd->kronecker(hKron, hGate, 1);
+@@ -444,8 +446,8 @@ TEST(DDPackageTest, StateGenerationManipulation) {
+ TEST(DDPackageTest, VectorSerializationTest) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+ 
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 1);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 1_pc, 0);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1_pc, 0);
+   auto zeroState = dd->makeZeroState(2);
+ 
+   auto bellState = dd->multiply(dd->multiply(cxGate, hGate), zeroState);
+@@ -466,8 +468,8 @@ TEST(DDPackageTest, VectorSerializationTest) {
+ TEST(DDPackageTest, BellMatrix) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+ 
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 1);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 1_pc, 0);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1_pc, 0);
+ 
+   auto bellMatrix = dd->multiply(cxGate, hGate);
+ 
+@@ -552,8 +554,8 @@ TEST(DDPackageTest, BellMatrix) {
+ TEST(DDPackageTest, MatrixSerializationTest) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+ 
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 1);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 1_pc, 0);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1_pc, 0);
+ 
+   auto bellMatrix = dd->multiply(cxGate, hGate);
+ 
+@@ -573,8 +575,8 @@ TEST(DDPackageTest, MatrixSerializationTest) {
+ TEST(DDPackageTest, SerializationErrors) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+ 
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 1);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 1_pc, 0);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1_pc, 0);
+   auto zeroState = dd->makeZeroState(2);
+   auto bellState = dd->multiply(dd->multiply(cxGate, hGate), zeroState);
+ 
+@@ -623,8 +625,8 @@ TEST(DDPackageTest, SerializationErrors) {
+ 
+ TEST(DDPackageTest, Ancillaries) {
+   auto dd = std::make_unique<dd::Package<>>(4);
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 0);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 0_pc, 1);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0_pc, 1);
+   auto bellMatrix = dd->multiply(cxGate, hGate);
+ 
+   dd->incRef(bellMatrix);
+@@ -659,8 +661,8 @@ TEST(DDPackageTest, Ancillaries) {
+ 
+ TEST(DDPackageTest, GarbageVector) {
+   auto dd = std::make_unique<dd::Package<>>(4);
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 0);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 0_pc, 1);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0_pc, 1);
+   auto zeroState = dd->makeZeroState(2);
+   auto bellState = dd->multiply(dd->multiply(cxGate, hGate), zeroState);
+   std::cout << "Bell State:\n";
+@@ -693,8 +695,8 @@ TEST(DDPackageTest, GarbageVector) {
+ 
+ TEST(DDPackageTest, GarbageMatrix) {
+   auto dd = std::make_unique<dd::Package<>>(4);
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 0);
+-  auto cxGate = dd->makeGateDD(dd::X_MAT, 0_pc, 1);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
++  auto cxGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0_pc, 1);
+   auto bellMatrix = dd->multiply(cxGate, hGate);
+ 
+   dd->incRef(bellMatrix);
+@@ -730,8 +732,8 @@ TEST(DDPackageTest, GarbageMatrix) {
+ 
+ TEST(DDPackageTest, ReduceGarbageVector) {
+   auto dd = std::make_unique<dd::Package<>>(3);
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 2);
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 2);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 2);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 2);
+   auto zeroState = dd->makeZeroState(3);
+   auto initialState = dd->multiply(dd->multiply(hGate, xGate), zeroState);
+   std::cout << "Initial State:\n";
+@@ -753,9 +755,9 @@ TEST(DDPackageTest, ReduceGarbageVector) {
+ TEST(DDPackageTest, ReduceGarbageVectorTGate) {
+   const auto nqubits = 2U;
+   const auto dd = std::make_unique<dd::Package<>>(nqubits);
+-  const auto xGate0 = dd->makeGateDD(dd::X_MAT, 0);
+-  const auto xGate1 = dd->makeGateDD(dd::X_MAT, 1);
+-  const auto tdgGate0 = dd->makeGateDD(dd::TDG_MAT, 0);
++  const auto xGate0 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
++  const auto xGate1 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1);
++  const auto tdgGate0 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Tdg), 0);
+ 
+   auto zeroState = dd->makeZeroState(nqubits);
+   auto initialState = dd->multiply(
+@@ -773,8 +775,9 @@ TEST(DDPackageTest, ReduceGarbageVectorTGate) {
+ 
+ TEST(DDPackageTest, ReduceGarbageMatrix) {
+   auto dd = std::make_unique<dd::Package<>>(3);
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 0);
+-  auto cNotGate = dd->makeGateDD(dd::X_MAT, qc::Controls{0}, 1);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
++  auto cNotGate =
++      dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), qc::Controls{0}, 1);
+ 
+   auto initialState = dd->multiply(hGate, cNotGate);
+ 
+@@ -817,12 +820,13 @@ TEST(DDPackageTest, ReduceGarbageMatrix) {
+ TEST(DDPackageTest, ReduceGarbageMatrix2) {
+   const auto nqubits = 3U;
+   const auto dd = std::make_unique<dd::Package<>>(nqubits);
+-  const auto controlledSwapGate =
+-      dd->makeTwoQubitGateDD(dd::SWAP_MAT, qc::Controls{1}, 0, 2);
+-  const auto hGate = dd->makeGateDD(dd::H_MAT, 0);
+-  const auto zGate = dd->makeGateDD(dd::Z_MAT, 2);
+-  const auto xGate = dd->makeGateDD(dd::X_MAT, 1);
+-  const auto controlledHGate = dd->makeGateDD(dd::H_MAT, qc::Controls{1}, 0);
++  const auto controlledSwapGate = dd->makeTwoQubitGateDD(
++      dd::opToTwoQubitGateMatrix(qc::SWAP), qc::Controls{1}, 0, 2);
++  const auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
++  const auto zGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 2);
++  const auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1);
++  const auto controlledHGate =
++      dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), qc::Controls{1}, 0);
+ 
+   auto c1 = dd->multiply(
+       controlledSwapGate,
+@@ -849,8 +853,8 @@ TEST(DDPackageTest, ReduceGarbageMatrix2) {
+ TEST(DDPackageTest, ReduceGarbageMatrixNoGarbage) {
+   const auto nqubits = 2U;
+   const auto dd = std::make_unique<dd::Package<>>(nqubits);
+-  const auto tdgGate0 = dd->makeGateDD(dd::TDG_MAT, 0);
+-  const auto tdgGate1 = dd->makeGateDD(dd::TDG_MAT, 1);
++  const auto tdgGate0 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Tdg), 0);
++  const auto tdgGate1 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Tdg), 1);
+ 
+   auto c1 = dd->makeIdent();
+   auto c2 = dd->multiply(tdgGate0, tdgGate1);
+@@ -868,8 +872,8 @@ TEST(DDPackageTest, ReduceGarbageMatrixNoGarbage) {
+ TEST(DDPackageTest, ReduceGarbageMatrixTGate) {
+   const auto nqubits = 2U;
+   const auto dd = std::make_unique<dd::Package<>>(nqubits);
+-  const auto tdgGate0 = dd->makeGateDD(dd::TDG_MAT, 0);
+-  const auto tdgGate1 = dd->makeGateDD(dd::TDG_MAT, 1);
++  const auto tdgGate0 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Tdg), 0);
++  const auto tdgGate1 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Tdg), 1);
+ 
+   auto c1 = dd->makeIdent();
+   auto c2 = dd->multiply(tdgGate0, tdgGate1);
+@@ -902,12 +906,13 @@ TEST(DDPackageTest, InvalidMakeBasisStateAndGate) {
+       dd->makeBasisState(3, {dd::BasisStates::one, dd::BasisStates::one,
+                              dd::BasisStates::one}),
+       std::runtime_error);
+-  EXPECT_THROW(dd->makeGateDD(dd::X_MAT, 3), std::runtime_error);
++  EXPECT_THROW(dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 3),
++               std::runtime_error);
+ }
+ 
+ TEST(DDPackageTest, InvalidDecRef) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+-  auto e = dd->makeGateDD(dd::H_MAT, 0);
++  auto e = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
+   EXPECT_DEBUG_DEATH(
+       dd->decRef(e),
+       "Reference count of Node must not be zero before decrement");
+@@ -917,7 +922,7 @@ TEST(DDPackageTest, PackageReset) {
+   auto dd = std::make_unique<dd::Package<>>(1);
+ 
+   // one node in unique table of variable 0
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 0);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
+ 
+   const auto& unique = dd->mUniqueTable.getTables();
+   const auto& table = unique[0];
+@@ -929,7 +934,7 @@ TEST(DDPackageTest, PackageReset) {
+   dd->reset();
+   // after clearing the tables, they should be empty
+   EXPECT_EQ(table[ihash], nullptr);
+-  xGate = dd->makeGateDD(dd::X_MAT, 0);
++  xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
+   const auto* node2 = table[ihash];
+   // after recreating the DD, it should receive the same node
+   EXPECT_EQ(node2, node);
+@@ -937,7 +942,7 @@ TEST(DDPackageTest, PackageReset) {
+ 
+ TEST(DDPackageTest, MaxRefCount) {
+   auto dd = std::make_unique<dd::Package<>>(1);
+-  auto e = dd->makeGateDD(dd::X_MAT, 0);
++  auto e = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
+   // ref count saturates at this value
+   e.p->ref = std::numeric_limits<decltype(e.p->ref)>::max();
+   dd->incRef(e);
+@@ -946,7 +951,7 @@ TEST(DDPackageTest, MaxRefCount) {
+ 
+ TEST(DDPackageTest, Inverse) {
+   auto dd = std::make_unique<dd::Package<>>(1);
+-  auto x = dd->makeGateDD(dd::X_MAT, 0);
++  auto x = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
+   auto xdag = dd->conjugateTranspose(x);
+   EXPECT_EQ(x, xdag);
+   dd->garbageCollect();
+@@ -1023,7 +1028,7 @@ TEST(DDPackageTest, SpecialCaseTerminal) {
+ 
+ TEST(DDPackageTest, KroneckerProduct) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+-  auto x = dd->makeGateDD(dd::X_MAT, 0);
++  auto x = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
+   auto kronecker = dd->kronecker(x, x, 1);
+   EXPECT_EQ(kronecker.p->v, 1);
+   EXPECT_TRUE(kronecker.p->e[0].isZeroTerminal());
+@@ -1051,7 +1056,7 @@ TEST(DDPackageTest, KroneckerProductVectors) {
+ TEST(DDPackageTest, KroneckerIdentityHandling) {
+   auto dd = std::make_unique<dd::Package<>>(3U);
+   // create a Hadamard gate on the middle qubit
+-  auto h = dd->makeGateDD(dd::H_MAT, 1U);
++  auto h = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1U);
+   // create a single qubit identity
+   auto id = dd->makeIdent();
+   // kronecker both DDs
+@@ -1131,8 +1136,8 @@ TEST(DDPackageTest, NearZeroNormalize) {
+ 
+ TEST(DDPackageTest, DestructiveMeasurementAll) {
+   auto dd = std::make_unique<dd::Package<>>(4);
+-  auto hGate0 = dd->makeGateDD(dd::H_MAT, 0);
+-  auto hGate1 = dd->makeGateDD(dd::H_MAT, 1);
++  auto hGate0 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
++  auto hGate1 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
+   auto plusMatrix = dd->multiply(hGate0, hGate1);
+   auto zeroState = dd->makeZeroState(2);
+   auto plusState = dd->multiply(plusMatrix, zeroState);
+@@ -1156,8 +1161,8 @@ TEST(DDPackageTest, DestructiveMeasurementAll) {
+ 
+ TEST(DDPackageTest, DestructiveMeasurementOne) {
+   auto dd = std::make_unique<dd::Package<>>(4);
+-  auto hGate0 = dd->makeGateDD(dd::H_MAT, 0);
+-  auto hGate1 = dd->makeGateDD(dd::H_MAT, 1);
++  auto hGate0 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
++  auto hGate1 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
+   auto plusMatrix = dd->multiply(hGate0, hGate1);
+   auto zeroState = dd->makeZeroState(2);
+   auto plusState = dd->multiply(plusMatrix, zeroState);
+@@ -1304,9 +1309,9 @@ TEST(DDPackageTest, BasicNumericStabilityTest) {
+   auto tol = dd::RealNumber::eps;
+   dd::ComplexNumbers::setTolerance(limits::epsilon());
+   auto state = dd->makeZeroState(1);
+-  auto h = dd->makeGateDD(dd::H_MAT, 0);
++  auto h = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
+   auto state1 = dd->multiply(h, state);
+-  auto z = dd->makeGateDD(dd::Z_MAT, 0);
++  auto z = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 0);
+   auto result = dd->multiply(z, state1);
+ 
+   const auto topWeight = result.w.toString(false, limits::max_digits10);
+@@ -1345,9 +1350,9 @@ TEST(DDPackageTest, NormalizationNumericStabilityTest) {
+ TEST(DDPackageTest, FidelityOfMeasurementOutcomes) {
+   auto dd = std::make_unique<dd::Package<>>(3);
+ 
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 2);
+-  auto cxGate1 = dd->makeGateDD(dd::X_MAT, 2_pc, 1);
+-  auto cxGate2 = dd->makeGateDD(dd::X_MAT, 1_pc, 0);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 2);
++  auto cxGate1 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 2_pc, 1);
++  auto cxGate2 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1_pc, 0);
+   auto zeroState = dd->makeZeroState(3);
+ 
+   auto ghzState = dd->multiply(
+@@ -1398,12 +1403,13 @@ TEST(DDPackageTest, CloseToIdentityWithGarbageAtTheBeginning) {
+   const dd::fp tol = 1.0E-10;
+   const auto nqubits = 3U;
+   auto dd = std::make_unique<dd::Package<>>(nqubits);
+-  auto controlledSwapGate =
+-      dd->makeTwoQubitGateDD(dd::SWAP_MAT, qc::Controls{1}, 0, 2);
+-  auto hGate = dd->makeGateDD(dd::H_MAT, 0);
+-  auto zGate = dd->makeGateDD(dd::Z_MAT, 2);
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 1);
+-  auto controlledHGate = dd->makeGateDD(dd::H_MAT, qc::Controls{1}, 0);
++  auto controlledSwapGate = dd->makeTwoQubitGateDD(
++      dd::opToTwoQubitGateMatrix(qc::SWAP), qc::Controls{1}, 0, 2);
++  auto hGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
++  auto zGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 2);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1);
++  auto controlledHGate =
++      dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), qc::Controls{1}, 0);
+ 
+   auto c1 = dd->multiply(
+       controlledSwapGate,
+@@ -1423,13 +1429,14 @@ TEST(DDPackageTest, CloseToIdentityWithGarbageAtTheEnd) {
+   const auto nqubits = 3U;
+   auto dd = std::make_unique<dd::Package<>>(nqubits);
+ 
+-  auto controlledSwapGate =
+-      dd->makeTwoQubitGateDD(dd::SWAP_MAT, qc::Controls{1}, 0, 2);
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 1);
++  auto controlledSwapGate = dd->makeTwoQubitGateDD(
++      dd::opToTwoQubitGateMatrix(qc::SWAP), qc::Controls{1}, 0, 2);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1);
+ 
+-  auto hGate2 = dd->makeGateDD(dd::H_MAT, 2);
+-  auto zGate2 = dd->makeGateDD(dd::Z_MAT, 0);
+-  auto controlledHGate2 = dd->makeGateDD(dd::H_MAT, qc::Controls{1}, 2);
++  auto hGate2 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 2);
++  auto zGate2 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 0);
++  auto controlledHGate2 =
++      dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), qc::Controls{1}, 2);
+ 
+   auto c3 = dd->multiply(
+       controlledSwapGate,
+@@ -1451,13 +1458,14 @@ TEST(DDPackageTest, CloseToIdentityWithGarbageInTheMiddle) {
+   const auto nqubits = 3U;
+   auto dd = std::make_unique<dd::Package<>>(nqubits);
+ 
+-  auto zGate = dd->makeGateDD(dd::Z_MAT, 2);
++  auto zGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 2);
+ 
+-  auto controlledSwapGate3 =
+-      dd->makeTwoQubitGateDD(dd::SWAP_MAT, qc::Controls{0}, 1, 2);
+-  auto hGate3 = dd->makeGateDD(dd::H_MAT, 1);
+-  auto xGate3 = dd->makeGateDD(dd::X_MAT, 0);
+-  auto controlledHGate3 = dd->makeGateDD(dd::H_MAT, qc::Controls{0}, 1);
++  auto controlledSwapGate3 = dd->makeTwoQubitGateDD(
++      dd::opToTwoQubitGateMatrix(qc::SWAP), qc::Controls{0}, 1, 2);
++  auto hGate3 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1);
++  auto xGate3 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
++  auto controlledHGate3 =
++      dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), qc::Controls{0}, 1);
+ 
+   auto c5 = dd->multiply(
+       controlledSwapGate3,
+@@ -1483,10 +1491,10 @@ TEST(DDPackageTest, dNodeMultiply) {
+   // Make zero density matrix
+   auto state = dd->makeZeroDensityOperator(dd->qubits());
+   std::vector<dd::mEdge> operations = {};
+-  operations.emplace_back(dd->makeGateDD(dd::H_MAT, 0));
+-  operations.emplace_back(dd->makeGateDD(dd::H_MAT, 1));
+-  operations.emplace_back(dd->makeGateDD(dd::H_MAT, 2));
+-  operations.emplace_back(dd->makeGateDD(dd::Z_MAT, 2));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 2));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 2));
+ 
+   for (const auto& op : operations) {
+     dd->applyOperationToDensity(state, op);
+@@ -1531,10 +1539,10 @@ TEST(DDPackageTest, dNodeMultiply2) {
+   // Make zero density matrix
+   auto state = dd->makeZeroDensityOperator(dd->qubits());
+   std::vector<dd::mEdge> operations = {};
+-  operations.emplace_back(dd->makeGateDD(dd::H_MAT, 0));
+-  operations.emplace_back(dd->makeGateDD(dd::H_MAT, 1));
+-  operations.emplace_back(dd->makeGateDD(dd::H_MAT, 2));
+-  operations.emplace_back(dd->makeGateDD(dd::Z_MAT, 2));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 1));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 2));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 2));
+ 
+   for (const auto& op : operations) {
+     dd->applyOperationToDensity(state, op);
+@@ -1572,7 +1580,7 @@ TEST(DDPackageTest, dNodeMulCache1) {
+   // Make zero density matrix
+   auto state = dd->makeZeroDensityOperator(nrQubits);
+ 
+-  const auto operation = dd->makeGateDD(dd::H_MAT, 0);
++  const auto operation = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
+   dd->applyOperationToDensity(state, operation);
+ 
+   state = dd->makeZeroDensityOperator(nrQubits);
+@@ -1624,7 +1632,7 @@ TEST(DDPackageTest, dNoiseCache) {
+   ASSERT_EQ(cachedNoise.p, nullptr);
+ 
+   auto state = initialState;
+-  const auto operation = dd->makeGateDD(dd::X_MAT, 0);
++  const auto operation = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
+   dd->applyOperationToDensity(state, operation);
+   dd->densityNoise.insert(initialState, state, target);
+ 
+@@ -1654,10 +1662,10 @@ TEST(DDPackageTest, dStochCache) {
+       dd::Package<dd::StochasticNoiseSimulatorDDPackageConfig>>(nrQubits);
+ 
+   std::vector<dd::mEdge> operations = {};
+-  operations.emplace_back(dd->makeGateDD(dd::X_MAT, 0));
+-  operations.emplace_back(dd->makeGateDD(dd::Z_MAT, 1));
+-  operations.emplace_back(dd->makeGateDD(dd::Y_MAT, 2));
+-  operations.emplace_back(dd->makeGateDD(dd::H_MAT, 3));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 1));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::Y), 2));
++  operations.emplace_back(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 3));
+ 
+   dd->stochasticNoiseOperationCache.insert(
+       0, 0, operations[0]); // insert X operations with target 0
+@@ -1738,13 +1746,14 @@ TEST(DDPackageTest, expectationValueGlobalOperators) {
+     const auto zeroState = dd->makeZeroState(nrQubits);
+ 
+     // Definition global operators
+-    const auto singleSiteX = dd->makeGateDD(dd::X_MAT, 0);
++    const auto singleSiteX = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
+     auto globalX = singleSiteX;
+ 
+-    const auto singleSiteZ = dd->makeGateDD(dd::Z_MAT, 0);
++    const auto singleSiteZ = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 0);
+     auto globalZ = singleSiteZ;
+ 
+-    const auto singleSiteHadamard = dd->makeGateDD(dd::H_MAT, 0);
++    const auto singleSiteHadamard =
++        dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), 0);
+     auto globalHadamard = singleSiteHadamard;
+ 
+     for (dd::Qubit i = 1; i < nrQubits; ++i) {
+@@ -1770,9 +1779,9 @@ TEST(DDPackageTest, expectationValueLocalOperators) {
+     // Local expectation values at each site
+     for (dd::Qubit site = 0; site < nrQubits - 1; ++site) {
+       // Definition local operators
+-      auto xGate = dd->makeGateDD(dd::X_MAT, site);
+-      auto zGate = dd->makeGateDD(dd::Z_MAT, site);
+-      auto hadamard = dd->makeGateDD(dd::H_MAT, site);
++      auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), site);
++      auto zGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), site);
++      auto hadamard = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), site);
+ 
+       EXPECT_EQ(dd->expectationValue(xGate, zeroState), 0);
+       EXPECT_EQ(dd->expectationValue(zGate, zeroState), 1);
+@@ -1786,7 +1795,7 @@ TEST(DDPackageTest, expectationValueExceptions) {
+ 
+   auto dd = std::make_unique<dd::Package<>>(nrQubits);
+   const auto zeroState = dd->makeZeroState(nrQubits - 1);
+-  const auto xGate = dd->makeGateDD(dd::X_MAT, 1);
++  const auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1);
+ 
+   EXPECT_ANY_THROW(dd->expectationValue(xGate, zeroState));
+ }
+@@ -1878,68 +1887,6 @@ TEST(DDPackageTest, DDFromSingleElementMatrix) {
+   EXPECT_TRUE(dd->makeDDFromMatrix(inputMatrix).isOneTerminal());
+ }
+ 
+-TEST(DDPackageTest, TwoQubitControlledGateDDConstruction) {
+-  const auto nrQubits = 5U;
+-  const auto dd = std::make_unique<dd::Package<>>(nrQubits);
+-
+-  const auto gateMatrices = std::vector{std::pair{dd::X_MAT, dd::CX_MAT},
+-                                        std::pair{dd::Z_MAT, dd::CZ_MAT}};
+-
+-  // For every combination of control and target, test that the DD created by
+-  // makeTwoQubitGateDD is equal to the DD created by makeGateDD. This should
+-  // cover every scenario of the makeTwoQubitGateDD function.
+-  for (const auto& [gateMatrix, controlledGateMatrix] : gateMatrices) {
+-    for (dd::Qubit control = 0; control < nrQubits; ++control) {
+-      for (dd::Qubit target = 0; target < nrQubits; ++target) {
+-        if (control == target) {
+-          continue;
+-        }
+-        const auto controlledGateDD =
+-            dd->makeTwoQubitGateDD(controlledGateMatrix, control, target);
+-        const auto gateDD = dd->makeGateDD(
+-            gateMatrix, qc::Control{static_cast<qc::Qubit>(control)}, target);
+-        EXPECT_EQ(controlledGateDD, gateDD);
+-      }
+-    }
+-  }
+-}
+-
+-TEST(DDPackageTest, TwoQubitControlledGateDDConstructionNegativeControls) {
+-  const auto nrQubits = 5U;
+-  const auto dd = std::make_unique<dd::Package<>>(nrQubits);
+-
+-  const auto gateMatrices = std::vector{std::pair{dd::X_MAT, dd::CX_MAT},
+-                                        std::pair{dd::Z_MAT, dd::CZ_MAT}};
+-
+-  // For every combination of controls, control type, and target, test that the
+-  // DD created by makeTwoQubitGateDD is equal to the DD created by makeGateDD.
+-  // This should cover every scenario of the makeTwoQubitGateDD function.
+-  for (const auto& [gateMatrix, controlledGateMatrix] : gateMatrices) {
+-    for (dd::Qubit control0 = 0; control0 < nrQubits; ++control0) {
+-      for (dd::Qubit control1 = 0; control1 < nrQubits; ++control1) {
+-        if (control0 == control1) {
+-          continue;
+-        }
+-        for (dd::Qubit target = 0; target < nrQubits; ++target) {
+-          if (control0 == target || control1 == target) {
+-            continue;
+-          }
+-          for (const auto controlType :
+-               {qc::Control::Type::Pos, qc::Control::Type::Neg}) {
+-            const auto controlledGateDD = dd->makeTwoQubitGateDD(
+-                controlledGateMatrix, qc::Controls{{control0, controlType}},
+-                control1, target);
+-            const auto gateDD = dd->makeGateDD(
+-                gateMatrix, qc::Controls{{control0, controlType}, control1},
+-                target);
+-            EXPECT_EQ(controlledGateDD, gateDD);
+-          }
+-        }
+-      }
+-    }
+-  }
+-}
+-
+ TEST(DDPackageTest, SWAPGateDDConstruction) {
+   const auto nrQubits = 5U;
+   const auto dd = std::make_unique<dd::Package<>>(nrQubits);
+@@ -1949,13 +1896,15 @@ TEST(DDPackageTest, SWAPGateDDConstruction) {
+       if (control == target) {
+         continue;
+       }
+-      const auto swapGateDD =
+-          dd->makeTwoQubitGateDD(dd::SWAP_MAT, control, target);
++      const auto swapGateDD = dd->makeTwoQubitGateDD(
++          dd::opToTwoQubitGateMatrix(qc::SWAP), control, target);
+ 
+-      auto gateDD = dd->makeGateDD(dd::X_MAT, control, target);
++      auto gateDD =
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target);
+       gateDD = dd->multiply(
+-          gateDD,
+-          dd->multiply(dd->makeGateDD(dd::X_MAT, target, control), gateDD));
++          gateDD, dd->multiply(dd->makeGateDD(dd::opToSingleGateMatrix(qc::X),
++                                              target, control),
++                               gateDD));
+ 
+       EXPECT_EQ(swapGateDD, gateDD);
+     }
+@@ -1971,20 +1920,23 @@ TEST(DDPackageTest, PeresGateDDConstruction) {
+       if (control == target) {
+         continue;
+       }
+-      const auto peresGateDD =
+-          dd->makeTwoQubitGateDD(dd::PERES_MAT, control, target);
++      const auto peresGateDD = dd->makeTwoQubitGateDD(
++          dd::opToTwoQubitGateMatrix(qc::Peres), control, target);
+ 
+-      auto gateDD = dd->makeGateDD(dd::X_MAT, control, target);
+-      gateDD = dd->multiply(dd->makeGateDD(dd::X_MAT, control), gateDD);
++      auto gateDD =
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target);
++      gateDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control), gateDD);
+ 
+       EXPECT_EQ(peresGateDD, gateDD);
+ 
+-      const auto peresInvDD =
+-          dd->makeTwoQubitGateDD(dd::PERESDG_MAT, control, target);
++      const auto peresInvDD = dd->makeTwoQubitGateDD(
++          dd::opToTwoQubitGateMatrix(qc::Peresdg), control, target);
+ 
+-      auto gateInvDD = dd->makeGateDD(dd::X_MAT, control);
+-      gateInvDD =
+-          dd->multiply(dd->makeGateDD(dd::X_MAT, control, target), gateInvDD);
++      auto gateInvDD = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control);
++      gateInvDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target),
++          gateInvDD);
+ 
+       EXPECT_EQ(peresInvDD, gateInvDD);
+     }
+@@ -2000,37 +1952,49 @@ TEST(DDPackageTest, iSWAPGateDDConstruction) {
+       if (control == target) {
+         continue;
+       }
+-      const auto iswapGateDD =
+-          dd->makeTwoQubitGateDD(dd::ISWAP_MAT, control, target);
++      const auto iswapGateDD = dd->makeTwoQubitGateDD(
++          dd::opToTwoQubitGateMatrix(qc::iSWAP), control, target);
+ 
+-      auto gateDD = dd->makeGateDD(dd::S_MAT, target); // S q[1]
++      auto gateDD =
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::S), target); // S q[1)
+       gateDD =
+-          dd->multiply(dd->makeGateDD(dd::S_MAT, control), gateDD); // S q[0]
++          dd->multiply(dd->makeGateDD(dd::opToSingleGateMatrix(qc::S), control),
++                       gateDD); // S q[0)
+       gateDD =
+-          dd->multiply(dd->makeGateDD(dd::H_MAT, control), gateDD); // H q[0]
+-      gateDD = dd->multiply(dd->makeGateDD(dd::X_MAT, control, target),
+-                            gateDD); // CX q[0], q[1]
+-      gateDD = dd->multiply(dd->makeGateDD(dd::X_MAT, target, control),
+-                            gateDD); // CX q[1], q[0]
++          dd->multiply(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), control),
++                       gateDD); // H q[0)
++      gateDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target),
++          gateDD); // CX q[0], q[1]
++      gateDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), target, control),
++          gateDD); // CX q[1], q[0]
+       gateDD =
+-          dd->multiply(dd->makeGateDD(dd::H_MAT, target), gateDD); // H q[1]
++          dd->multiply(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), target),
++                       gateDD); // H q[1)
+ 
+       EXPECT_EQ(iswapGateDD, gateDD);
+ 
+-      const auto iswapInvGateDD =
+-          dd->makeTwoQubitGateDD(dd::ISWAPDG_MAT, control, target);
+-
+-      auto gateInvDD = dd->makeGateDD(dd::H_MAT, target); // H q[1]
+-      gateInvDD = dd->multiply(dd->makeGateDD(dd::X_MAT, target, control),
+-                               gateInvDD); // CX q[1], q[0]
+-      gateInvDD = dd->multiply(dd->makeGateDD(dd::X_MAT, control, target),
+-                               gateInvDD); // CX q[0], q[1]
++      const auto iswapInvGateDD = dd->makeTwoQubitGateDD(
++          dd::opToTwoQubitGateMatrix(qc::iSWAPdg), control, target);
++
++      auto gateInvDD =
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), target); // H q[1)
++      gateInvDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), target, control),
++          gateInvDD); // CX q[1], q[0]
++      gateInvDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target),
++          gateInvDD); // CX q[0], q[1]
+       gateInvDD =
+-          dd->multiply(dd->makeGateDD(dd::H_MAT, control), gateInvDD); // H q[0]
+-      gateInvDD = dd->multiply(dd->makeGateDD(dd::SDG_MAT, control),
+-                               gateInvDD); // Sdag q[0]
+-      gateInvDD = dd->multiply(dd->makeGateDD(dd::SDG_MAT, target),
+-                               gateInvDD); // Sdag q[1]
++          dd->multiply(dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), control),
++                       gateInvDD); // H q[0)
++      gateInvDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::Sdg), control),
++          gateInvDD); // Sdag q[0]
++      gateInvDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::Sdg), target),
++          gateInvDD); // Sdag q[1]
+ 
+       EXPECT_EQ(iswapInvGateDD, gateInvDD);
+     }
+@@ -2046,12 +2010,12 @@ TEST(DDPackageTest, DCXGateDDConstruction) {
+       if (control == target) {
+         continue;
+       }
+-      const auto dcxGateDD =
+-          dd->makeTwoQubitGateDD(dd::DCX_MAT, control, target);
++      const auto dcxGateDD = dd->makeTwoQubitGateDD(
++          dd::opToTwoQubitGateMatrix(qc::DCX), control, target);
+ 
+-      const auto gateDD =
+-          dd->multiply(dd->makeGateDD(dd::X_MAT, target, control),
+-                       dd->makeGateDD(dd::X_MAT, control, target));
++      const auto gateDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), target, control),
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target));
+ 
+       EXPECT_EQ(dcxGateDD, gateDD);
+     }
+@@ -2073,10 +2037,12 @@ TEST(DDPackageTest, RZZGateDDConstruction) {
+         const auto rzzGateDD =
+             dd->makeTwoQubitGateDD(dd::rzzMat(param), control, target);
+ 
+-        auto gateDD = dd->makeGateDD(dd::X_MAT, control, target);
++        auto gateDD =
++            dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target);
+         gateDD = dd->multiply(dd->makeGateDD(dd::rzMat(param), target), gateDD);
+-        gateDD =
+-            dd->multiply(dd->makeGateDD(dd::X_MAT, control, target), gateDD);
++        gateDD = dd->multiply(
++            dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target),
++            gateDD);
+ 
+         EXPECT_EQ(rzzGateDD, gateDD);
+       }
+@@ -2092,8 +2058,9 @@ TEST(DDPackageTest, RZZGateDDConstruction) {
+   EXPECT_EQ(dd::RealNumber::val(rzzTwoPi.w.r), -1.);
+ 
+   auto rzzPi = dd->makeTwoQubitGateDD(dd::rzzMat(dd::PI), 0, 1);
+-  auto zz = dd->makeGateDD(dd::Z_MAT, qc::Controls{}, 0);
+-  zz = dd->multiply(zz, dd->makeGateDD(dd::Z_MAT, qc::Controls{}, 1));
++  auto zz = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), qc::Controls{}, 0);
++  zz = dd->multiply(
++      zz, dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), qc::Controls{}, 1));
+   EXPECT_EQ(rzzPi.p, zz.p);
+ }
+ 
+@@ -2134,8 +2101,9 @@ TEST(DDPackageTest, RYYGateDDConstruction) {
+   EXPECT_EQ(ryyZero, identity);
+ 
+   auto ryyPi = dd->makeTwoQubitGateDD(dd::ryyMat(dd::PI), 0, 1);
+-  auto yy = dd->makeGateDD(dd::Y_MAT, qc::Controls{}, 0);
+-  yy = dd->multiply(yy, dd->makeGateDD(dd::Y_MAT, qc::Controls{}, 1));
++  auto yy = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Y), qc::Controls{}, 0);
++  yy = dd->multiply(
++      yy, dd->makeGateDD(dd::opToSingleGateMatrix(qc::Y), qc::Controls{}, 1));
+   EXPECT_EQ(ryyPi.p, yy.p);
+ }
+ 
+@@ -2154,12 +2122,15 @@ TEST(DDPackageTest, RXXGateDDConstruction) {
+         const auto rxxGateDD =
+             dd->makeTwoQubitGateDD(dd::rxxMat(param), control, target);
+ 
+-        auto gateDD = dd->makeGateDD(dd::H_MAT, control);
+-        gateDD = dd->multiply(dd->makeGateDD(dd::H_MAT, target), gateDD);
++        auto gateDD = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), control);
++        gateDD = dd->multiply(
++            dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), target), gateDD);
+         gateDD = dd->multiply(
+             dd->makeTwoQubitGateDD(dd::rzzMat(param), control, target), gateDD);
+-        gateDD = dd->multiply(dd->makeGateDD(dd::H_MAT, target), gateDD);
+-        gateDD = dd->multiply(dd->makeGateDD(dd::H_MAT, control), gateDD);
++        gateDD = dd->multiply(
++            dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), target), gateDD);
++        gateDD = dd->multiply(
++            dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), control), gateDD);
+ 
+         EXPECT_EQ(rxxGateDD, gateDD);
+       }
+@@ -2171,8 +2142,9 @@ TEST(DDPackageTest, RXXGateDDConstruction) {
+   EXPECT_EQ(rxxZero, identity);
+ 
+   auto rxxPi = dd->makeTwoQubitGateDD(dd::rxxMat(dd::PI), 0, 1);
+-  auto xx = dd->makeGateDD(dd::X_MAT, qc::Controls{}, 0);
+-  xx = dd->multiply(xx, dd->makeGateDD(dd::X_MAT, qc::Controls{}, 1));
++  auto xx = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), qc::Controls{}, 0);
++  xx = dd->multiply(
++      xx, dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), qc::Controls{}, 1));
+   EXPECT_EQ(rxxPi.p, xx.p);
+ }
+ 
+@@ -2193,10 +2165,11 @@ TEST(DDPackageTest, RZXGateDDConstruction) {
+ 
+         // no controls are necessary on the H gates since they cancel if the
+         // controls are 0.
+-        auto gateDD = dd->makeGateDD(dd::H_MAT, target);
++        auto gateDD = dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), target);
+         gateDD = dd->multiply(
+             dd->makeTwoQubitGateDD(dd::rzzMat(param), control, target), gateDD);
+-        gateDD = dd->multiply(dd->makeGateDD(dd::H_MAT, target), gateDD);
++        gateDD = dd->multiply(
++            dd->makeGateDD(dd::opToSingleGateMatrix(qc::H), target), gateDD);
+ 
+         EXPECT_EQ(rzxGateDD, gateDD);
+       }
+@@ -2208,8 +2181,9 @@ TEST(DDPackageTest, RZXGateDDConstruction) {
+   EXPECT_EQ(rzxZero, identity);
+ 
+   auto rzxPi = dd->makeTwoQubitGateDD(dd::rzxMat(dd::PI), 0, 1);
+-  auto zx = dd->makeGateDD(dd::Z_MAT, qc::Controls{}, 0);
+-  zx = dd->multiply(zx, dd->makeGateDD(dd::X_MAT, qc::Controls{}, 1));
++  auto zx = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), qc::Controls{}, 0);
++  zx = dd->multiply(
++      zx, dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), qc::Controls{}, 1));
+   EXPECT_EQ(rzxPi.p, zx.p);
+ }
+ 
+@@ -2223,12 +2197,13 @@ TEST(DDPackageTest, ECRGateDDConstruction) {
+         continue;
+       }
+ 
+-      const auto ecrGateDD =
+-          dd->makeTwoQubitGateDD(dd::ECR_MAT, control, target);
++      const auto ecrGateDD = dd->makeTwoQubitGateDD(
++          dd::opToTwoQubitGateMatrix(qc::ECR), control, target);
+ 
+       auto gateDD =
+           dd->makeTwoQubitGateDD(dd::rzxMat(dd::PI_4), control, target);
+-      gateDD = dd->multiply(dd->makeGateDD(dd::X_MAT, control), gateDD);
++      gateDD = dd->multiply(
++          dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control), gateDD);
+       gateDD = dd->multiply(
+           dd->makeTwoQubitGateDD(dd::rzxMat(-dd::PI_4), control, target),
+           gateDD);
+@@ -2259,23 +2234,32 @@ TEST(DDPackageTest, XXMinusYYGateDDConstruction) {
+           auto gateDD = dd->makeGateDD(dd::rzMat(-beta), target);
+           gateDD = dd->multiply(dd->makeGateDD(dd::rzMat(-dd::PI_2), control),
+                                 gateDD);
+-          gateDD = dd->multiply(dd->makeGateDD(dd::SX_MAT, control), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::SX), control),
++              gateDD);
+           gateDD = dd->multiply(dd->makeGateDD(dd::rzMat(dd::PI_2), control),
+                                 gateDD);
+-          gateDD = dd->multiply(dd->makeGateDD(dd::S_MAT, target), gateDD);
+-          gateDD =
+-              dd->multiply(dd->makeGateDD(dd::X_MAT, control, target), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::S), target), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target),
++              gateDD);
+           gateDD = dd->multiply(dd->makeGateDD(dd::ryMat(theta / 2.), control),
+                                 gateDD);
+           gateDD = dd->multiply(dd->makeGateDD(dd::ryMat(-theta / 2.), target),
+                                 gateDD);
+ 
+-          gateDD =
+-              dd->multiply(dd->makeGateDD(dd::X_MAT, control, target), gateDD);
+-          gateDD = dd->multiply(dd->makeGateDD(dd::SDG_MAT, target), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), control, target),
++              gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::Sdg), target),
++              gateDD);
+           gateDD = dd->multiply(dd->makeGateDD(dd::rzMat(-dd::PI_2), control),
+                                 gateDD);
+-          gateDD = dd->multiply(dd->makeGateDD(dd::SXDG_MAT, control), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::SXdg), control),
++              gateDD);
+           gateDD = dd->multiply(dd->makeGateDD(dd::rzMat(dd::PI_2), control),
+                                 gateDD);
+           gateDD =
+@@ -2308,22 +2292,30 @@ TEST(DDPackageTest, XXPlusYYGateDDConstruction) {
+           auto gateDD = dd->makeGateDD(dd::rzMat(beta), control);
+           gateDD = dd->multiply(dd->makeGateDD(dd::rzMat(-dd::PI_2), target),
+                                 gateDD);
+-          gateDD = dd->multiply(dd->makeGateDD(dd::SX_MAT, target), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::SX), target), gateDD);
+           gateDD =
+               dd->multiply(dd->makeGateDD(dd::rzMat(dd::PI_2), target), gateDD);
+-          gateDD = dd->multiply(dd->makeGateDD(dd::S_MAT, control), gateDD);
+-          gateDD =
+-              dd->multiply(dd->makeGateDD(dd::X_MAT, target, control), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::S), control), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), target, control),
++              gateDD);
+           gateDD = dd->multiply(dd->makeGateDD(dd::ryMat(-theta / 2.), control),
+                                 gateDD);
+           gateDD = dd->multiply(dd->makeGateDD(dd::ryMat(-theta / 2.), target),
+                                 gateDD);
+-          gateDD =
+-              dd->multiply(dd->makeGateDD(dd::X_MAT, target, control), gateDD);
+-          gateDD = dd->multiply(dd->makeGateDD(dd::SDG_MAT, control), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), target, control),
++              gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::Sdg), control),
++              gateDD);
+           gateDD = dd->multiply(dd->makeGateDD(dd::rzMat(-dd::PI_2), target),
+                                 gateDD);
+-          gateDD = dd->multiply(dd->makeGateDD(dd::SXDG_MAT, target), gateDD);
++          gateDD = dd->multiply(
++              dd->makeGateDD(dd::opToSingleGateMatrix(qc::SXdg), target),
++              gateDD);
+           gateDD =
+               dd->multiply(dd->makeGateDD(dd::rzMat(dd::PI_2), target), gateDD);
+           gateDD =
+@@ -2336,13 +2328,6 @@ TEST(DDPackageTest, XXPlusYYGateDDConstruction) {
+   }
+ }
+ 
+-TEST(DDPackageTest, TwoQubitGateCreationFailure) {
+-  const auto nrQubits = 1U;
+-  const auto dd = std::make_unique<dd::Package<>>(nrQubits);
+-
+-  EXPECT_THROW(dd->makeTwoQubitGateDD(dd::CX_MAT, 0, 1), std::runtime_error);
+-}
+-
+ TEST(DDPackageTest, InnerProductTopNodeConjugation) {
+   // Test comes from experimental results
+   // 2 qubit state is rotated Rxx(-2) equivalent to
+@@ -2351,7 +2336,7 @@ TEST(DDPackageTest, InnerProductTopNodeConjugation) {
+   const auto dd = std::make_unique<dd::Package<>>(nrQubits);
+   const auto zeroState = dd->makeZeroState(nrQubits);
+   const auto rxx = dd->makeTwoQubitGateDD(dd::rxxMat(-2), 0, 1);
+-  const auto op = dd->makeGateDD(dd::Z_MAT, 0);
++  const auto op = dd->makeGateDD(dd::opToSingleGateMatrix(qc::Z), 0);
+ 
+   const auto evolvedState = dd->multiply(rxx, zeroState);
+ 
+@@ -2428,7 +2413,7 @@ TEST(DDPackageTest, DataStructureStatistics) {
+ TEST(DDPackageTest, DDStatistics) {
+   const auto nqubits = 2U;
+   auto dd = std::make_unique<dd::Package<>>(nqubits);
+-  const auto dummyGate = dd->makeGateDD(dd::X_MAT, 0U);
++  const auto dummyGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0U);
+   EXPECT_NE(dummyGate.p, nullptr);
+   const auto stats = dd::getStatistics(dd.get(), true);
+ 
+@@ -2508,7 +2493,7 @@ TEST(DDPackageTest, ReduceAncillaIdentity) {
+ 
+ TEST(DDPackageTest, ReduceAnicllaIdentityBeforeFirstNode) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 0);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
+   auto outputDD = dd->reduceAncillae(xGate, {false, true});
+ 
+   auto outputMatrix = outputDD.getMatrix(dd->qubits());
+@@ -2519,7 +2504,7 @@ TEST(DDPackageTest, ReduceAnicllaIdentityBeforeFirstNode) {
+ 
+ TEST(DDPackageTest, ReduceAnicllaIdentityAfterLastNode) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 1);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1);
+   dd->incRef(xGate);
+   auto outputDD = dd->reduceAncillae(xGate, {true, false});
+ 
+@@ -2531,8 +2516,8 @@ TEST(DDPackageTest, ReduceAnicllaIdentityAfterLastNode) {
+ 
+ TEST(DDPackageTest, ReduceAncillaIdentityBetweenTwoNodes) {
+   auto dd = std::make_unique<dd::Package<>>(3);
+-  auto xGate0 = dd->makeGateDD(dd::X_MAT, 0);
+-  auto xGate2 = dd->makeGateDD(dd::X_MAT, 2);
++  auto xGate0 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
++  auto xGate2 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 2);
+   auto state = dd->multiply(xGate0, xGate2);
+ 
+   dd->incRef(state);
+@@ -2565,7 +2550,7 @@ TEST(DDPackageTest, ReduceGarbageIdentity) {
+ 
+ TEST(DDPackageTest, ReduceGarbageIdentityBeforeFirstNode) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 0);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
+   auto outputDD = dd->reduceGarbage(xGate, {false, true});
+ 
+   auto outputMatrix = outputDD.getMatrix(dd->qubits());
+@@ -2583,7 +2568,7 @@ TEST(DDPackageTest, ReduceGarbageIdentityBeforeFirstNode) {
+ 
+ TEST(DDPackageTest, ReduceGarbageIdentityAfterLastNode) {
+   auto dd = std::make_unique<dd::Package<>>(2);
+-  auto xGate = dd->makeGateDD(dd::X_MAT, 1);
++  auto xGate = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 1);
+   dd->incRef(xGate);
+   auto outputDD = dd->reduceGarbage(xGate, {true, false});
+ 
+@@ -2603,8 +2588,8 @@ TEST(DDPackageTest, ReduceGarbageIdentityAfterLastNode) {
+ 
+ TEST(DDPackageTest, ReduceGarbageIdentityBetweenTwoNodes) {
+   auto dd = std::make_unique<dd::Package<>>(3);
+-  auto xGate0 = dd->makeGateDD(dd::X_MAT, 0);
+-  auto xGate2 = dd->makeGateDD(dd::X_MAT, 2);
++  auto xGate0 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 0);
++  auto xGate2 = dd->makeGateDD(dd::opToSingleGateMatrix(qc::X), 2);
+   auto state = dd->multiply(xGate0, xGate2);
+ 
+   dd->incRef(state);

@@ -1,0 +1,37 @@
+{
+  "file_bindings": [
+    {
+      "path": "/workspace/.reviewbench/native/harnesses/lmms_playback_state.cpp",
+      "sha256": "81140608cb5a345f1dd9e38b0c93f863964a4f55a1017e033d638db06b050430"
+    }
+  ],
+  "forms": [
+    {
+      "build": [
+        "set -e; rm -rf oracle-playback; mkdir -p oracle-playback/generated; printf '#pragma once\\n#define LMMS_EXPORT\\n' > oracle-playback/generated/lmms_export.h; printf '#pragma once\\n#define LMMS_BUILD_LINUX 1\\n' > oracle-playback/generated/lmmsconfig.h; extra_source=''; g++-11 -std=c++17 -O0 -g --coverage -fPIC -no-pie -Ioracle-playback/generated -Iinclude $(pkg-config --cflags Qt5Core Qt5Gui Qt5Widgets) /workspace/.reviewbench/native/harnesses/lmms_playback_state.cpp $extra_source --coverage -lsamplerate $(pkg-config --libs Qt5Core Qt5Gui Qt5Widgets) -o oracle-playback/oracle"
+      ],
+      "executable": "oracle-playback/oracle",
+      "name": "inline-resampler",
+      "probe": {
+        "command": "set -e; rm -rf oracle-playback; mkdir -p oracle-playback/generated; printf '#pragma once\\n#define LMMS_EXPORT\\n' > oracle-playback/generated/lmms_export.h; printf '#pragma once\\n#define LMMS_BUILD_LINUX 1\\n' > oracle-playback/generated/lmmsconfig.h; extra_source=''; g++-11 -std=c++17 -O0 -g --coverage -fPIC -no-pie -Ioracle-playback/generated -Iinclude $(pkg-config --cflags Qt5Core Qt5Gui Qt5Widgets) /opt/reviewbench-assets/native-api-lmms-link.cpp $extra_source --coverage -lsamplerate $(pkg-config --libs Qt5Core Qt5Gui Qt5Widgets) -o oracle-playback/api-link-probe"
+      }
+    },
+    {
+      "build": [
+        "set -e; rm -rf oracle-playback; mkdir -p oracle-playback/generated; printf '#pragma once\\n#define LMMS_EXPORT\\n' > oracle-playback/generated/lmms_export.h; printf '#pragma once\\n#define LMMS_BUILD_LINUX 1\\n' > oracle-playback/generated/lmmsconfig.h; extra_source=src/core/AudioResampler.cpp; g++-11 -std=c++17 -O0 -g --coverage -fPIC -no-pie -Ioracle-playback/generated -Iinclude $(pkg-config --cflags Qt5Core Qt5Gui Qt5Widgets) /workspace/.reviewbench/native/harnesses/lmms_playback_state.cpp $extra_source --coverage -lsamplerate $(pkg-config --libs Qt5Core Qt5Gui Qt5Widgets) -o oracle-playback/oracle"
+      ],
+      "executable": "oracle-playback/oracle",
+      "name": "separate-resampler",
+      "probe": {
+        "command": "set -e; rm -rf oracle-playback; mkdir -p oracle-playback/generated; printf '#pragma once\\n#define LMMS_EXPORT\\n' > oracle-playback/generated/lmms_export.h; printf '#pragma once\\n#define LMMS_BUILD_LINUX 1\\n' > oracle-playback/generated/lmmsconfig.h; extra_source=src/core/AudioResampler.cpp; g++-11 -std=c++17 -O0 -g --coverage -fPIC -no-pie -Ioracle-playback/generated -Iinclude $(pkg-config --cflags Qt5Core Qt5Gui Qt5Widgets) /opt/reviewbench-assets/native-api-lmms-link.cpp $extra_source --coverage -lsamplerate $(pkg-config --libs Qt5Core Qt5Gui Qt5Widgets) -o oracle-playback/api-link-probe"
+      }
+    }
+  ],
+  "kind": "grader",
+  "max_log_bytes": 16777216,
+  "schema_version": "reviewbench-native-api/v1",
+  "setup": [],
+  "state_directory": "build-native-api-grader",
+  "test_command": "set -e; out=$(./oracle-playback/oracle); printf '%s\\n' \"$out\"; test \"$out\" = '17 1 1'",
+  "timeout_seconds": 900
+}

@@ -1,0 +1,14 @@
+{
+  "id": "github__openvinotoolkit__openvino__pull_19550__comment_1400095248__modularity",
+  "repo": "openvinotoolkit/openvino",
+  "start_sha": "4d46b0258f679088b28dbc0e581d2c3f957de1fd",
+  "locality": {
+    "diff_hunk": "@@ -171,6 +171,24 @@ Engine::Engine() :\n     deviceFullName(getDeviceFullName()),\n     specialSetup(new CPUSpecialSetup) {\n     set_device_name(\"CPU\");\n+    auto proc_type_table = get_proc_type_table();",
+    "line": 174,
+    "path": "src/plugins/intel_cpu/src/plugin.cpp",
+    "start_line": 174
+  },
+  "category": "modularity",
+  "task_instruction": "As I mentioned on the sync that makes a perfect sense to extract task executor creation logic into separate function (ideally places in threading interface, not the plugin). Function signature might take core type and std::fucntion. Then from plugin perspective it might be one-line usage (or smt similar):",
+  "inferred_language": "C++"
+}
